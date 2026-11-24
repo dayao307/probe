@@ -97,26 +97,43 @@ type HTTPRecord struct {
 	TxnState string `json:"txn_state"`
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	HTTPMethod string `json:"http_method"`
+	HTTPMethodTruncated bool `json:"http_method_truncated"`
 	HTTPHost string `json:"http_host"`
+	HTTPHostTruncated bool `json:"http_host_truncated"`
 	HTTPURI string `json:"http_uri"`
+	HTTPURITruncated bool `json:"http_uri_truncated"`
 	HTTPURIPath string `json:"http_uri_path"`
+	HTTPURIPathTruncated bool `json:"http_uri_path_truncated"`
 	HTTPVersion string `json:"http_version"`
+	HTTPVersionTruncated bool `json:"http_version_truncated"`
 	HTTPStatus uint16 `json:"http_status"`
 	HTTPUserAgent string `json:"http_user_agent"`
+	HTTPUserAgentTruncated bool `json:"http_user_agent_truncated"`
 	HTTPReferer string `json:"http_referer"`
+	HTTPRefererTruncated bool `json:"http_referer_truncated"`
 	HTTPXFF string `json:"http_xff"`
+	HTTPXFFTruncated bool `json:"http_xff_truncated"`
 	HTTPCookie string `json:"http_cookie"`
+	HTTPCookieTruncated bool `json:"http_cookie_truncated"`
 	HTTPReqContentType string `json:"http_req_content_type"`
+	HTTPReqContentTypeTruncated bool `json:"http_req_content_type_truncated"`
 	HTTPRespContentType string `json:"http_resp_content_type"`
+	HTTPRespContentTypeTruncated bool `json:"http_resp_content_type_truncated"`
 	HTTPReqBodyLen uint64 `json:"http_req_body_len"`
 	HTTPRespBodyLen uint64 `json:"http_resp_body_len"`
 	HTTPLocation string `json:"http_location"`
+	HTTPLocationTruncated bool `json:"http_location_truncated"`
 	HTTPServer string `json:"http_server"`
+	HTTPServerTruncated bool `json:"http_server_truncated"`
 	HTTPAuthUser string `json:"http_auth_user"`
+	HTTPAuthUserTruncated bool `json:"http_auth_user_truncated"`
 	HTTPReqHeaders string `json:"http_req_headers"`
+	HTTPReqHeadersTruncated bool `json:"http_req_headers_truncated"`
 	HTTPRespHeaders string `json:"http_resp_headers"`
+	HTTPRespHeadersTruncated bool `json:"http_resp_headers_truncated"`
 	HTTPReqBody []byte `json:"http_req_body"`
 	HTTPFileIds []string `json:"http_file_ids"`
+	HTTPFileIdsTruncated bool `json:"http_file_ids_truncated"`
 }
 
 // DNSRecord is the generated dns XDR record.
@@ -155,12 +172,19 @@ type DNSRecord struct {
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	DNSTransID uint16 `json:"dns_trans_id"`
 	DNSQname string `json:"dns_qname"`
+	DNSQnameTruncated bool `json:"dns_qname_truncated"`
 	DNSQtype string `json:"dns_qtype"`
+	DNSQtypeTruncated bool `json:"dns_qtype_truncated"`
 	DNSQclass string `json:"dns_qclass"`
+	DNSQclassTruncated bool `json:"dns_qclass_truncated"`
 	DNSRcode string `json:"dns_rcode"`
+	DNSRcodeTruncated bool `json:"dns_rcode_truncated"`
 	DNSFlags []string `json:"dns_flags"`
+	DNSFlagsTruncated bool `json:"dns_flags_truncated"`
 	DNSAnswers []string `json:"dns_answers"`
+	DNSAnswersTruncated bool `json:"dns_answers_truncated"`
 	DNSAnswerIps []string `json:"dns_answer_ips"`
+	DNSAnswerIpsTruncated bool `json:"dns_answer_ips_truncated"`
 	DNSTransport string `json:"dns_transport"`
 	DNSRetrans uint32 `json:"dns_retrans"`
 	DNSUnanswered bool `json:"dns_unanswered"`
@@ -201,23 +225,36 @@ type TLSRecord struct {
 	TxnState string `json:"txn_state"`
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	TLSVersion string `json:"tls_version"`
+	TLSVersionTruncated bool `json:"tls_version_truncated"`
 	TLSSNI string `json:"tls_sni"`
+	TLSSNITruncated bool `json:"tls_sni_truncated"`
 	TLSALPN []string `json:"tls_alpn"`
+	TLSALPNTruncated bool `json:"tls_alpn_truncated"`
 	TLSCipher string `json:"tls_cipher"`
+	TLSCipherTruncated bool `json:"tls_cipher_truncated"`
 	TLSJA3 string `json:"tls_ja3"`
+	TLSJA3Truncated bool `json:"tls_ja3_truncated"`
 	TLSJA3S string `json:"tls_ja3s"`
+	TLSJA3STruncated bool `json:"tls_ja3s_truncated"`
 	TLSJA4 string `json:"tls_ja4"`
+	TLSJA4Truncated bool `json:"tls_ja4_truncated"`
 	TLSResumed bool `json:"tls_resumed"`
 	TLSHandshakeResult string `json:"tls_handshake_result"`
 	TLSAlertCode uint16 `json:"tls_alert_code"`
 	TLSCertSubject string `json:"tls_cert_subject"`
+	TLSCertSubjectTruncated bool `json:"tls_cert_subject_truncated"`
 	TLSCertIssuer string `json:"tls_cert_issuer"`
+	TLSCertIssuerTruncated bool `json:"tls_cert_issuer_truncated"`
 	TLSCertSerial string `json:"tls_cert_serial"`
+	TLSCertSerialTruncated bool `json:"tls_cert_serial_truncated"`
 	TLSCertNotBefore int64 `json:"tls_cert_not_before"`
 	TLSCertNotAfter int64 `json:"tls_cert_not_after"`
 	TLSCertSHA1 string `json:"tls_cert_sha1"`
+	TLSCertSHA1Truncated bool `json:"tls_cert_sha1_truncated"`
 	TLSCertSHA256 string `json:"tls_cert_sha256"`
+	TLSCertSHA256Truncated bool `json:"tls_cert_sha256_truncated"`
 	TLSCertSan []string `json:"tls_cert_san"`
+	TLSCertSanTruncated bool `json:"tls_cert_san_truncated"`
 	TLSCertSelfSigned bool `json:"tls_cert_self_signed"`
 	TLSCertExpired bool `json:"tls_cert_expired"`
 	TLSCertChainLen uint8 `json:"tls_cert_chain_len"`
@@ -258,8 +295,11 @@ type QUICRecord struct {
 	TxnState string `json:"txn_state"`
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	QUICVersion string `json:"quic_version"`
+	QUICVersionTruncated bool `json:"quic_version_truncated"`
 	QUICSNI string `json:"quic_sni"`
+	QUICSNITruncated bool `json:"quic_sni_truncated"`
 	QUICALPN []string `json:"quic_alpn"`
+	QUICALPNTruncated bool `json:"quic_alpn_truncated"`
 }
 
 // MailRecord is the generated mail XDR record.
@@ -298,16 +338,25 @@ type MailRecord struct {
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	MailProto string `json:"mail_proto"`
 	MailFrom string `json:"mail_from"`
+	MailFromTruncated bool `json:"mail_from_truncated"`
 	MailTo []string `json:"mail_to"`
+	MailToTruncated bool `json:"mail_to_truncated"`
 	MailCc []string `json:"mail_cc"`
+	MailCcTruncated bool `json:"mail_cc_truncated"`
 	MailSubject string `json:"mail_subject"`
+	MailSubjectTruncated bool `json:"mail_subject_truncated"`
 	MailMessageID string `json:"mail_message_id"`
+	MailMessageIDTruncated bool `json:"mail_message_id_truncated"`
 	MailDate string `json:"mail_date"`
+	MailDateTruncated bool `json:"mail_date_truncated"`
 	MailXMailer string `json:"mail_x_mailer"`
+	MailXMailerTruncated bool `json:"mail_x_mailer_truncated"`
 	MailStarttls bool `json:"mail_starttls"`
 	MailSize uint64 `json:"mail_size"`
 	MailAttachments []string `json:"mail_attachments"`
+	MailAttachmentsTruncated bool `json:"mail_attachments_truncated"`
 	MailStatus string `json:"mail_status"`
+	MailStatusTruncated bool `json:"mail_status_truncated"`
 }
 
 // FTPRecord is the generated ftp XDR record.
@@ -346,14 +395,19 @@ type FTPRecord struct {
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	FTPEvent string `json:"ftp_event"`
 	FTPUser string `json:"ftp_user"`
+	FTPUserTruncated bool `json:"ftp_user_truncated"`
 	FTPCommand string `json:"ftp_command"`
+	FTPCommandTruncated bool `json:"ftp_command_truncated"`
 	FTPArg string `json:"ftp_arg"`
+	FTPArgTruncated bool `json:"ftp_arg_truncated"`
 	FTPReplyCode uint16 `json:"ftp_reply_code"`
 	FTPFileName string `json:"ftp_file_name"`
+	FTPFileNameTruncated bool `json:"ftp_file_name_truncated"`
 	FTPFileSize uint64 `json:"ftp_file_size"`
 	FTPTransferDir string `json:"ftp_transfer_dir"`
 	FTPMode string `json:"ftp_mode"`
 	FTPDataSessionID string `json:"ftp_data_session_id"`
+	FTPDataSessionIDTruncated bool `json:"ftp_data_session_id_truncated"`
 }
 
 // SMBRecord is the generated smb XDR record.
@@ -391,16 +445,24 @@ type SMBRecord struct {
 	TxnState string `json:"txn_state"`
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	SMBVersion string `json:"smb_version"`
+	SMBVersionTruncated bool `json:"smb_version_truncated"`
 	SMBEvent string `json:"smb_event"`
 	SMBUser string `json:"smb_user"`
+	SMBUserTruncated bool `json:"smb_user_truncated"`
 	SMBDomain string `json:"smb_domain"`
+	SMBDomainTruncated bool `json:"smb_domain_truncated"`
 	SMBHost string `json:"smb_host"`
+	SMBHostTruncated bool `json:"smb_host_truncated"`
 	SMBShare string `json:"smb_share"`
+	SMBShareTruncated bool `json:"smb_share_truncated"`
 	SMBFileName string `json:"smb_file_name"`
+	SMBFileNameTruncated bool `json:"smb_file_name_truncated"`
 	SMBAction []string `json:"smb_action"`
+	SMBActionTruncated bool `json:"smb_action_truncated"`
 	SMBReadBytes uint64 `json:"smb_read_bytes"`
 	SMBWriteBytes uint64 `json:"smb_write_bytes"`
 	SMBStatus string `json:"smb_status"`
+	SMBStatusTruncated bool `json:"smb_status_truncated"`
 	SMBEncrypted bool `json:"smb_encrypted"`
 }
 
@@ -440,13 +502,19 @@ type RemoteRecord struct {
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	RemoteProto string `json:"remote_proto"`
 	RemoteClientVer string `json:"remote_client_ver"`
+	RemoteClientVerTruncated bool `json:"remote_client_ver_truncated"`
 	RemoteServerVer string `json:"remote_server_ver"`
+	RemoteServerVerTruncated bool `json:"remote_server_ver_truncated"`
 	RemoteHASSH string `json:"remote_hassh"`
+	RemoteHASSHTruncated bool `json:"remote_hassh_truncated"`
 	RemoteHASSHServer string `json:"remote_hassh_server"`
+	RemoteHASSHServerTruncated bool `json:"remote_hassh_server_truncated"`
 	RemoteUser string `json:"remote_user"`
+	RemoteUserTruncated bool `json:"remote_user_truncated"`
 	RemoteAuthResult string `json:"remote_auth_result"`
 	RemoteAuthAttempts uint32 `json:"remote_auth_attempts"`
 	RemoteSecurity string `json:"remote_security"`
+	RemoteSecurityTruncated bool `json:"remote_security_truncated"`
 }
 
 // DBRecord is the generated db XDR record.
@@ -485,11 +553,15 @@ type DBRecord struct {
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	DBType string `json:"db_type"`
 	DBUser string `json:"db_user"`
+	DBUserTruncated bool `json:"db_user_truncated"`
 	DBName string `json:"db_name"`
+	DBNameTruncated bool `json:"db_name_truncated"`
 	DBSQL string `json:"db_sql"`
+	DBSQLTruncated bool `json:"db_sql_truncated"`
 	DBSQLType string `json:"db_sql_type"`
 	DBRetCode int64 `json:"db_ret_code"`
 	DBRetMsg string `json:"db_ret_msg"`
+	DBRetMsgTruncated bool `json:"db_ret_msg_truncated"`
 	DBAffectedRows uint64 `json:"db_affected_rows"`
 	DBEncrypted bool `json:"db_encrypted"`
 }
@@ -530,13 +602,19 @@ type AuthRecord struct {
 	RespTimeMs uint64 `json:"resp_time_ms"`
 	AuthProto string `json:"auth_proto"`
 	AuthUser string `json:"auth_user"`
+	AuthUserTruncated bool `json:"auth_user_truncated"`
 	AuthDomain string `json:"auth_domain"`
+	AuthDomainTruncated bool `json:"auth_domain_truncated"`
 	AuthResult string `json:"auth_result"`
 	AuthFailReason string `json:"auth_fail_reason"`
+	AuthFailReasonTruncated bool `json:"auth_fail_reason_truncated"`
 	AuthService string `json:"auth_service"`
+	AuthServiceTruncated bool `json:"auth_service_truncated"`
 	AuthEtype string `json:"auth_etype"`
+	AuthEtypeTruncated bool `json:"auth_etype_truncated"`
 	AuthFramedIP string `json:"auth_framed_ip"`
 	AuthCallingStation string `json:"auth_calling_station"`
+	AuthCallingStationTruncated bool `json:"auth_calling_station_truncated"`
 }
 
 // DHCPRecord is the generated dhcp XDR record.
@@ -577,7 +655,9 @@ type DHCPRecord struct {
 	DHCPClientMAC string `json:"dhcp_client_mac"`
 	DHCPAssignedIP string `json:"dhcp_assigned_ip"`
 	DHCPHostname string `json:"dhcp_hostname"`
+	DHCPHostnameTruncated bool `json:"dhcp_hostname_truncated"`
 	DHCPVendorClass string `json:"dhcp_vendor_class"`
+	DHCPVendorClassTruncated bool `json:"dhcp_vendor_class_truncated"`
 	DHCPLeaseS uint64 `json:"dhcp_lease_s"`
 }
 
@@ -625,9 +705,13 @@ type BasicRecord struct {
 	NTPMode uint8 `json:"ntp_mode"`
 	NTPStratum uint8 `json:"ntp_stratum"`
 	SNMPVersion string `json:"snmp_version"`
+	SNMPVersionTruncated bool `json:"snmp_version_truncated"`
 	SNMPCommunity string `json:"snmp_community"`
+	SNMPCommunityTruncated bool `json:"snmp_community_truncated"`
 	SNMPPDUType string `json:"snmp_pdu_type"`
+	SNMPPDUTypeTruncated bool `json:"snmp_pdu_type_truncated"`
 	SNMPOIDs []string `json:"snmp_oids"`
+	SNMPOIDsTruncated bool `json:"snmp_oids_truncated"`
 }
 
 // FileRecord is the generated file XDR record.

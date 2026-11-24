@@ -364,11 +364,29 @@
       "default": null
     },
     {
+      "name": "remote_client_ver_truncated",
+      "doc": "remote_client_ver是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "remote_server_ver",
       "doc": "服务端版本标识",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "remote_server_ver_truncated",
+      "doc": "remote_server_ver是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -382,6 +400,15 @@
       "default": null
     },
     {
+      "name": "remote_hassh_truncated",
+      "doc": "remote_hassh是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "remote_hassh_server",
       "doc": "SSH 服务端 HASSH 指纹",
       "type": [
@@ -391,11 +418,29 @@
       "default": null
     },
     {
+      "name": "remote_hassh_server_truncated",
+      "doc": "remote_hassh_server是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "remote_user",
       "doc": "用户名，包括 Telnet 明文提取或 RDP Cookie 中的用户名",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "remote_user_truncated",
+      "doc": "remote_user是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -431,6 +476,15 @@
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "remote_security_truncated",
+      "doc": "remote_security是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     }

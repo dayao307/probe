@@ -364,11 +364,29 @@
       "default": null
     },
     {
+      "name": "auth_user_truncated",
+      "doc": "auth_user是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "auth_domain",
       "doc": "认证域",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "auth_domain_truncated",
+      "doc": "auth_domain是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -398,6 +416,15 @@
       "default": null
     },
     {
+      "name": "auth_fail_reason_truncated",
+      "doc": "auth_fail_reason是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "auth_service",
       "doc": "Kerberos 服务主体或 LDAP Bind DN",
       "type": [
@@ -407,11 +434,29 @@
       "default": null
     },
     {
+      "name": "auth_service_truncated",
+      "doc": "auth_service是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "auth_etype",
       "doc": "Kerberos 加密类型",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "auth_etype_truncated",
+      "doc": "auth_etype是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -430,6 +475,15 @@
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "auth_calling_station_truncated",
+      "doc": "auth_calling_station是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     }

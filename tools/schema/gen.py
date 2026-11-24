@@ -36,6 +36,20 @@ C_FIELD_TYPE_ORDER = (
 )
 ALLOWED_TYPES = set(C_FIELD_TYPE_ORDER)
 LENGTH_TYPES = {"string", "bytes", "list_string", "list_u16"}
+TRUNCATION_RECORDS = {
+    "http",
+    "dns",
+    "tls",
+    "quic",
+    "mail",
+    "ftp",
+    "smb",
+    "remote",
+    "db",
+    "auth",
+    "dhcp",
+    "basic",
+}
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 GO_INITIALISMS = {
@@ -87,7 +101,22 @@ def all_fields(data):
 
 
 def record_fields(data, record):
-    return [*data["common"], *data["records"][record]["fields"]]
+    fields = []
+    for field in [*data["common"], *data["records"][record]["fields"]]:
+        fields.append(field)
+        if field.get("truncatable") is True:
+            fields.append(
+                {
+                    "name": f"{field['name']}_truncated",
+                    "type": "bool",
+                    "default_output": field["default_output"],
+                    "sensitive": False,
+                    "since": field["since"],
+                    "desc": f"{field['name']}是否被截断",
+                    "pb_id": field.get("truncated_pb_id"),
+                }
+            )
+    return fields
 
 
 def validate_schema(data):
@@ -115,11 +144,14 @@ def validate_schema(data):
                     errors.append(f"{scope}: duplicate field name {name}")
                 seen.add(name)
                 common_names.add(name)
-            pb_id = field.get("pb_id")
-            if pb_id is not None:
-                if pb_id in all_pb_ids:
-                    errors.append(f"{scope}.{name}: duplicate pb_id {pb_id}")
-                all_pb_ids.add(pb_id)
+            if field.get("truncatable") is True:
+                errors.append(f"{scope}.{name}: common fields cannot be truncatable")
+            for id_key in ("pb_id", "truncated_pb_id"):
+                field_id = field.get(id_key)
+                if field_id is not None:
+                    if field_id in all_pb_ids:
+                        errors.append(f"{scope}.{name}: duplicate {id_key} {field_id}")
+                    all_pb_ids.add(field_id)
 
     for record_name, record in records.items():
         if not isinstance(record_name, str) or not NAME_PATTERN.fullmatch(record_name):
@@ -137,12 +169,17 @@ def validate_schema(data):
             errors.append(f"records.{record_name}.fields must be a list")
             continue
         seen = set()
+        derived_names = set()
         for index, field in enumerate(fields):
             errors.extend(validate_field(field, f"records.{record_name}.fields[{index}]"))
             if not isinstance(field, dict):
                 continue
             name = field.get("name")
             if isinstance(name, str):
+                if name in derived_names:
+                    errors.append(
+                        f"records.{record_name}: {name} collides with a derived field"
+                    )
                 if name in seen:
                     errors.append(f"records.{record_name}: duplicate field name {name}")
                 if name in common_names:
@@ -150,12 +187,34 @@ def validate_schema(data):
                         f"records.{record_name}.{name} duplicates a common field"
                     )
                 seen.add(name)
-            pb_id = field.get("pb_id")
-            if pb_id is not None:
-                if pb_id in all_pb_ids:
-                    errors.append(f"records.{record_name}.{name}: duplicate pb_id {pb_id}")
-                all_pb_ids.add(pb_id)
-        if len(common) + len(fields) > 255:
+            if field.get("truncatable") is True:
+                if record_name not in TRUNCATION_RECORDS:
+                    errors.append(
+                        f"records.{record_name}.{name}: truncation markers are not allowed"
+                    )
+                derived_name = f"{name}_truncated"
+                if (
+                    derived_name in common_names
+                    or derived_name in seen
+                    or derived_name in derived_names
+                ):
+                    errors.append(
+                        f"records.{record_name}: derived field {derived_name} collides"
+                    )
+                derived_names.add(derived_name)
+            for id_key in ("pb_id", "truncated_pb_id"):
+                field_id = field.get(id_key)
+                if field_id is not None:
+                    if field_id in all_pb_ids:
+                        errors.append(
+                            f"records.{record_name}.{name}: duplicate {id_key} {field_id}"
+                        )
+                    all_pb_ids.add(field_id)
+        expanded_count = len(common) + len(fields) + sum(
+            isinstance(field, dict) and field.get("truncatable") is True
+            for field in [*common, *fields]
+        )
+        if expanded_count > 255:
             errors.append(f"records.{record_name}: C field ID range exceeds 255 entries")
     return errors
 
@@ -188,6 +247,14 @@ def validate_field(field, location):
         errors.append(f"{location}.default_output must be boolean")
     if type(field.get("sensitive")) is not bool:
         errors.append(f"{location}.sensitive must be boolean")
+    if "truncatable" in field and type(field["truncatable"]) is not bool:
+        errors.append(f"{location}.truncatable must be boolean")
+    if field.get("truncatable") is True and field_type not in {"string", "list_string"}:
+        errors.append(f"{location}: only string and list_string fields may be truncatable")
+    if "truncated_pb_id" in field and field.get("truncatable") is not True:
+        errors.append(f"{location}.truncated_pb_id requires truncatable: true")
+    if field.get("truncatable") is True and "truncated_pb_id" not in field:
+        errors.append(f"{location}.truncated_pb_id is required for truncatable fields")
     if not VERSION_PATTERN.fullmatch(str(field.get("since", ""))):
         errors.append(f"{location}.since must be a semantic version")
     if not isinstance(field.get("desc"), str) or not field["desc"].strip():
@@ -209,29 +276,40 @@ def validate_field(field, location):
                     )
     elif "values" in field:
         errors.append(f"{location}.values is allowed only for enum")
-    pb_id = field.get("pb_id")
-    if pb_id is not None:
-        if (
-            not isinstance(pb_id, int)
-            or isinstance(pb_id, bool)
-            or pb_id <= 0
-            or pb_id > 536870911
-            or 19000 <= pb_id <= 19999
-        ):
-            errors.append(f"{location}.pb_id is not a valid protobuf field number")
-        elif pb_id > 0xFF00:
-            errors.append(f"{location}.pb_id cannot be mapped to a uint16 C TLV field ID")
+    for id_key in ("pb_id", "truncated_pb_id"):
+        field_id = field.get(id_key)
+        if field_id is not None:
+            if (
+                not isinstance(field_id, int)
+                or isinstance(field_id, bool)
+                or field_id <= 0
+                or field_id > 536870911
+                or 19000 <= field_id <= 19999
+            ):
+                errors.append(f"{location}.{id_key} is not a valid protobuf field number")
+            elif field_id > 0xFF00:
+                errors.append(
+                    f"{location}.{id_key} cannot be mapped to a uint16 C TLV field ID"
+                )
     return errors
 
 
 def assign_pb_ids(data):
     next_id = max(
-        (field["pb_id"] for field in all_fields(data) if "pb_id" in field),
+        (
+            field[id_key]
+            for field in all_fields(data)
+            for id_key in ("pb_id", "truncated_pb_id")
+            if id_key in field
+        ),
         default=0,
     ) + 1
     for field in all_fields(data):
         if "pb_id" not in field:
             field["pb_id"] = next_id
+            next_id += 1
+        if field.get("truncatable") is True and "truncated_pb_id" not in field:
+            field["truncated_pb_id"] = next_id
             next_id += 1
 
 
@@ -602,6 +680,8 @@ def render_dictionary(data):
         "C 事件 TLV 字段 ID 由 `pb_id + 255` 映射，编号从 256 开始以避开 `dp_event_type` 的现有值 1–5。",
         "",
         "字符串和字节串的 `max_len` 单位为字节；list 类型的 `max_len` 单位为元素个数。",
+        "",
+        "A.4 协议字段标记为 `truncatable` 时，会紧随原字段生成 `<字段名>_truncated` 布尔字段。",
         "",
         "公共字段按 YAML 中的顺序出现在每类话单字段表的前部。",
         "",

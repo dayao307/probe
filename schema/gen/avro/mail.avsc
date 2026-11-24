@@ -363,6 +363,15 @@
       "default": null
     },
     {
+      "name": "mail_from_truncated",
+      "doc": "mail_from是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "mail_to",
       "doc": "信封或信头中的收件人地址列表",
       "type": [
@@ -371,6 +380,15 @@
           "type": "array",
           "items": "string"
         }
+      ],
+      "default": null
+    },
+    {
+      "name": "mail_to_truncated",
+      "doc": "mail_to是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -387,11 +405,29 @@
       "default": null
     },
     {
+      "name": "mail_cc_truncated",
+      "doc": "mail_cc是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "mail_subject",
       "doc": "邮件主题",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "mail_subject_truncated",
+      "doc": "mail_subject是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -405,6 +441,15 @@
       "default": null
     },
     {
+      "name": "mail_message_id_truncated",
+      "doc": "mail_message_id是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "mail_date",
       "doc": "邮件 Date 头",
       "type": [
@@ -414,11 +459,29 @@
       "default": null
     },
     {
+      "name": "mail_date_truncated",
+      "doc": "mail_date是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "mail_x_mailer",
       "doc": "邮件客户端",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "mail_x_mailer_truncated",
+      "doc": "mail_x_mailer是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -453,11 +516,29 @@
       "default": null
     },
     {
+      "name": "mail_attachments_truncated",
+      "doc": "mail_attachments是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "mail_status",
       "doc": "投递或读取结果，例如 250 或 -ERR",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "mail_status_truncated",
+      "doc": "mail_status是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     }

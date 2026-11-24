@@ -355,11 +355,29 @@
       "default": null
     },
     {
+      "name": "dns_qname_truncated",
+      "doc": "dns_qname是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "dns_qtype",
       "doc": "查询类型",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_qtype_truncated",
+      "doc": "dns_qtype是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -373,11 +391,29 @@
       "default": null
     },
     {
+      "name": "dns_qclass_truncated",
+      "doc": "dns_qclass是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "dns_rcode",
       "doc": "响应码，未应答时为空",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_rcode_truncated",
+      "doc": "dns_rcode是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -394,6 +430,15 @@
       "default": null
     },
     {
+      "name": "dns_flags_truncated",
+      "doc": "dns_flags是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "dns_answers",
       "doc": "DNS 应答记录列表，每项以 JSON 文本表示 type、data 和 ttl",
       "type": [
@@ -406,6 +451,15 @@
       "default": null
     },
     {
+      "name": "dns_answers_truncated",
+      "doc": "dns_answers是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "dns_answer_ips",
       "doc": "A 或 AAAA 应答中的 IP 地址列表",
       "type": [
@@ -414,6 +468,15 @@
           "type": "array",
           "items": "string"
         }
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_answer_ips_truncated",
+      "doc": "dns_answer_ips是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },

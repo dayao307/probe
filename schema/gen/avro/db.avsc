@@ -366,6 +366,15 @@
       "default": null
     },
     {
+      "name": "db_user_truncated",
+      "doc": "db_user是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "db_name",
       "doc": "数据库名",
       "type": [
@@ -375,11 +384,29 @@
       "default": null
     },
     {
+      "name": "db_name_truncated",
+      "doc": "db_name是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "db_sql",
       "doc": "SQL 语句，默认截断 4 KB",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "db_sql_truncated",
+      "doc": "db_sql是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -418,6 +445,15 @@
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "db_ret_msg_truncated",
+      "doc": "db_ret_msg是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },

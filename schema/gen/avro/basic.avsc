@@ -436,11 +436,29 @@
       "default": null
     },
     {
+      "name": "snmp_version_truncated",
+      "doc": "snmp_version是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "snmp_community",
       "doc": "SNMP 团体名，默认掩码",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "snmp_community_truncated",
+      "doc": "snmp_community是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -454,6 +472,15 @@
       "default": null
     },
     {
+      "name": "snmp_pdu_type_truncated",
+      "doc": "snmp_pdu_type是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "snmp_oids",
       "doc": "SNMP OID 列表，最多 16 项",
       "type": [
@@ -462,6 +489,15 @@
           "type": "array",
           "items": "string"
         }
+      ],
+      "default": null
+    },
+    {
+      "name": "snmp_oids_truncated",
+      "doc": "snmp_oids是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     }

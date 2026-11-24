@@ -363,6 +363,15 @@
       "default": null
     },
     {
+      "name": "ftp_user_truncated",
+      "doc": "ftp_user是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "ftp_command",
       "doc": "FTP 命令，控制命令话单默认关闭",
       "type": [
@@ -372,11 +381,29 @@
       "default": null
     },
     {
+      "name": "ftp_command_truncated",
+      "doc": "ftp_command是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "ftp_arg",
       "doc": "FTP 命令参数，控制命令话单默认关闭",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ftp_arg_truncated",
+      "doc": "ftp_arg是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -395,6 +422,15 @@
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ftp_file_name_truncated",
+      "doc": "ftp_file_name是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -446,6 +482,15 @@
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ftp_data_session_id_truncated",
+      "doc": "ftp_data_session_id是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     }

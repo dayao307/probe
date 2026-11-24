@@ -346,11 +346,29 @@
       "default": null
     },
     {
+      "name": "quic_version_truncated",
+      "doc": "quic_version是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "quic_sni",
       "doc": "QUIC SNI",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "quic_sni_truncated",
+      "doc": "quic_sni是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -363,6 +381,15 @@
           "type": "array",
           "items": "string"
         }
+      ],
+      "default": null
+    },
+    {
+      "name": "quic_alpn_truncated",
+      "doc": "quic_alpn是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     }

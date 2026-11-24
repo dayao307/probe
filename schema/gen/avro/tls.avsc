@@ -346,11 +346,29 @@
       "default": null
     },
     {
+      "name": "tls_version_truncated",
+      "doc": "tls_version是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "tls_sni",
       "doc": "TLS Server Name Indication",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "tls_sni_truncated",
+      "doc": "tls_sni是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -367,11 +385,29 @@
       "default": null
     },
     {
+      "name": "tls_alpn_truncated",
+      "doc": "tls_alpn是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "tls_cipher",
       "doc": "协商的加密套件",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "tls_cipher_truncated",
+      "doc": "tls_cipher是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -385,6 +421,15 @@
       "default": null
     },
     {
+      "name": "tls_ja3_truncated",
+      "doc": "tls_ja3是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "tls_ja3s",
       "doc": "服务端 JA3S 指纹",
       "type": [
@@ -394,11 +439,29 @@
       "default": null
     },
     {
+      "name": "tls_ja3s_truncated",
+      "doc": "tls_ja3s是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "tls_ja4",
       "doc": "JA4 指纹",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "tls_ja4_truncated",
+      "doc": "tls_ja4是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -447,6 +510,15 @@
       "default": null
     },
     {
+      "name": "tls_cert_subject_truncated",
+      "doc": "tls_cert_subject是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "tls_cert_issuer",
       "doc": "服务端证书颁发者",
       "type": [
@@ -456,11 +528,29 @@
       "default": null
     },
     {
+      "name": "tls_cert_issuer_truncated",
+      "doc": "tls_cert_issuer是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "tls_cert_serial",
       "doc": "服务端证书序列号",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "tls_cert_serial_truncated",
+      "doc": "tls_cert_serial是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -498,11 +588,29 @@
       "default": null
     },
     {
+      "name": "tls_cert_sha1_truncated",
+      "doc": "tls_cert_sha1是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "tls_cert_sha256",
       "doc": "服务端证书 SHA-256 指纹",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "tls_cert_sha256_truncated",
+      "doc": "tls_cert_sha256是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -515,6 +623,15 @@
           "type": "array",
           "items": "string"
         }
+      ],
+      "default": null
+    },
+    {
+      "name": "tls_cert_san_truncated",
+      "doc": "tls_cert_san是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },

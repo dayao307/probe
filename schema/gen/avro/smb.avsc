@@ -346,6 +346,15 @@
       "default": null
     },
     {
+      "name": "smb_version_truncated",
+      "doc": "smb_version是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "smb_event",
       "doc": "SMB 事件类型",
       "type": [
@@ -374,11 +383,29 @@
       "default": null
     },
     {
+      "name": "smb_user_truncated",
+      "doc": "smb_user是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "smb_domain",
       "doc": "NTLMSSP 中的域",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "smb_domain_truncated",
+      "doc": "smb_domain是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -392,11 +419,29 @@
       "default": null
     },
     {
+      "name": "smb_host_truncated",
+      "doc": "smb_host是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "smb_share",
       "doc": "共享路径",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "smb_share_truncated",
+      "doc": "smb_share是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -410,6 +455,15 @@
       "default": null
     },
     {
+      "name": "smb_file_name_truncated",
+      "doc": "smb_file_name是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "smb_action",
       "doc": "文件操作列表，例如 read、write、create、delete、rename",
       "type": [
@@ -418,6 +472,15 @@
           "type": "array",
           "items": "string"
         }
+      ],
+      "default": null
+    },
+    {
+      "name": "smb_action_truncated",
+      "doc": "smb_action是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -445,6 +508,15 @@
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "smb_status_truncated",
+      "doc": "smb_status是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },

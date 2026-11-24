@@ -380,11 +380,29 @@
       "default": null
     },
     {
+      "name": "dhcp_hostname_truncated",
+      "doc": "dhcp_hostname是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "dhcp_vendor_class",
       "doc": "厂商标识，例如 DHCP Option 60",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dhcp_vendor_class_truncated",
+      "doc": "dhcp_vendor_class是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },

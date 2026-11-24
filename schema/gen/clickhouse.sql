@@ -99,26 +99,43 @@ CREATE TABLE IF NOT EXISTS probe_xdr_http
     `txn_state` LowCardinality(String),
     `resp_time_ms` UInt64,
     `http_method` String,
+    `http_method_truncated` Bool,
     `http_host` String,
+    `http_host_truncated` Bool,
     `http_uri` String,
+    `http_uri_truncated` Bool,
     `http_uri_path` String,
+    `http_uri_path_truncated` Bool,
     `http_version` String,
+    `http_version_truncated` Bool,
     `http_status` UInt16,
     `http_user_agent` String,
+    `http_user_agent_truncated` Bool,
     `http_referer` String,
+    `http_referer_truncated` Bool,
     `http_xff` String,
+    `http_xff_truncated` Bool,
     `http_cookie` String,
+    `http_cookie_truncated` Bool,
     `http_req_content_type` String,
+    `http_req_content_type_truncated` Bool,
     `http_resp_content_type` String,
+    `http_resp_content_type_truncated` Bool,
     `http_req_body_len` UInt64,
     `http_resp_body_len` UInt64,
     `http_location` String,
+    `http_location_truncated` Bool,
     `http_server` String,
+    `http_server_truncated` Bool,
     `http_auth_user` String,
+    `http_auth_user_truncated` Bool,
     `http_req_headers` String,
+    `http_req_headers_truncated` Bool,
     `http_resp_headers` String,
+    `http_resp_headers_truncated` Bool,
     `http_req_body` String,
-    `http_file_ids` Array(String)
+    `http_file_ids` Array(String),
+    `http_file_ids_truncated` Bool
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(ts)
@@ -160,12 +177,19 @@ CREATE TABLE IF NOT EXISTS probe_xdr_dns
     `resp_time_ms` UInt64,
     `dns_trans_id` UInt16,
     `dns_qname` String,
+    `dns_qname_truncated` Bool,
     `dns_qtype` String,
+    `dns_qtype_truncated` Bool,
     `dns_qclass` String,
+    `dns_qclass_truncated` Bool,
     `dns_rcode` String,
+    `dns_rcode_truncated` Bool,
     `dns_flags` Array(String),
+    `dns_flags_truncated` Bool,
     `dns_answers` Array(String),
+    `dns_answers_truncated` Bool,
     `dns_answer_ips` Array(String),
+    `dns_answer_ips_truncated` Bool,
     `dns_transport` LowCardinality(String),
     `dns_retrans` UInt32,
     `dns_unanswered` Bool
@@ -209,23 +233,36 @@ CREATE TABLE IF NOT EXISTS probe_xdr_tls
     `txn_state` LowCardinality(String),
     `resp_time_ms` UInt64,
     `tls_version` String,
+    `tls_version_truncated` Bool,
     `tls_sni` String,
+    `tls_sni_truncated` Bool,
     `tls_alpn` Array(String),
+    `tls_alpn_truncated` Bool,
     `tls_cipher` String,
+    `tls_cipher_truncated` Bool,
     `tls_ja3` String,
+    `tls_ja3_truncated` Bool,
     `tls_ja3s` String,
+    `tls_ja3s_truncated` Bool,
     `tls_ja4` String,
+    `tls_ja4_truncated` Bool,
     `tls_resumed` Bool,
     `tls_handshake_result` LowCardinality(String),
     `tls_alert_code` UInt16,
     `tls_cert_subject` String,
+    `tls_cert_subject_truncated` Bool,
     `tls_cert_issuer` String,
+    `tls_cert_issuer_truncated` Bool,
     `tls_cert_serial` String,
+    `tls_cert_serial_truncated` Bool,
     `tls_cert_not_before` DateTime64(9, 'UTC'),
     `tls_cert_not_after` DateTime64(9, 'UTC'),
     `tls_cert_sha1` String,
+    `tls_cert_sha1_truncated` Bool,
     `tls_cert_sha256` String,
+    `tls_cert_sha256_truncated` Bool,
     `tls_cert_san` Array(String),
+    `tls_cert_san_truncated` Bool,
     `tls_cert_self_signed` Bool,
     `tls_cert_expired` Bool,
     `tls_cert_chain_len` UInt8
@@ -269,8 +306,11 @@ CREATE TABLE IF NOT EXISTS probe_xdr_quic
     `txn_state` LowCardinality(String),
     `resp_time_ms` UInt64,
     `quic_version` String,
+    `quic_version_truncated` Bool,
     `quic_sni` String,
-    `quic_alpn` Array(String)
+    `quic_sni_truncated` Bool,
+    `quic_alpn` Array(String),
+    `quic_alpn_truncated` Bool
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(ts)
@@ -312,16 +352,25 @@ CREATE TABLE IF NOT EXISTS probe_xdr_mail
     `resp_time_ms` UInt64,
     `mail_proto` LowCardinality(String),
     `mail_from` String,
+    `mail_from_truncated` Bool,
     `mail_to` Array(String),
+    `mail_to_truncated` Bool,
     `mail_cc` Array(String),
+    `mail_cc_truncated` Bool,
     `mail_subject` String,
+    `mail_subject_truncated` Bool,
     `mail_message_id` String,
+    `mail_message_id_truncated` Bool,
     `mail_date` String,
+    `mail_date_truncated` Bool,
     `mail_x_mailer` String,
+    `mail_x_mailer_truncated` Bool,
     `mail_starttls` Bool,
     `mail_size` UInt64,
     `mail_attachments` Array(String),
-    `mail_status` String
+    `mail_attachments_truncated` Bool,
+    `mail_status` String,
+    `mail_status_truncated` Bool
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(ts)
@@ -363,14 +412,19 @@ CREATE TABLE IF NOT EXISTS probe_xdr_ftp
     `resp_time_ms` UInt64,
     `ftp_event` LowCardinality(String),
     `ftp_user` String,
+    `ftp_user_truncated` Bool,
     `ftp_command` String,
+    `ftp_command_truncated` Bool,
     `ftp_arg` String,
+    `ftp_arg_truncated` Bool,
     `ftp_reply_code` UInt16,
     `ftp_file_name` String,
+    `ftp_file_name_truncated` Bool,
     `ftp_file_size` UInt64,
     `ftp_transfer_dir` LowCardinality(String),
     `ftp_mode` LowCardinality(String),
-    `ftp_data_session_id` String
+    `ftp_data_session_id` String,
+    `ftp_data_session_id_truncated` Bool
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(ts)
@@ -411,16 +465,24 @@ CREATE TABLE IF NOT EXISTS probe_xdr_smb
     `txn_state` LowCardinality(String),
     `resp_time_ms` UInt64,
     `smb_version` String,
+    `smb_version_truncated` Bool,
     `smb_event` LowCardinality(String),
     `smb_user` String,
+    `smb_user_truncated` Bool,
     `smb_domain` String,
+    `smb_domain_truncated` Bool,
     `smb_host` String,
+    `smb_host_truncated` Bool,
     `smb_share` String,
+    `smb_share_truncated` Bool,
     `smb_file_name` String,
+    `smb_file_name_truncated` Bool,
     `smb_action` Array(String),
+    `smb_action_truncated` Bool,
     `smb_read_bytes` UInt64,
     `smb_write_bytes` UInt64,
     `smb_status` String,
+    `smb_status_truncated` Bool,
     `smb_encrypted` Bool
 )
 ENGINE = MergeTree
@@ -463,13 +525,19 @@ CREATE TABLE IF NOT EXISTS probe_xdr_remote
     `resp_time_ms` UInt64,
     `remote_proto` LowCardinality(String),
     `remote_client_ver` String,
+    `remote_client_ver_truncated` Bool,
     `remote_server_ver` String,
+    `remote_server_ver_truncated` Bool,
     `remote_hassh` String,
+    `remote_hassh_truncated` Bool,
     `remote_hassh_server` String,
+    `remote_hassh_server_truncated` Bool,
     `remote_user` String,
+    `remote_user_truncated` Bool,
     `remote_auth_result` LowCardinality(String),
     `remote_auth_attempts` UInt32,
-    `remote_security` String
+    `remote_security` String,
+    `remote_security_truncated` Bool
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(ts)
@@ -511,11 +579,15 @@ CREATE TABLE IF NOT EXISTS probe_xdr_db
     `resp_time_ms` UInt64,
     `db_type` LowCardinality(String),
     `db_user` String,
+    `db_user_truncated` Bool,
     `db_name` String,
+    `db_name_truncated` Bool,
     `db_sql` String,
+    `db_sql_truncated` Bool,
     `db_sql_type` LowCardinality(String),
     `db_ret_code` Int64,
     `db_ret_msg` String,
+    `db_ret_msg_truncated` Bool,
     `db_affected_rows` UInt64,
     `db_encrypted` Bool
 )
@@ -559,13 +631,19 @@ CREATE TABLE IF NOT EXISTS probe_xdr_auth
     `resp_time_ms` UInt64,
     `auth_proto` LowCardinality(String),
     `auth_user` String,
+    `auth_user_truncated` Bool,
     `auth_domain` String,
+    `auth_domain_truncated` Bool,
     `auth_result` LowCardinality(String),
     `auth_fail_reason` String,
+    `auth_fail_reason_truncated` Bool,
     `auth_service` String,
+    `auth_service_truncated` Bool,
     `auth_etype` String,
+    `auth_etype_truncated` Bool,
     `auth_framed_ip` IPv6,
-    `auth_calling_station` String
+    `auth_calling_station` String,
+    `auth_calling_station_truncated` Bool
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(ts)
@@ -609,7 +687,9 @@ CREATE TABLE IF NOT EXISTS probe_xdr_dhcp
     `dhcp_client_mac` String,
     `dhcp_assigned_ip` IPv6,
     `dhcp_hostname` String,
+    `dhcp_hostname_truncated` Bool,
     `dhcp_vendor_class` String,
+    `dhcp_vendor_class_truncated` Bool,
     `dhcp_lease_s` UInt64
 )
 ENGINE = MergeTree
@@ -660,9 +740,13 @@ CREATE TABLE IF NOT EXISTS probe_xdr_basic
     `ntp_mode` UInt8,
     `ntp_stratum` UInt8,
     `snmp_version` String,
+    `snmp_version_truncated` Bool,
     `snmp_community` String,
+    `snmp_community_truncated` Bool,
     `snmp_pdu_type` String,
-    `snmp_oids` Array(String)
+    `snmp_pdu_type_truncated` Bool,
+    `snmp_oids` Array(String),
+    `snmp_oids_truncated` Bool
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMMDD(ts)

@@ -388,26 +388,43 @@ message HTTPRecord {
   XdrHTTPTxnState txn_state = 57;
   uint64 resp_time_ms = 58;
   string http_method = 59;
+  bool http_method_truncated = 247;
   string http_host = 60;
+  bool http_host_truncated = 248;
   string http_uri = 61;
+  bool http_uri_truncated = 249;
   string http_uri_path = 62;
+  bool http_uri_path_truncated = 250;
   string http_version = 63;
+  bool http_version_truncated = 251;
   uint32 http_status = 64;
   string http_user_agent = 65;
+  bool http_user_agent_truncated = 252;
   string http_referer = 66;
+  bool http_referer_truncated = 253;
   string http_xff = 67;
+  bool http_xff_truncated = 254;
   string http_cookie = 68;
+  bool http_cookie_truncated = 255;
   string http_req_content_type = 69;
+  bool http_req_content_type_truncated = 256;
   string http_resp_content_type = 70;
+  bool http_resp_content_type_truncated = 257;
   uint64 http_req_body_len = 71;
   uint64 http_resp_body_len = 72;
   string http_location = 73;
+  bool http_location_truncated = 258;
   string http_server = 74;
+  bool http_server_truncated = 259;
   string http_auth_user = 75;
+  bool http_auth_user_truncated = 260;
   string http_req_headers = 76;
+  bool http_req_headers_truncated = 261;
   string http_resp_headers = 77;
+  bool http_resp_headers_truncated = 262;
   bytes http_req_body = 78;
   repeated string http_file_ids = 79;
+  bool http_file_ids_truncated = 263;
 }
 
 message DNSRecord {
@@ -445,12 +462,19 @@ message DNSRecord {
   uint64 resp_time_ms = 81;
   uint32 dns_trans_id = 82;
   string dns_qname = 83;
+  bool dns_qname_truncated = 264;
   string dns_qtype = 84;
+  bool dns_qtype_truncated = 265;
   string dns_qclass = 85;
+  bool dns_qclass_truncated = 266;
   string dns_rcode = 86;
+  bool dns_rcode_truncated = 267;
   repeated string dns_flags = 87;
+  bool dns_flags_truncated = 268;
   repeated string dns_answers = 88;
+  bool dns_answers_truncated = 269;
   repeated string dns_answer_ips = 89;
+  bool dns_answer_ips_truncated = 270;
   XdrDNSDNSTransport dns_transport = 90;
   uint32 dns_retrans = 91;
   bool dns_unanswered = 92;
@@ -490,23 +514,36 @@ message TLSRecord {
   XdrTLSTxnState txn_state = 93;
   uint64 resp_time_ms = 94;
   string tls_version = 95;
+  bool tls_version_truncated = 271;
   string tls_sni = 96;
+  bool tls_sni_truncated = 272;
   repeated string tls_alpn = 97;
+  bool tls_alpn_truncated = 273;
   string tls_cipher = 98;
+  bool tls_cipher_truncated = 274;
   string tls_ja3 = 99;
+  bool tls_ja3_truncated = 275;
   string tls_ja3s = 100;
+  bool tls_ja3s_truncated = 276;
   string tls_ja4 = 101;
+  bool tls_ja4_truncated = 277;
   bool tls_resumed = 102;
   XdrTLSTLSHandshakeResult tls_handshake_result = 103;
   uint32 tls_alert_code = 104;
   string tls_cert_subject = 105;
+  bool tls_cert_subject_truncated = 278;
   string tls_cert_issuer = 106;
+  bool tls_cert_issuer_truncated = 279;
   string tls_cert_serial = 107;
+  bool tls_cert_serial_truncated = 280;
   int64 tls_cert_not_before = 108;
   int64 tls_cert_not_after = 109;
   string tls_cert_sha1 = 110;
+  bool tls_cert_sha1_truncated = 281;
   string tls_cert_sha256 = 111;
+  bool tls_cert_sha256_truncated = 282;
   repeated string tls_cert_san = 112;
+  bool tls_cert_san_truncated = 283;
   bool tls_cert_self_signed = 113;
   bool tls_cert_expired = 114;
   uint32 tls_cert_chain_len = 115;
@@ -546,8 +583,11 @@ message QUICRecord {
   XdrQUICTxnState txn_state = 116;
   uint64 resp_time_ms = 117;
   string quic_version = 118;
+  bool quic_version_truncated = 284;
   string quic_sni = 119;
+  bool quic_sni_truncated = 285;
   repeated string quic_alpn = 120;
+  bool quic_alpn_truncated = 286;
 }
 
 message MailRecord {
@@ -585,16 +625,25 @@ message MailRecord {
   uint64 resp_time_ms = 122;
   XdrMailMailProto mail_proto = 123;
   string mail_from = 124;
+  bool mail_from_truncated = 287;
   repeated string mail_to = 125;
+  bool mail_to_truncated = 288;
   repeated string mail_cc = 126;
+  bool mail_cc_truncated = 289;
   string mail_subject = 127;
+  bool mail_subject_truncated = 290;
   string mail_message_id = 128;
+  bool mail_message_id_truncated = 291;
   string mail_date = 129;
+  bool mail_date_truncated = 292;
   string mail_x_mailer = 130;
+  bool mail_x_mailer_truncated = 293;
   bool mail_starttls = 131;
   uint64 mail_size = 132;
   repeated string mail_attachments = 133;
+  bool mail_attachments_truncated = 294;
   string mail_status = 134;
+  bool mail_status_truncated = 295;
 }
 
 message FTPRecord {
@@ -632,14 +681,19 @@ message FTPRecord {
   uint64 resp_time_ms = 136;
   XdrFTPFTPEvent ftp_event = 137;
   string ftp_user = 138;
+  bool ftp_user_truncated = 296;
   string ftp_command = 139;
+  bool ftp_command_truncated = 297;
   string ftp_arg = 140;
+  bool ftp_arg_truncated = 298;
   uint32 ftp_reply_code = 141;
   string ftp_file_name = 142;
+  bool ftp_file_name_truncated = 299;
   uint64 ftp_file_size = 143;
   XdrFTPFTPTransferDir ftp_transfer_dir = 144;
   XdrFTPFTPMode ftp_mode = 145;
   string ftp_data_session_id = 146;
+  bool ftp_data_session_id_truncated = 300;
 }
 
 message SMBRecord {
@@ -676,16 +730,24 @@ message SMBRecord {
   XdrSMBTxnState txn_state = 147;
   uint64 resp_time_ms = 148;
   string smb_version = 149;
+  bool smb_version_truncated = 301;
   XdrSMBSMBEvent smb_event = 150;
   string smb_user = 151;
+  bool smb_user_truncated = 302;
   string smb_domain = 152;
+  bool smb_domain_truncated = 303;
   string smb_host = 153;
+  bool smb_host_truncated = 304;
   string smb_share = 154;
+  bool smb_share_truncated = 305;
   string smb_file_name = 155;
+  bool smb_file_name_truncated = 306;
   repeated string smb_action = 156;
+  bool smb_action_truncated = 307;
   uint64 smb_read_bytes = 157;
   uint64 smb_write_bytes = 158;
   string smb_status = 159;
+  bool smb_status_truncated = 308;
   bool smb_encrypted = 160;
 }
 
@@ -724,13 +786,19 @@ message RemoteRecord {
   uint64 resp_time_ms = 162;
   XdrRemoteRemoteProto remote_proto = 163;
   string remote_client_ver = 164;
+  bool remote_client_ver_truncated = 309;
   string remote_server_ver = 165;
+  bool remote_server_ver_truncated = 310;
   string remote_hassh = 166;
+  bool remote_hassh_truncated = 311;
   string remote_hassh_server = 167;
+  bool remote_hassh_server_truncated = 312;
   string remote_user = 168;
+  bool remote_user_truncated = 313;
   XdrRemoteRemoteAuthResult remote_auth_result = 169;
   uint32 remote_auth_attempts = 170;
   string remote_security = 171;
+  bool remote_security_truncated = 314;
 }
 
 message DBRecord {
@@ -768,11 +836,15 @@ message DBRecord {
   uint64 resp_time_ms = 173;
   XdrDBDBType db_type = 174;
   string db_user = 175;
+  bool db_user_truncated = 315;
   string db_name = 176;
+  bool db_name_truncated = 316;
   string db_sql = 177;
+  bool db_sql_truncated = 317;
   XdrDBDBSQLType db_sql_type = 178;
   int64 db_ret_code = 179;
   string db_ret_msg = 180;
+  bool db_ret_msg_truncated = 318;
   uint64 db_affected_rows = 181;
   bool db_encrypted = 182;
 }
@@ -812,13 +884,19 @@ message AuthRecord {
   uint64 resp_time_ms = 184;
   XdrAuthAuthProto auth_proto = 185;
   string auth_user = 186;
+  bool auth_user_truncated = 319;
   string auth_domain = 187;
+  bool auth_domain_truncated = 320;
   XdrAuthAuthResult auth_result = 188;
   string auth_fail_reason = 189;
+  bool auth_fail_reason_truncated = 321;
   string auth_service = 190;
+  bool auth_service_truncated = 322;
   string auth_etype = 191;
+  bool auth_etype_truncated = 323;
   string auth_framed_ip = 192;
   string auth_calling_station = 193;
+  bool auth_calling_station_truncated = 324;
 }
 
 message DHCPRecord {
@@ -858,7 +936,9 @@ message DHCPRecord {
   string dhcp_client_mac = 197;
   string dhcp_assigned_ip = 198;
   string dhcp_hostname = 199;
+  bool dhcp_hostname_truncated = 325;
   string dhcp_vendor_class = 200;
+  bool dhcp_vendor_class_truncated = 326;
   uint64 dhcp_lease_s = 201;
 }
 
@@ -905,9 +985,13 @@ message BasicRecord {
   uint32 ntp_mode = 211;
   uint32 ntp_stratum = 212;
   string snmp_version = 213;
+  bool snmp_version_truncated = 327;
   string snmp_community = 214;
+  bool snmp_community_truncated = 328;
   string snmp_pdu_type = 215;
+  bool snmp_pdu_type_truncated = 329;
   repeated string snmp_oids = 216;
+  bool snmp_oids_truncated = 330;
 }
 
 message FileRecord {

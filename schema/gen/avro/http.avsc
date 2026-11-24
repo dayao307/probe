@@ -346,11 +346,29 @@
       "default": null
     },
     {
+      "name": "http_method_truncated",
+      "doc": "http_method是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_host",
       "doc": "Host 头",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "http_host_truncated",
+      "doc": "http_host是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -364,6 +382,15 @@
       "default": null
     },
     {
+      "name": "http_uri_truncated",
+      "doc": "http_uri是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_uri_path",
       "doc": "解码并归一化后的路径",
       "type": [
@@ -373,11 +400,29 @@
       "default": null
     },
     {
+      "name": "http_uri_path_truncated",
+      "doc": "http_uri_path是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_version",
       "doc": "HTTP 版本，HTTP/2 记为 2",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "http_version_truncated",
+      "doc": "http_version是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -400,11 +445,29 @@
       "default": null
     },
     {
+      "name": "http_user_agent_truncated",
+      "doc": "http_user_agent是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_referer",
       "doc": "Referer 头",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "http_referer_truncated",
+      "doc": "http_referer是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -418,11 +481,29 @@
       "default": null
     },
     {
+      "name": "http_xff_truncated",
+      "doc": "http_xff是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_cookie",
       "doc": "Cookie，可按安全策略掩码",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "http_cookie_truncated",
+      "doc": "http_cookie是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -436,11 +517,29 @@
       "default": null
     },
     {
+      "name": "http_req_content_type_truncated",
+      "doc": "http_req_content_type是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_resp_content_type",
       "doc": "响应 Content-Type",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "http_resp_content_type_truncated",
+      "doc": "http_resp_content_type是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -472,11 +571,29 @@
       "default": null
     },
     {
+      "name": "http_location_truncated",
+      "doc": "http_location是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_server",
       "doc": "Server 头",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "http_server_truncated",
+      "doc": "http_server是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -490,6 +607,15 @@
       "default": null
     },
     {
+      "name": "http_auth_user_truncated",
+      "doc": "http_auth_user是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_req_headers",
       "doc": "其它请求头的 JSON 文本，可选且默认关闭",
       "type": [
@@ -499,11 +625,29 @@
       "default": null
     },
     {
+      "name": "http_req_headers_truncated",
+      "doc": "http_req_headers是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
       "name": "http_resp_headers",
       "doc": "其它响应头的 JSON 文本，可选且默认关闭",
       "type": [
         "null",
         "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "http_resp_headers_truncated",
+      "doc": "http_resp_headers是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     },
@@ -525,6 +669,15 @@
           "type": "array",
           "items": "string"
         }
+      ],
+      "default": null
+    },
+    {
+      "name": "http_file_ids_truncated",
+      "doc": "http_file_ids是否被截断",
+      "type": [
+        "null",
+        "boolean"
       ],
       "default": null
     }
