@@ -10,10 +10,15 @@ URL="$1"
 EXPECTED_SHA="$2"
 OUTPUT="$3"
 mkdir -p "$(dirname "$OUTPUT")"
-curl -fL "$URL" -o "$OUTPUT"
-ACTUAL_SHA="$(sha256sum "$OUTPUT" | awk '{print $1}')"
+TEMP_OUTPUT="$(mktemp -- "${OUTPUT}.tmp.XXXXXX")"
+trap 'rm -f -- "$TEMP_OUTPUT"' EXIT
+
+curl -fL "$URL" -o "$TEMP_OUTPUT"
+ACTUAL_SHA="$(sha256sum "$TEMP_OUTPUT" | awk '{print $1}')"
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
     printf 'SHA-256 不匹配: 期望 %s，实际 %s\n' "$EXPECTED_SHA" "$ACTUAL_SHA" >&2
     exit 1
 fi
+chmod 0644 "$TEMP_OUTPUT"
+mv -- "$TEMP_OUTPUT" "$OUTPUT"
 printf '下载并校验成功: %s (%s)\n' "$OUTPUT" "$ACTUAL_SHA"

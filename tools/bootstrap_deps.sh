@@ -64,6 +64,10 @@ if [ "${PROBE_SKIP_PACKAGES:-0}" != "1" ]; then
             libjson-c-dev libyaml-dev libjansson-dev libmagic-dev libcap-ng-dev \
             libboost-dev zlib1g-dev liblz4-dev libzstd-dev libudev-dev \
             libhyperscan-dev curl xz-utils
+        if [ "$ARCH" = "x86_64" ]; then
+            as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+        fi
     elif command -v dnf >/dev/null 2>&1; then
         as_root dnf install -y \
             gcc gcc-c++ make autoconf automake autoconf-archive libtool pkgconf-pkg-config \

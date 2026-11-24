@@ -1,4 +1,4 @@
-{"mode":"meta","pcap":"tiny","elapsed_s":.150614030,"rules_loaded":"","rules_failed":"","alerts":0}
+{"mode":"meta","pcap":"tiny","elapsed_s":0.150614030,"rules_loaded":"","rules_failed":"","alerts":0}
 {"mode":"meta","pcap":"big","elapsed_s":8.136409490,"rules_loaded":"","rules_failed":"","alerts":0}
 {"mode":"full","pcap":"tiny","elapsed_s":36.365665730,"rules_loaded":"52666 rules successfully loaded","rules_failed":"0 rules failed","alerts":0}
 {"mode":"full","pcap":"big","elapsed_s":57.362839860,"rules_loaded":"52666 rules successfully loaded","rules_failed":"0 rules failed","alerts":9941}

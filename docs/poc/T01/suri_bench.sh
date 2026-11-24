@@ -4,13 +4,50 @@ set -e
 S=${SURI:-/opt/probe-deps/suricata}; PC=$1; CORE=$2; OUT=$3; WF=${4:-}; cd "$(dirname "$0")"
 export LD_LIBRARY_PATH=$(ls -d /opt/probe-deps/vectorscan/lib64 /opt/probe-deps/vectorscan/lib 2>/dev/null | head -1)
 while [ -n "$WF" ] && ! grep -q _DONE "$WF" 2>/dev/null; do sleep 10; done
+: > "$OUT"; : > "$OUT.meta"
 cat $(cat rules.list) > all.rules; : > empty.rules
 python3 -c "
 import struct
 f=open('$PC','rb');g=open('tiny.pcap','wb');g.write(f.read(24));h=f.read(16);g.write(h+f.read(struct.unpack('<IIII',h)[2]))"
-run(){ rm -rf log_$1_$2; mkdir -p log_$1_$2; t0=$(date +%s.%N)
-  taskset -c $CORE $S/bin/suricata -c $S/etc/suricata/suricata.yaml -S $3 -r $4 --runmode single -k none -l log_$1_$2 >/dev/null 2>&1 || echo "rc=$? $1 $2" >&2
-  t1=$(date +%s.%N); echo "{\"mode\":\"$1\",\"pcap\":\"$2\",\"elapsed_s\":$(echo "$t1-$t0"|bc),\"rules_loaded\":\"$(grep -oE '[0-9]+ rules successfully loaded' log_$1_$2/suricata.log | head -1)\",\"rules_failed\":\"$(grep -oE '[0-9]+ rules failed' log_$1_$2/suricata.log | head -1)\",\"alerts\":$(wc -l < log_$1_$2/fast.log)}" >> $OUT; }
+run() {
+    local mode="$1" capture="$2" rules="$3" pcap="$4"
+    local log_dir="log_${mode}_${capture}" start end elapsed rules_loaded rules_failed alerts
+
+    rm -rf "$log_dir"
+    mkdir -p "$log_dir"
+    start="$(date +%s.%N)"
+    taskset -c "$CORE" "$S/bin/suricata" \
+        -c "$S/etc/suricata/suricata.yaml" -S "$rules" -r "$pcap" \
+        --runmode single -k none -l "$log_dir" >/dev/null 2>&1
+    end="$(date +%s.%N)"
+    elapsed="$(python3 - "$start" "$end" <<'PY'
+from decimal import Decimal
+import sys
+
+print(f"{Decimal(sys.argv[2]) - Decimal(sys.argv[1]):.9f}")
+PY
+)"
+    rules_loaded="$(grep -oE '[0-9]+ rules successfully loaded' "$log_dir/suricata.log" | head -1 || true)"
+    rules_failed="$(grep -oE '[0-9]+ rules failed' "$log_dir/suricata.log" | head -1 || true)"
+    alerts="$(wc -l < "$log_dir/fast.log")"
+    python3 - "$OUT" "$mode" "$capture" "$elapsed" "$rules_loaded" "$rules_failed" "$alerts" <<'PY'
+import json
+import sys
+
+path, mode, capture, elapsed, rules_loaded, rules_failed, alerts = sys.argv[1:]
+record = {
+    "mode": mode,
+    "pcap": capture,
+    "elapsed_s": float(elapsed),
+    "rules_loaded": rules_loaded,
+    "rules_failed": rules_failed,
+    "alerts": int(alerts),
+}
+with open(path, "a", encoding="utf-8") as output:
+    output.write(json.dumps(record, separators=(",", ":")) + "\n")
+PY
+}
 for m in meta full; do R=empty.rules; [ $m = full ] && R=all.rules
   run $m tiny $R tiny.pcap; run $m big $R $PC; done
-$S/bin/suricata --build-info | grep -E 'Hyperscan|Version|Rust' >> $OUT; echo SURI_BENCH_DONE >> $OUT
+"$S/bin/suricata" --build-info | grep -E 'Hyperscan|Version|Rust' > "$OUT.meta"
+echo SURI_BENCH_DONE >> "$OUT.meta"

@@ -36,14 +36,28 @@ if cross_configure_only
 else
   mpm_dep = dependency('libhs', required: false)
 endif
-if mpm_choice != 'auto' and not mpm_dep.found()
-  error('mpm_lib=' + mpm_choice + ' 需要安装匹配的 libhs pkg-config 开发依赖')
-endif
 if cross_configure_only
   message('MPM 依赖检查跳过（configure-only）')
 elif mpm_dep.found()
-  message('MPM 后端: ' + (mpm_choice == 'auto' ? 'libhs 自动探测' : mpm_choice))
+  mpm_version = mpm_dep.version()
+  mpm_prefix = mpm_dep.get_variable(pkgconfig: 'prefix', default_value: '')
+  mpm_prefix_lower = mpm_prefix.to_lower()
+  if mpm_choice == 'vectorscan'
+    if not mpm_version.version_compare('>=5.4.11') and not mpm_prefix_lower.contains('vectorscan')
+      error('mpm_lib=vectorscan 要求 libhs version >= 5.4.11 或 pkg-config prefix 包含 vectorscan')
+    endif
+  endif
+  if mpm_choice == 'hyperscan'
+    if not mpm_version.version_compare('<5.4.11') or mpm_prefix_lower.contains('vectorscan')
+      error('mpm_lib=hyperscan 要求 libhs version < 5.4.11 且 pkg-config prefix 不包含 vectorscan')
+    endif
+  endif
+  message('MPM backend detected: libhs version ' + mpm_version +
+    ', pkg-config prefix ' + mpm_prefix)
 else
+  if mpm_choice != 'auto'
+    error('mpm_lib=' + mpm_choice + ' 需要安装匹配的 libhs pkg-config 开发依赖')
+  endif
   message('MPM 后端未安装；跳过独立的 libhs hello 目标')
 endif
 
