@@ -7,12 +7,27 @@ import subprocess
 from pathlib import Path
 
 
-def pkg_config_flags(option):
+PACKAGES = ("libdpdk", "libpcap", "cmocka")
+
+
+def pkg_config_flags(option, packages):
     output = subprocess.check_output(
-        ["pkg-config", option, "libdpdk", "libpcap", "cmocka"],
+        ["pkg-config", option, *packages],
         text=True,
     )
     return shlex.split(output)
+
+
+def pkg_config_rpath_flags(packages):
+    rpath_flags = []
+    for package in packages:
+        library_dir = subprocess.check_output(
+            ["pkg-config", "--variable=libdir", package],
+            text=True,
+        ).strip()
+        if library_dir:
+            rpath_flags.append(f"-Wl,-rpath,{library_dir}")
+    return rpath_flags
 
 
 def main():
@@ -27,8 +42,9 @@ def main():
         parser.error(f"没有发现 cmocka 测试源文件: {source_dir}")
 
     args.build_dir.mkdir(parents=True, exist_ok=True)
-    cflags = pkg_config_flags("--cflags")
-    libraries = pkg_config_flags("--libs")
+    cflags = pkg_config_flags("--cflags", PACKAGES)
+    libraries = pkg_config_flags("--libs", PACKAGES)
+    rpath_flags = pkg_config_rpath_flags(PACKAGES)
     sanitizer_flags = []
     if args.sanitize != "none":
         sanitizer_flags = [f"-fsanitize={args.sanitize}", "-fno-omit-frame-pointer"]
@@ -49,6 +65,7 @@ def main():
             "-o",
             str(binary),
             *libraries,
+            *rpath_flags,
         ]
         print(f"DISCOVERED: {source.name}", flush=True)
         compiled = subprocess.run(command, check=False)
