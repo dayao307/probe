@@ -1,7 +1,10 @@
 #include "dp_stage.h"
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
+
+_Static_assert(DP_NEXT_CONTINUE == 0U, "快速路径按字检查依赖 DP_NEXT_CONTINUE 为 0");
 
 bool dp_stage_valid(const struct dp_stage *stage)
 {
@@ -37,7 +40,7 @@ enum dp_stage_status dp_stage_run_rtc(struct dp_stage_ctx *ctx, const struct dp_
          */
         struct rte_mbuf *active[DP_MAX_BURST];
         uint16_t active_index[DP_MAX_BURST];
-        uint8_t next[DP_MAX_BURST];
+        uint8_t next[DP_MAX_BURST] __attribute__((aligned(8)));
         struct rte_mbuf **batch = packets;
         uint16_t active_count = packet_count;
         /* 首次压缩前 batch 即调用方数组，下标与原始下标一致，无需拷贝。 */
@@ -54,11 +57,24 @@ enum dp_stage_status dp_stage_run_rtc(struct dp_stage_ctx *ctx, const struct dp_
             bool jumped = false;
             uint16_t j;
 
-            memset(next, DP_NEXT_CONTINUE, active_count);
+            uint64_t any_decision = 0U;
+            uint16_t w;
+
+            memset(next, DP_NEXT_CONTINUE, sizeof(next));
             if (stages[stage_id].process(ctx, batch, active_count, next) != active_count) {
                 return DP_STAGE_ERR_PROCESS;
             }
             dispatches++;
+            /* DP_NEXT_CONTINUE 为 0：按 8 字节字检查是否全部继续，常见情形跳过逐包判定。 */
+            for (w = 0U; w < (uint16_t)((active_count + 7U) / 8U); w++) {
+                uint64_t word;
+
+                memcpy(&word, &next[w * 8U], sizeof(word));
+                any_decision |= word;
+            }
+            if (any_decision == 0U) {
+                continue;
+            }
             for (j = 0U; j < active_count; j++) {
                 uint8_t decision = next[j];
 
