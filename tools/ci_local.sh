@@ -216,6 +216,11 @@ PY
     if [ -d dp/include ]; then
         includes+=("-Idp/include")
     fi
+    for dir in dp/core dp/io; do
+        if [ -d "${dir}" ]; then
+            includes+=("-I${dir}")
+        fi
+    done
     if [ "${#unit_sources[@]}" -gt 0 ]; then
         clang-tidy --warnings-as-errors='*' "${unit_sources[@]}" -- -std=c11 \
             -D_DEFAULT_SOURCE "${mpm_define[@]}" "${includes[@]}" -Wall -Wextra "${cflags[@]}"
