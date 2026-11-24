@@ -4,7 +4,10 @@ set -e
 S=${SURI:-/opt/probe-deps/suricata}; PC=$1; CORE=$2; OUT=$3; WF=${4:-}; cd "$(dirname "$0")"
 export LD_LIBRARY_PATH=$(ls -d /opt/probe-deps/vectorscan/lib64 /opt/probe-deps/vectorscan/lib 2>/dev/null | head -1)
 while [ -n "$WF" ] && ! grep -q _DONE "$WF" 2>/dev/null; do sleep 10; done
-: > "$OUT"; : > "$OUT.meta"
+OUT_TMP="$OUT.tmp"; META_TMP="$OUT.meta.tmp"
+cleanup() { rm -f -- "$OUT_TMP" "$META_TMP"; }
+trap cleanup EXIT
+: > "$OUT_TMP"; : > "$META_TMP"
 cat $(cat rules.list) > all.rules; : > empty.rules
 python3 -c "
 import struct
@@ -30,7 +33,7 @@ PY
     rules_loaded="$(grep -oE '[0-9]+ rules successfully loaded' "$log_dir/suricata.log" | head -1 || true)"
     rules_failed="$(grep -oE '[0-9]+ rules failed' "$log_dir/suricata.log" | head -1 || true)"
     alerts="$(wc -l < "$log_dir/fast.log")"
-    python3 - "$OUT" "$mode" "$capture" "$elapsed" "$rules_loaded" "$rules_failed" "$alerts" <<'PY'
+    python3 - "$OUT_TMP" "$mode" "$capture" "$elapsed" "$rules_loaded" "$rules_failed" "$alerts" <<'PY'
 import json
 import sys
 
@@ -49,5 +52,7 @@ PY
 }
 for m in meta full; do R=empty.rules; [ $m = full ] && R=all.rules
   run $m tiny $R tiny.pcap; run $m big $R $PC; done
-"$S/bin/suricata" --build-info | grep -E 'Hyperscan|Version|Rust' > "$OUT.meta"
-echo SURI_BENCH_DONE >> "$OUT.meta"
+"$S/bin/suricata" --build-info | grep -E 'Hyperscan|Version|Rust' > "$META_TMP"
+echo SURI_BENCH_DONE >> "$META_TMP"
+mv -f -- "$OUT_TMP" "$OUT"
+mv -f -- "$META_TMP" "$OUT.meta"
