@@ -83,7 +83,7 @@ skip_gate() {
 cross_configure_check() {
     local build_dir="build/cross-aarch64"
     if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
-        printf '缺少交叉编译器 aarch64-linux-gnu-gcc；安装命令: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu\n' >&2
+        printf '缺少交叉编译器 aarch64-linux-gnu-gcc；安装方式: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu\n' >&2
         return 1
     fi
     if [ -f "$build_dir/meson-private/coredata.dat" ]; then
@@ -319,8 +319,13 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "dp/include 头文件独立编译" header_check
     if [ "$(uname -m)" = "aarch64" ]; then
         skip_gate "aarch64 Meson configure" "原生 ARM 构建覆盖"
-    else
+    elif command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
         run_gate "aarch64 Meson configure" cross_configure_check
+    elif [ "${PROBE_REQUIRE_CROSS:-0}" = "1" ]; then
+        run_gate "aarch64 Meson configure" cross_configure_check
+    else
+        skip_gate "aarch64 Meson configure" \
+            "缺少 aarch64-linux-gnu-gcc；安装方式: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu；设置 PROBE_REQUIRE_CROSS=1 可将其设为必需项"
     fi
     run_gate "PCAP JSONL 回归" regression_check
     if [ -f tests/pcap/MANIFEST.yaml ]; then

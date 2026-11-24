@@ -13,6 +13,8 @@ permissions:
 jobs:
   x86_64:
     runs-on: ubuntu-22.04
+    env:
+      PROBE_REQUIRE_CROSS: "1"
     steps:
       - uses: actions/checkout@v4
       - name: 安装构建依赖

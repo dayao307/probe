@@ -80,7 +80,7 @@ with open(sys.argv[1], encoding="utf-8") as config:
         match = re.match(r"^\s*GRUB_CMDLINE_LINUX(?:_DEFAULT)?\s*=\s*(.*?)\s*$", line)
         if match:
             try:
-                for token in shlex.split(match.group(1), comments=False, posix=True):
+                for token in shlex.split(match.group(1), comments=True, posix=True):
                     tokens.extend(token.split())
             except ValueError as error:
                 raise SystemExit(f"GRUB_CMDLINE_LINUX 引号无效: {error}") from error
