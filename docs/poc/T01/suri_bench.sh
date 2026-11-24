@@ -3,7 +3,17 @@
 set -e
 S=${SURI:-/opt/probe-deps/suricata}; PC=$1; CORE=$2; OUT=$3; WF=${4:-}; cd "$(dirname "$0")"
 export LD_LIBRARY_PATH=$(ls -d /opt/probe-deps/vectorscan/lib64 /opt/probe-deps/vectorscan/lib 2>/dev/null | head -1)
-while [ -n "$WF" ] && ! grep -q _DONE "$WF" 2>/dev/null; do sleep 10; done
+while [ -n "$WF" ]; do
+    if [ -f "$WF.meta" ]; then
+        WAIT_FILE="$WF.meta"
+    else
+        WAIT_FILE="$WF"
+    fi
+    if grep -q _DONE "$WAIT_FILE" 2>/dev/null; then
+        break
+    fi
+    sleep 10
+done
 OUT_TMP="$OUT.tmp"; META_TMP="$OUT.meta.tmp"
 cleanup() { rm -f -- "$OUT_TMP" "$META_TMP"; }
 trap cleanup EXIT
