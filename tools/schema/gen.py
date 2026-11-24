@@ -609,6 +609,8 @@ def render_proto(data):
         for field in record_fields(data, record):
             common = field in data["common"]
             field_type = proto_type(record, field, common)
+            if not field_type.startswith("repeated "):
+                field_type = f"optional {field_type}"
             lines.append(f"  {field_type} {field['name']} = {field['pb_id']};")
         lines.extend(["}", ""])
     return "\n".join(lines)
