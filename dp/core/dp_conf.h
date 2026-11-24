@@ -83,6 +83,9 @@ int dp_conf_apply_line(struct dp_conf *conf, const char *line, size_t length,
 /* 解析整段配置文本（最多 DP_CONF_MAX_LINES 行），随后执行 dp_conf_validate。 */
 int dp_conf_parse_buffer(struct dp_conf *conf, const char *text, size_t length,
                          struct dp_conf_error *err);
+/* 只读取并解析文件、不校验：供调用方叠加 -s 覆盖后再统一 dp_conf_validate。 */
+int dp_conf_read_file(struct dp_conf *conf, const char *path, struct dp_conf_error *err);
+/* dp_conf_read_file 后执行 dp_conf_validate。 */
 int dp_conf_load_file(struct dp_conf *conf, const char *path, struct dp_conf_error *err);
 int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err);
 const char *dp_sched_mode_name(enum dp_sched_mode mode);

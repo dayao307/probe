@@ -465,8 +465,8 @@ int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err)
     return 0;
 }
 
-int dp_conf_parse_buffer(struct dp_conf *conf, const char *text, size_t length,
-                         struct dp_conf_error *err)
+static int conf_parse_text(struct dp_conf *conf, const char *text, size_t length,
+                           struct dp_conf_error *err)
 {
     size_t start = 0U;
     uint32_t line = 0U;
@@ -494,10 +494,19 @@ int dp_conf_parse_buffer(struct dp_conf *conf, const char *text, size_t length,
         }
         start = end + 1U;
     }
+    return 0;
+}
+
+int dp_conf_parse_buffer(struct dp_conf *conf, const char *text, size_t length,
+                         struct dp_conf_error *err)
+{
+    if (conf_parse_text(conf, text, length, err) != 0) {
+        return -1;
+    }
     return dp_conf_validate(conf, err);
 }
 
-int dp_conf_load_file(struct dp_conf *conf, const char *path, struct dp_conf_error *err)
+int dp_conf_read_file(struct dp_conf *conf, const char *path, struct dp_conf_error *err)
 {
     static char text[DP_CONF_MAX_FILE_BYTES + 1U];
     FILE *file;
@@ -520,5 +529,13 @@ int dp_conf_load_file(struct dp_conf *conf, const char *path, struct dp_conf_err
     if (length > DP_CONF_MAX_FILE_BYTES) {
         return conf_fail(err, "配置文件超过 %u 字节", DP_CONF_MAX_FILE_BYTES);
     }
-    return dp_conf_parse_buffer(conf, text, length, err);
+    return conf_parse_text(conf, text, length, err);
+}
+
+int dp_conf_load_file(struct dp_conf *conf, const char *path, struct dp_conf_error *err)
+{
+    if (dp_conf_read_file(conf, path, err) != 0) {
+        return -1;
+    }
+    return dp_conf_validate(conf, err);
 }

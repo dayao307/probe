@@ -2,6 +2,9 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 #include <cmocka.h>
@@ -116,6 +119,31 @@ static void test_conf_reports_line_and_long_line(void **state)
     assert_int_not_equal(parse(&conf, text, &err), 0);
 }
 
+static void test_conf_read_file_defers_validation(void **state)
+{
+    static const char text[] = "dataplane.burst = 16\n";
+    static const char port[] = "port.0.pcap = a.pcap";
+    char path[] = "/tmp/probe-conf-XXXXXX";
+    struct dp_conf conf;
+    struct dp_conf_error err;
+    int fd = mkstemp(path);
+
+    (void)state;
+    assert_true(fd >= 0);
+    assert_int_equal(write(fd, text, sizeof(text) - 1U), (ssize_t)(sizeof(text) - 1U));
+    (void)close(fd);
+    dp_conf_defaults(&conf);
+    /* 文件本身缺端口：load 必须失败，read 只解析不校验，叠加覆盖后再校验通过。 */
+    assert_int_not_equal(dp_conf_load_file(&conf, path, &err), 0);
+    dp_conf_defaults(&conf);
+    assert_int_equal(dp_conf_read_file(&conf, path, &err), 0);
+    assert_int_equal(dp_conf_apply_line(&conf, port, strlen(port), &err), 0);
+    assert_int_equal(dp_conf_validate(&conf, &err), 0);
+    assert_int_equal(conf.burst, 16);
+    assert_int_not_equal(dp_conf_read_file(&conf, "/nonexistent/probe.conf", &err), 0);
+    (void)unlink(path);
+}
+
 static void test_lcore_list_capacity(void **state)
 {
     uint16_t list[4];
@@ -137,6 +165,7 @@ int main(void)
         cmocka_unit_test(test_conf_parses_full_file),
         cmocka_unit_test(test_conf_rejects_invalid_values),
         cmocka_unit_test(test_conf_reports_line_and_long_line),
+        cmocka_unit_test(test_conf_read_file_defers_validation),
         cmocka_unit_test(test_lcore_list_capacity),
     };
 

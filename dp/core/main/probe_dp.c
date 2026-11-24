@@ -72,7 +72,7 @@ static int load_config(int argc, char **argv)
     dp_conf_defaults(&g_conf);
     memset(&err, 0, sizeof(err));
     if (path != NULL) {
-        if (dp_conf_load_file(&g_conf, path, &err) != 0) {
+        if (dp_conf_read_file(&g_conf, path, &err) != 0) {
             fprintf(stderr, "配置错误 %s:%u: %s\n", path, err.line, err.message);
             return -1;
         }
