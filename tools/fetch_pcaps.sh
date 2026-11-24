@@ -9,6 +9,10 @@ fi
 URL="$1"
 EXPECTED_SHA="$2"
 OUTPUT="$3"
+if [ -d "$OUTPUT" ]; then
+    printf '错误: 目标路径是已存在目录: %s\n' "$OUTPUT" >&2
+    exit 1
+fi
 mkdir -p "$(dirname "$OUTPUT")"
 TEMP_OUTPUT="$(mktemp -- "${OUTPUT}.tmp.XXXXXX")"
 trap 'rm -f -- "$TEMP_OUTPUT"' EXIT
@@ -20,5 +24,5 @@ if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
     exit 1
 fi
 chmod 0644 "$TEMP_OUTPUT"
-mv -- "$TEMP_OUTPUT" "$OUTPUT"
+mv -fT -- "$TEMP_OUTPUT" "$OUTPUT"
 printf '下载并校验成功: %s (%s)\n' "$OUTPUT" "$ACTUAL_SHA"
