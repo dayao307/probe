@@ -1,0 +1,20 @@
+show port info all
+show port 0 rx_offload capabilities
+show port 0 tx_offload capabilities
+show port 0 rss-hash key
+show port 0 rss reta 512 (0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff)
+show port 0 rss-hash algorithm
+flow validate 0 ingress pattern eth / ipv4 / tcp / end actions rss func symmetric_toeplitz types ipv4-tcp end queues 0 1 2 3 end / end
+flow validate 0 ingress pattern eth / ipv4 / udp / end actions rss func symmetric_toeplitz types ipv4-udp end queues 0 1 2 3 end / end
+flow validate 0 ingress pattern eth / ipv6 / tcp / end actions rss func symmetric_toeplitz types ipv6-tcp end queues 0 1 2 3 end / end
+flow validate 0 ingress pattern eth / ipv4 / tcp / end actions rss func simple_xor types ipv4-tcp end queues 0 1 2 3 end / end
+flow validate 0 ingress pattern eth / ipv4 src is 10.0.0.1 / end actions drop / end
+flow validate 0 ingress pattern eth / ipv4 / udp dst is 4789 / vxlan / end actions queue index 1 / end
+flow validate 0 ingress pattern eth / ipv4 / tcp / end actions mark id 7 / queue index 2 / end
+flow validate 0 ingress pattern eth / ipv4 / tcp / end actions count / queue index 2 / end
+port config all rss all
+show port 0 rss-hash
+start
+show port stats all
+stop
+quit

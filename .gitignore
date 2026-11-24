@@ -1,0 +1,11 @@
+/build/
+/ctl/bin/
+/ctl/coverage.out
+/web/node_modules/
+/web/dist/
+*.core
+*.profraw
+*.profdata
+*.gcda
+*.gcno
+__pycache__/

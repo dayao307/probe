@@ -1,0 +1,549 @@
+EAL: Detected CPU lcores: 96
+EAL: Detected NUMA nodes: 2
+EAL: Detected static linkage of DPDK
+EAL: Multi-process socket /var/run/dpdk/t02/mp_socket
+EAL: Selected IOVA mode 'VA'
+EAL: VFIO support initialized
+EAL: Using IOMMU type 1 (Type 1)
+testpmd: create a new mbuf pool <mb_pool_0>: n=171456, size=2176, socket=0
+testpmd: preferred mempool ops selected: ring_mp_mc
+HNS3_DRIVER: 0000:7d:00.0 hns3_set_fiber_port_link_speed(): auto-negotiation is not supported, use default fixed speed!
+HNS3_DRIVER: 0000:7d:00.1 hns3_set_fiber_port_link_speed(): auto-negotiation is not supported, use default fixed speed!
+Interactive-mode selected
+Configuring Port 0 (socket 0)
+Port 0: 48:12:8F:9B:70:75
+Configuring Port 1 (socket 0)
+Port 1: 48:12:8F:9B:70:76
+Checking link statuses...
+testpmd> show port info all
+Done
+
+********************* Infos for port 0  *********************
+MAC address: 48:12:8F:9B:70:75
+Device name: 0000:7d:00.0
+Driver name: net_hns3
+Firmware-version: 1.21.0.1
+Devargs: 
+Connect to socket: 0
+memory allocation on the socket: 0
+Link status: down
+Link speed: None
+Link duplex: full-duplex
+Autoneg status: Off
+MTU: 1500
+Promiscuous mode: enabled
+Allmulticast mode: disabled
+Maximum number of MAC addresses: 128
+Maximum number of MAC addresses of hash filtering: 0
+VLAN offload: 
+  strip off, filter off, extend off, qinq strip off
+Hash key size in bytes: 40
+Redirection table size: 512
+Supported RSS offload flow types:
+  ipv4  ipv4-frag  ipv4-tcp  ipv4-udp  ipv4-sctp  ipv4-other
+  ipv6  ipv6-frag  ipv6-tcp  ipv6-udp  ipv6-sctp  ipv6-other
+  l4-dst-only  l4-src-only  l3-dst-only  l3-src-only
+Minimum size of RX buffer: 512
+Maximum size of RX buffer: 4096
+Maximum configurable length of RX packet: 9728
+Maximum configurable size of LRO aggregated packet: 64512
+Current number of RX queues: 16
+Max possible RX queues: 64
+Max possible number of RXDs per queue: 32768
+Min possible number of RXDs per queue: 64
+RXDs number alignment: 32
+Current number of TX queues: 16
+Max possible TX queues: 64
+Max possible number of TXDs per queue: 32768
+Min possible number of TXDs per queue: 64
+TXDs number alignment: 32
+Max segment number per packet: 63
+Max segment number per MTU/TSO: 8
+Device capabilities: 0x18( FLOW_RULE_KEEP FLOW_SHARED_OBJECT_KEEP )
+Device error handling mode: proactive
+Device private info:
+  - Device Base Info:
+	  -- name: 0000:7d:00.0
+	  -- adapter_state=STARTED
+	  -- nb_rx_queues=16 nb_tx_queues=16
+	  -- total_tqps_num=64 tqps_num=64 intr_tqps_num=63
+	  -- rss_size_max=32 alloc_rss_size=16 tx_qnum_per_tc=16
+	  -- min_tx_pkt_len=33 intr_mapping_mode=0 vlan_mode=0
+	  -- tso_mode=0 max_non_tso_bd_num=8
+	  -- max_tm_rate=100000 Mbps
+	  -- set link down: No
+	  -- rx_func_hint=none tx_func_hint=none
+	  -- dev_flags: lsc=1
+	  -- intr_conf: lsc=1 rxq=0
+  - Dev Capability:
+	  -- support DCB: Yes
+	  -- support COPPER: No
+	  -- support FD QUEUE REGION: No
+	  -- support PTP: No
+	  -- support TX PUSH: No
+	  -- support INDEP TXRX: No
+	  -- support STASH: No
+	  -- support SIMPLE BD: No
+	  -- support RXD Advanced Layout: No
+	  -- support OUTER UDP CKSUM: No
+	  -- support RAS IMP: No
+	  -- support TM: No
+	  -- support VF VLAN FILTER MOD: No
+	  -- support FC AUTO: No
+	  -- support GRO: Yes
+  - Rx/Tx Queue Info:
+	  -- first queue rxtx info:
+	       Rx: port=0 nb_desc=1024 free_thresh=32
+	       Tx: port=0 nb_desc=1024
+	  -- tx push: disabled
+	  -- enable state:
+	       Rx queue id | enable state bitMap
+	       0000 - 0015 | 11111111:11111111:
+	       Tx queue id | enable state bitMap
+	       0000 - 0015 | 11111111:11111111:
+	  -- Rx queue head and tail info:
+	       qid  sw_head  sw_hold  hw_head  hw_tail
+	        0    0        0        0        120
+	        1    0        0        0        120
+	        2    0        0        0        120
+	        3    0        0        0        120
+	        4    0        0        0        120
+	        5    0        0        0        120
+	        6    0        0        0        120
+	        7    0        0        0        120
+	        8    0        0        0        120
+	        9    0        0        0        120
+	        10   0        0        0        120
+	        11   0        0        0        120
+	        12   0        0        0        120
+	        13   0        0        0        120
+	        14   0        0        0        120
+	        15   0        0        0        120
+	  -- Tx queue head and tail info:
+	       qid  sw_head  sw_tail  hw_head  hw_tail
+	        0    0        0        0        0
+	        1    0        0        0        0
+	        2    0        0        0        0
+	        3    0        0        0        0
+	        4    0        0        0        0
+	        5    0        0        0        0
+	        6    0        0        0        0
+	        7    0        0        0        0
+	        8    0        0        0        0
+	        9    0        0        0        0
+	        10   0        0        0        0
+	        11   0        0        0        0
+	        12   0        0        0        0
+	        13   0        0        0        0
+	        14   0        0        0        0
+	        15   0        0        0        0
+  - pvid status: Off
+  - MAC Info:
+	  -- media_type=backplane
+	  -- query_type=1
+	  -- supported_speed=0x10
+	  -- advertising=0x0
+	  -- lp_advertising=0x0
+	  -- support_autoneg=No
+	  -- support_fc_autoneg=No
+  - VLAN Config Info:
+	  -- Port VLAN filter configuration
+	       nic_ingress           :Disable
+	       nic_egress            :Disable
+	  -- VF VLAN filter configuration
+	       nic_ingress           :Disable
+	       nic_egress            :Disable
+	  -- RX VLAN configuration
+	       vlan1_strip_en        :Disable
+	       vlan2_strip_en        :Disable
+	       vlan1_vlan_prionly    :Disable
+	       vlan2_vlan_prionly    :Disable
+	       vlan1_strip_discard   :Disable
+	       vlan2_strip_discard   :Disable
+	  -- TX VLAN configuration
+	       accept_tag1           :Enable
+	       accept_untag1         :Enable
+	       insert_tag1_en        :Disable
+	       default_vlan_tag1 = 0, qos = 0
+	       accept_tag2           :Enable
+	       accept_untag2         :Enable
+	       insert_tag2_en        :Disable
+	       default_vlan_tag2 = 0, qos = 0
+	       vlan_shift_mode       :Disable
+  - Fdir Info:
+	  -- mode=0 max_key_len=400 rule_num:1024 cnt_num:64
+	  -- key_sel=1 tuple_active=0x3bdfd890 meta_data_active=0xd0
+	  -- ipv6_word_en: in_s=3 in_d=3 out_s=0 out_d=0
+	  -- index_cfg: hash
+	  -- tuple_config: default
+	  -- active_tuples:
+	       outer_eth_type outer_ip_proto outer_src_port outer_dst_port
+	       outer_tun_vni outer_tun_flow_id inner_dst_mac inner_src_mac
+	       inner_vlan_tag1 inner_vlan_tag2 inner_eth_type inner_ip_tos
+	       inner_ip_proto inner_src_ip inner_dst_ip inner_src_port
+	       inner_dst_port inner_sctp_tag
+  - Flow Ctrl Info:
+	  -- fc_common_info:
+	       current_fc_status=0
+	       requested_fc_mode=0
+	  -- link_fc_info:
+	       Requested fc:
+	         Rx:	Off
+	         Tx:	Off
+	       Current fc:
+	         Rx:	Off
+	         Tx:	Off
+	       Autonegotiate: Off
+	       Pause time:	0xffff
+
+********************* Infos for port 1  *********************
+MAC address: 48:12:8F:9B:70:76
+Device name: 0000:7d:00.1
+Driver name: net_hns3
+Firmware-version: 1.21.0.1
+Devargs: 
+Connect to socket: 0
+memory allocation on the socket: 0
+Link status: down
+Link speed: None
+Link duplex: full-duplex
+Autoneg status: Off
+MTU: 1500
+Promiscuous mode: enabled
+Allmulticast mode: disabled
+Maximum number of MAC addresses: 128
+Maximum number of MAC addresses of hash filtering: 0
+VLAN offload: 
+  strip off, filter off, extend off, qinq strip off
+Hash key size in bytes: 40
+Redirection table size: 512
+Supported RSS offload flow types:
+  ipv4  ipv4-frag  ipv4-tcp  ipv4-udp  ipv4-sctp  ipv4-other
+  ipv6  ipv6-frag  ipv6-tcp  ipv6-udp  ipv6-sctp  ipv6-other
+  l4-dst-only  l4-src-only  l3-dst-only  l3-src-only
+Minimum size of RX buffer: 512
+Maximum size of RX buffer: 4096
+Maximum configurable length of RX packet: 9728
+Maximum configurable size of LRO aggregated packet: 64512
+Current number of RX queues: 16
+Max possible RX queues: 64
+Max possible number of RXDs per queue: 32768
+Min possible number of RXDs per queue: 64
+RXDs number alignment: 32
+Current number of TX queues: 16
+Max possible TX queues: 64
+Max possible number of TXDs per queue: 32768
+Min possible number of TXDs per queue: 64
+TXDs number alignment: 32
+Max segment number per packet: 63
+Max segment number per MTU/TSO: 8
+Device capabilities: 0x18( FLOW_RULE_KEEP FLOW_SHARED_OBJECT_KEEP )
+Device error handling mode: proactive
+Device private info:
+  - Device Base Info:
+	  -- name: 0000:7d:00.1
+	  -- adapter_state=STARTED
+	  -- nb_rx_queues=16 nb_tx_queues=16
+	  -- total_tqps_num=64 tqps_num=64 intr_tqps_num=63
+	  -- rss_size_max=32 alloc_rss_size=16 tx_qnum_per_tc=16
+	  -- min_tx_pkt_len=33 intr_mapping_mode=0 vlan_mode=0
+	  -- tso_mode=0 max_non_tso_bd_num=8
+	  -- max_tm_rate=100000 Mbps
+	  -- set link down: No
+	  -- rx_func_hint=none tx_func_hint=none
+	  -- dev_flags: lsc=1
+	  -- intr_conf: lsc=1 rxq=0
+  - Dev Capability:
+	  -- support DCB: Yes
+	  -- support COPPER: No
+	  -- support FD QUEUE REGION: No
+	  -- support PTP: No
+	  -- support TX PUSH: No
+	  -- support INDEP TXRX: No
+	  -- support STASH: No
+	  -- support SIMPLE BD: No
+	  -- support RXD Advanced Layout: No
+	  -- support OUTER UDP CKSUM: No
+	  -- support RAS IMP: No
+	  -- support TM: No
+	  -- support VF VLAN FILTER MOD: No
+	  -- support FC AUTO: No
+	  -- support GRO: Yes
+  - Rx/Tx Queue Info:
+	  -- first queue rxtx info:
+	       Rx: port=1 nb_desc=1024 free_thresh=32
+	       Tx: port=1 nb_desc=1024
+	  -- tx push: disabled
+	  -- enable state:
+	       Rx queue id | enable state bitMap
+	       0000 - 0015 | 11111111:11111111:
+	       Tx queue id | enable state bitMap
+	       0000 - 0015 | 11111111:11111111:
+	  -- Rx queue head and tail info:
+	       qid  sw_head  sw_hold  hw_head  hw_tail
+	        0    0        0        0        120
+	        1    0        0        0        120
+	        2    0        0        0        120
+	        3    0        0        0        120
+	        4    0        0        0        120
+	        5    0        0        0        120
+	        6    0        0        0        120
+	        7    0        0        0        120
+	        8    0        0        0        120
+	        9    0        0        0        120
+	        10   0        0        0        120
+	        11   0        0        0        120
+	        12   0        0        0        120
+	        13   0        0        0        120
+	        14   0        0        0        120
+	        15   0        0        0        120
+	  -- Tx queue head and tail info:
+	       qid  sw_head  sw_tail  hw_head  hw_tail
+	        0    0        0        0        0
+	        1    0        0        0        0
+	        2    0        0        0        0
+	        3    0        0        0        0
+	        4    0        0        0        0
+	        5    0        0        0        0
+	        6    0        0        0        0
+	        7    0        0        0        0
+	        8    0        0        0        0
+	        9    0        0        0        0
+	        10   0        0        0        0
+	        11   0        0        0        0
+	        12   0        0        0        0
+	        13   0        0        0        0
+	        14   0        0        0        0
+	        15   0        0        0        0
+  - pvid status: Off
+  - MAC Info:
+	  -- media_type=backplane
+	  -- query_type=1
+	  -- supported_speed=0x10
+	  -- advertising=0x0
+	  -- lp_advertising=0x0
+	  -- support_autoneg=No
+	  -- support_fc_autoneg=No
+  - VLAN Config Info:
+	  -- Port VLAN filter configuration
+	       nic_ingress           :Disable
+	       nic_egress            :Disable
+	  -- VF VLAN filter configuration
+	       nic_ingress           :Disable
+	       nic_egress            :Disable
+	  -- RX VLAN configuration
+	       vlan1_strip_en        :Disable
+	       vlan2_strip_en        :Disable
+	       vlan1_vlan_prionly    :Disable
+	       vlan2_vlan_prionly    :Disable
+	       vlan1_strip_discard   :Disable
+	       vlan2_strip_discard   :Disable
+	  -- TX VLAN configuration
+	       accept_tag1           :Enable
+	       accept_untag1         :Enable
+	       insert_tag1_en        :Disable
+	       default_vlan_tag1 = 0, qos = 0
+	       accept_tag2           :Enable
+	       accept_untag2         :Enable
+	       insert_tag2_en        :Disable
+	       default_vlan_tag2 = 0, qos = 0
+	       vlan_shift_mode       :Disable
+  - Fdir Info:
+	  -- mode=0 max_key_len=400 rule_num:1024 cnt_num:64
+	  -- key_sel=1 tuple_active=0x3bdfd890 meta_data_active=0xd0
+	  -- ipv6_word_en: in_s=3 in_d=3 out_s=0 out_d=0
+	  -- index_cfg: hash
+	  -- tuple_config: default
+	  -- active_tuples:
+	       outer_eth_type outer_ip_proto outer_src_port outer_dst_port
+	       outer_tun_vni outer_tun_flow_id inner_dst_mac inner_src_mac
+	       inner_vlan_tag1 inner_vlan_tag2 inner_eth_type inner_ip_tos
+	       inner_ip_proto inner_src_ip inner_dst_ip inner_src_port
+	       inner_dst_port inner_sctp_tag
+  - Flow Ctrl Info:
+	  -- fc_common_info:
+	  testpmd> show port 0 rx_offload capabilities
+testpmd> show port 0 tx_offload capabilities
+testpmd> show port 0 rss-hash key
+testpmd> show port 0 rss reta 512 (0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff,0xffffffffffffffff)
+Bad arguments
+testpmd> show port 0 rss-hash algorithm
+testpmd> flow validate 0 ingress pattern eth / ipv4 / tcp / end actions rss func symmetric_toeplitz types ipv4-tcp end queues 0 1 2 3 end / end
+HNS3_DRIVER: 0000:7d:00.0 hns3_flow_parse_pattern_act(): hash func, key and queues are global config, which work for all flow types. Recommend: don't set them together with pattern.
+     current_fc_status=0
+	       requested_fc_mode=0
+	  -- link_fc_info:
+	       Requested fc:
+	         Rx:	Off
+	         Tx:	Off
+	       Current fc:
+	         Rx:	Off
+	         Tx:	Off
+	       Autonegotiate: Off
+	       Pause time:	0xffff
+Rx Offloading Capabilities of port 0 :
+  Per Queue :
+  Per Port  : VLAN_STRIP IPV4_CKSUM UDP_CKSUM TCP_CKSUM TCP_LRO OUTER_IPV4_CKSUM VLAN_FILTER SCATTER KEEP_CRC SCTP_CKSUM OUTER_UDP_CKSUM RSS_HASH
+
+Tx Offloading Capabilities of port 0 :
+  Per Queue :
+  Per Port  : VLAN_INSERT IPV4_CKSUM UDP_CKSUM TCP_CKSUM SCTP_CKSUM TCP_TSO OUTER_IPV4_CKSUM QINQ_INSERT VXLAN_TNL_TSO GRE_TNL_TSO GENEVE_TNL_TSO MULTI_SEGS MBUF_FAST_FREE
+
+RSS functions:
+  ipv4  ipv4-frag  ipv4-other  ipv6  ipv6-frag  ipv6-other
+RSS key:
+6D5A56DA255B0EC24167253D43A38FB0D0CA2BCBAE7B30B477CB2DA38030F20C6A42B73BBEAC01FA
+RSS algorithm:
+  toeplitz
+Flow rule validated
+testpmd> flow validate 0 ingress pattern eth / ipv4 / udp / end actions rss func symmetric_toeplitz types ipv4-udp end queues 0 1 2 3 end / end
+HNS3_DRIVER: 0000:7d:00.0 hns3_flow_parse_pattern_act(): hash func, key and queues are global config, which work for all flow types. Recommend: don't set them together with pattern.
+Flow rule validated
+testpmd> flow validate 0 ingress pattern eth / ipv6 / tcp / end actions rss func symmetric_toeplitz types ipv6-tcp end queues 0 1 2 3 end / end
+HNS3_DRIVER: 0000:7d:00.0 hns3_flow_parse_pattern_act(): hash func, key and queues are global config, which work for all flow types. Recommend: don't set them together with pattern.
+Flow rule validated
+testpmd> flow validate 0 ingress pattern eth / ipv4 / tcp / end actions rss func simple_xor types ipv4-tcp end queues 0 1 2 3 end / end
+HNS3_DRIVER: 0000:7d:00.0 hns3_flow_parse_pattern_act(): hash func, key and queues are global config, which work for all flow types. Recommend: don't set them together with pattern.
+Flow rule validated
+testpmd> flow validate 0 ingress pattern eth / ipv4 src is 10.0.0.1 / end actions drop / end
+Flow rule validated
+testpmd> flow validate 0 ingress pattern eth / ipv4 / udp dst is 4789 / vxlan / end actions queue index 1 / end
+Flow rule validated
+testpmd> flow validate 0 ingress pattern eth / ipv4 / tcp / end actions mark id 7 / queue index 2 / end
+Flow rule validated
+testpmd> flow validate 0 ingress pattern eth / ipv4 / tcp / end actions count / queue index 2 / end
+Flow rule validated
+testpmd> port config all rss all
+testpmd> show port 0 rss-hash
+testpmd> start
+testpmd> show port stats all
+Port 0 modified RSS hash function based on hardware support,requested:0x137f83fffc configured:0x3ffc
+Port 1 modified RSS hash function based on hardware support,requested:0x137f83fffc configured:0x3ffc
+rss_hf 0x137f83fffc
+RSS functions:
+  sctp  ipv4  ipv4-frag  ipv4-tcp  ipv4-udp  ipv4-sctp
+  ipv4-other  ipv6  ipv6-frag  ipv6-tcp  ipv6-udp  ipv6-sctp
+  ipv6-other
+io packet forwarding - ports=2 - cores=2 - streams=32 - NUMA support enabled, MP allocation mode: native
+Logical Core 5 (socket 0) forwards packets on 16 streams:
+  RX P=0/Q=0 (socket 0) -> TX P=1/Q=0 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=0 (socket 0) -> TX P=0/Q=0 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=1 (socket 0) -> TX P=1/Q=1 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=1 (socket 0) -> TX P=0/Q=1 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=2 (socket 0) -> TX P=1/Q=2 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=2 (socket 0) -> TX P=0/Q=2 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=3 (socket 0) -> TX P=1/Q=3 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=3 (socket 0) -> TX P=0/Q=3 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=4 (socket 0) -> TX P=1/Q=4 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=4 (socket 0) -> TX P=0/Q=4 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=5 (socket 0) -> TX P=1/Q=5 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=5 (socket 0) -> TX P=0/Q=5 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=6 (socket 0) -> TX P=1/Q=6 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=6 (socket 0) -> TX P=0/Q=6 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=7 (socket 0) -> TX P=1/Q=7 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=7 (socket 0) -> TX P=0/Q=7 (socket 0) peer=02:00:00:00:00:00
+Logical Core 6 (socket 0) forwards packets on 16 streams:
+  RX P=0/Q=8 (socket 0) -> TX P=1/Q=8 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=8 (socket 0) -> TX P=0/Q=8 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=9 (socket 0) -> TX P=1/Q=9 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=9 (socket 0) -> TX P=0/Q=9 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=10 (socket 0) -> TX P=1/Q=10 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=10 (socket 0) -> TX P=0/Q=10 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=11 (socket 0) -> TX P=1/Q=11 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=11 (socket 0) -> TX P=0/Q=11 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=12 (socket 0) -> TX P=1/Q=12 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=12 (socket 0) -> TX P=0/Q=12 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=13 (socket 0) -> TX P=1/Q=13 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=13 (socket 0) -> TX P=0/Q=13 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=14 (socket 0) -> TX P=1/Q=14 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=14 (socket 0) -> TX P=0/Q=14 (socket 0) peer=02:00:00:00:00:00
+  RX P=0/Q=15 (socket 0) -> TX P=1/Q=15 (socket 0) peer=02:00:00:00:00:01
+  RX P=1/Q=15 (socket 0) -> TX P=0/Q=15 (socket 0) peer=02:00:00:00:00:00
+
+  io packet forwarding packets/burst=32
+  nb forwarding cores=2 - nb forwarding ports=2
+  port 0: RX queue number: 16 Tx queue number: 16
+    Rx offloads=0x80000 Tx offloads=0x10000
+    RX queue: 0
+      RX desc=1024 - RX free threshold=32
+      RX threshold registers: pthresh=0 hthresh=0  wthresh=0
+      RX Offloads=0x80000
+    TX queue: 0
+      TX desc=1024 - TX free threshold=928
+      TX threshold registers: pthresh=0 hthresh=0  wthresh=0
+      TX offloads=0x10000 - TX RS bit threshold=32
+  port 1: RX queue number: 16 Tx queue number: 16
+    Rx offloads=0x80000 Tx offloads=0x10000
+    RX queue: 0
+      RX desc=1024 - RX free threshold=32
+      RX threshold registers: pthresh=0 hthresh=0  wthresh=0
+      RX Offloads=0x80000
+    TX queue: 0
+      TX desc=1024 - TX free threshold=928
+      TX threshold registers: pthresh=0 hthresh=0  wthresh=0
+      TX offloads=0x10000 - TX RS bit threshold=32
+
+  ######################## NIC statistics for port 0  ########################
+  RX-packets: 0          RX-missed: 0          RX-bytes:  0
+  RX-errors: 0
+  RX-nombuf:  0         
+  TX-packets: 0          TX-errors: 0          TX-bytes:  0
+
+  Throughput (since last show)
+testpmd> stop
+testpmd> quit
+  Rx-pps:            0          Rx-bps:            0
+  Tx-pps:            0          Tx-bps:            0
+  ############################################################################
+
+  ######################## NIC statistics for port 1  ########################
+  RX-packets: 0          RX-missed: 0          RX-bytes:  0
+  RX-errors: 0
+  RX-nombuf:  0         
+  TX-packets: 0          TX-errors: 0          TX-bytes:  0
+
+  Throughput (since last show)
+  Rx-pps:            0          Rx-bps:            0
+  Tx-pps:            0          Tx-bps:            0
+  ############################################################################
+Telling cores to stop...
+Waiting for lcores to finish...
+
+  ---------------------- Forward statistics for port 0  ----------------------
+  RX-packets: 0              RX-dropped: 0             RX-total: 0
+  TX-packets: 0              TX-dropped: 0             TX-total: 0
+  ----------------------------------------------------------------------------
+
+  ---------------------- Forward statistics for port 1  ----------------------
+  RX-packets: 0              RX-dropped: 0             RX-total: 0
+  TX-packets: 0              TX-dropped: 0             TX-total: 0
+  ----------------------------------------------------------------------------
+
+  +++++++++++++++ Accumulated forward statistics for all ports+++++++++++++++
+  RX-packets: 0              RX-dropped: 0             RX-total: 0
+  TX-packets: 0              TX-dropped: 0             TX-total: 0
+  ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+Done.
+
+Stopping port 0...
+Stopping ports...
+Done
+
+Stopping port 1...
+Stopping ports...
+Done
+
+Shutting down port 0...
+HNS3_DRIVER: 0000:7d:00.0 hns3_dev_close(): Close port 0 finished
+Closing ports...
+Port 0 is closed
+Done
+
+Shutting down port 1...
+HNS3_DRIVER: 0000:7d:00.1 hns3_dev_close(): Close port 1 finished
+Closing ports...
+Port 1 is closed
+Done
+
+Bye...

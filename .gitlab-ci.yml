@@ -1,0 +1,21 @@
+stages:
+  - verify
+
+default:
+  interruptible: true
+
+x86_64:
+  stage: verify
+  tags:
+    - x86_64
+  script:
+    - ./tools/setup_env.sh
+    - ./tools/ci_local.sh
+
+kunpeng:
+  stage: verify
+  tags:
+    - kunpeng
+  script:
+    - ./tools/setup_env.sh
+    - ./tools/ci_local.sh

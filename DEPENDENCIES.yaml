@@ -1,0 +1,67 @@
+policy:
+  allowed_licenses:
+    - Apache-2.0
+    - BSD-2-Clause
+    - BSD-3-Clause
+    - ISC
+    - MIT
+  lgpl_linkage: shared-only
+dependencies:
+  - name: DPDK
+    version: "24.11.3"
+    license: BSD-3-Clause
+    pkg_config: libdpdk
+    linkage: shared
+  - name: libpcap
+    version: system
+    license: BSD-3-Clause
+    pkg_config: libpcap
+    linkage: shared
+  - name: cmocka
+    version: system
+    license: Apache-2.0
+    pkg_config: cmocka
+    linkage: shared
+  - name: Hyperscan
+    version: system
+    license: BSD-3-Clause
+    pkg_config: libhs
+    linkage: shared
+    optional: true
+  - name: Vectorscan
+    version: "5.4.11"
+    license: BSD-3-Clause
+    pkg_config: libhs
+    linkage: shared
+    install_prefix: /opt/probe-deps/vectorscan
+    optional: true
+    source_url: https://codeload.github.com/VectorCamp/vectorscan/tar.gz/refs/tags/vectorscan/5.4.11
+    sha256: 905f76ad1fa9e4ae0eb28232cac98afdb96c479666202c5a4c27871fb30a2711
+  - name: yyjson
+    version: "0.10.0"
+    license: MIT
+    pkg_config: yyjson
+    linkage: shared
+    install_prefix: /opt/probe-deps
+    source_url: https://codeload.github.com/ibireme/yyjson/tar.gz/refs/tags/0.10.0
+    sha256: 0d901cb2c45c5586e3f3a4245e58c2252d6b24bf4b402723f6179523d389b165
+  - name: libyara
+    version: "4.5.2"
+    license: BSD-3-Clause
+    pkg_config: yara
+    linkage: shared
+    install_prefix: /opt/probe-deps
+    source_url: https://codeload.github.com/VirusTotal/yara/tar.gz/refs/tags/v4.5.2
+    sha256: 1f87056fcb10ee361936ee7b0548444f7974612ebb0e681734d8de7df055d1ec
+  - name: nDPI
+    version: "6.0"
+    pkg_version: "6.0.0"
+    license: LGPL-3.0-only
+    pkg_config: libndpi
+    linkage: shared-only
+    install_prefix: /opt/probe-deps
+    source_url: https://github.com/ntop/nDPI/archive/refs/tags/6.0.tar.gz
+    sha256: 21fc40cab5505942c0b21d9bbaf73e9adf8162ddfe782e4cd072cab855a2eda9
+    configure:
+      - --with-only-libndpi
+      - --disable-static
