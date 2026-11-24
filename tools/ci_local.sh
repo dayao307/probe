@@ -26,7 +26,9 @@ for pkgconfig_dir in \
 done
 export PKG_CONFIG_PATH
 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+DPDK_LIBRARY_DIR="$(pkg-config --variable=libdir libdpdk 2>/dev/null || true)"
 for library_dir in \
+    "$DPDK_LIBRARY_DIR" \
     "$PROBE_DEPS_PREFIX/lib" \
     "$PROBE_DEPS_PREFIX/lib64" \
     "$PROBE_DEPS_PREFIX/lib/$(uname -m)-linux-gnu" \
