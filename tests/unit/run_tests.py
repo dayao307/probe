@@ -21,6 +21,18 @@ def libhs_available():
     ).returncode == 0
 
 
+def pkg_config_rpath_flags(packages):
+    rpath_flags = []
+    for package in packages:
+        library_dir = subprocess.check_output(
+            ["pkg-config", "--variable=libdir", package],
+            text=True,
+        ).strip()
+        if library_dir:
+            rpath_flags.append(f"-Wl,-rpath,{library_dir}")
+    return rpath_flags
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True, type=Path)
@@ -41,6 +53,7 @@ def main():
     args.build_dir.mkdir(parents=True, exist_ok=True)
     cflags = pkg_config_flags("--cflags", packages)
     libraries = pkg_config_flags("--libs", packages)
+    rpath_flags = pkg_config_rpath_flags(packages)
     include_flags = [
         "-I",
         str(repository_dir / "dp" / "include"),
@@ -94,6 +107,7 @@ def main():
             "-o",
             str(binary),
             *libraries,
+            *rpath_flags,
         ]
         print(f"DISCOVERED: {source.name}", flush=True)
         compiled = subprocess.run(command, check=False)
