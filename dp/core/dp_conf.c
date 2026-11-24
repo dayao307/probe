@@ -296,7 +296,7 @@ static int apply_key(struct dp_conf *conf, const char *key, const char *value,
     } else if (strcmp(key, "dataplane.ring_high_watermark") == 0) {
         char number[8];
         size_t length = strlen(value);
-        uint16_t pct;
+        uint16_t pct = 0U;
 
         if (length > 0U && value[length - 1U] == '%') {
             length--;
@@ -307,7 +307,9 @@ static int apply_key(struct dp_conf *conf, const char *key, const char *value,
             memcpy(number, value, length);
             number[length] = '\0';
             rc = parse_u16(number, 100U, &pct);
-            conf->ring_high_watermark_pct = (uint8_t)pct;
+            if (rc == 0) {
+                conf->ring_high_watermark_pct = (uint8_t)pct;
+            }
         }
     } else if (strcmp(key, "eal.main_lcore") == 0) {
         rc = parse_u16(value, DP_CONF_MAX_LCORES * 8U - 1U, &conf->main_lcore);
