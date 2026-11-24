@@ -26,7 +26,36 @@ executable(
   install: false,
 )
 
-if mpm_dep.found()
+interface_sources = files(
+  'core/config.c',
+  'core/detect_buf.c',
+  'core/dp_stage.c',
+  'core/event.c',
+  'core/flow.c',
+  'core/log.c',
+  'core/mempool_limits.c',
+  'core/mpm.c',
+  'core/pkt_meta.c',
+  'core/proto_parser.c',
+  'core/rcu.c',
+  'core/stats.c',
+)
+interface_dependencies = [dpdk_dep]
+interface_c_args = []
+if mpm_dep.found() and not cross_configure_only
+  interface_dependencies += [mpm_dep]
+  interface_c_args += ['-DMPM_HAVE_LIBHS=1']
+endif
+static_library(
+  'probe-dp-interfaces',
+  interface_sources,
+  include_directories: include_directories('include'),
+  dependencies: interface_dependencies,
+  c_args: interface_c_args,
+  install: false,
+)
+
+if mpm_dep.found() and not cross_configure_only
   executable(
     'probe-mpm-hello',
     'mpm_hello.c',
