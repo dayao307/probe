@@ -233,6 +233,7 @@ run_gate "依赖与工具探测" check_tools
 if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "第三方依赖许可证清单" python3 tools/check_dependencies.py
     run_gate "C 原生构建与 cmocka 单测" native_build_and_tests
+    run_gate "GRUB hugepage quoted parameters" tests/scripts/test_hugepages_check.sh
     run_gate "nDPI 6.0 动态链接" ndpi_link_check
     run_gate "yyjson/libyara 示例动态链接" dataplane_deps_link_check
     run_gate "Go 测试、构建与 golangci-lint" go_checks

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 GRUB_CONFIG="${PROBE_GRUB_CONFIG:-/etc/default/grub}"
-HUGEPAGE_SYSFS=/sys/kernel/mm/hugepages/hugepages-1048576kB
+HUGEPAGE_SYSFS="${PROBE_HUGEPAGE_SYSFS:-/sys/kernel/mm/hugepages/hugepages-1048576kB}"
+PROC_CMDLINE="${PROBE_PROC_CMDLINE:-/proc/cmdline}"
 MIN_TOTAL="${PROBE_HUGEPAGES_1G_MIN_TOTAL:-0}"
 MIN_FREE="${PROBE_HUGEPAGES_1G_MIN_FREE:-0}"
 
@@ -79,7 +80,8 @@ with open(sys.argv[1], encoding="utf-8") as config:
         match = re.match(r"^\s*GRUB_CMDLINE_LINUX(?:_DEFAULT)?\s*=\s*(.*?)\s*$", line)
         if match:
             try:
-                tokens.extend(shlex.split(match.group(1), comments=False, posix=True))
+                for token in shlex.split(match.group(1), comments=False, posix=True):
+                    tokens.extend(token.split())
             except ValueError as error:
                 raise SystemExit(f"GRUB_CMDLINE_LINUX 引号无效: {error}") from error
             if any(
@@ -95,10 +97,11 @@ PY
 )" || exit 1
 
 actual_parameters="$(
-    python3 - <<'PY'
+    python3 - "$PROC_CMDLINE" <<'PY'
 import sys
 
-tokens = open("/proc/cmdline", encoding="utf-8").read().split()
+with open(sys.argv[1], encoding="utf-8") as command_line:
+    tokens = command_line.read().split()
 for name in ("isolcpus", "nohz_full"):
     values = [token.split("=", 1)[1] for token in tokens if token.startswith(name + "=")]
     print(f"{name}={values[-1] if values else ''}")
