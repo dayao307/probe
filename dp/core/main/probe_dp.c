@@ -72,7 +72,7 @@ static int load_config(int argc, char **argv)
     dp_conf_defaults(&g_conf);
     memset(&err, 0, sizeof(err));
     if (path != NULL) {
-        if (dp_conf_load_file(&g_conf, path, &err) != 0 && override_count == 0) {
+        if (dp_conf_load_file(&g_conf, path, &err) != 0) {
             fprintf(stderr, "配置错误 %s:%u: %s\n", path, err.line, err.message);
             return -1;
         }
@@ -123,8 +123,10 @@ static void print_fallbacks(uint32_t flags)
     printf("]");
 }
 
-static void print_summary(const char *prefix, bool reta_equal)
+/* 返回 net_pcap 口的读错误总数：非零表示回放不完整。 */
+static uint64_t print_summary(const char *prefix, bool reta_equal)
 {
+    uint64_t pcap_errors = 0U;
     uint64_t packets = 0U;
     uint64_t bytes = 0U;
     uint64_t segments = 0U;
@@ -157,6 +159,9 @@ static void print_summary(const char *prefix, bool reta_equal)
 
         memset(&counters, 0, sizeof(counters));
         (void)dp_port_read_counters(port->port_id, &counters);
+        if (g_conf.ports[i].kind == DP_PORT_PCAP) {
+            pcap_errors += counters.ierrors;
+        }
         printf("%s{\"index\":%u,\"port_id\":%u,\"driver\":\"%s\",\"socket\":%d,"
                "\"rss\":\"%s\",\"reta_size\":%u,\"rss_key_len\":%u,\"mtu\":%u,"
                "\"scatter\":%s,\"rx_desc\":%u,\"fallbacks\":",
@@ -175,6 +180,7 @@ static void print_summary(const char *prefix, bool reta_equal)
            reta_equal ? "true" : "false", packets, bytes, segments, digest, truncated, drops,
            errors, bursts);
     (void)fflush(stdout);
+    return pcap_errors;
 }
 
 static bool all_workers_finished(void)
@@ -212,6 +218,7 @@ static int run(void)
     struct dp_port_request request;
     uint16_t port_ids[DP_CONF_MAX_PORTS];
     uint64_t idle_exit_tsc = 0U;
+    uint64_t pcap_errors;
     bool reta_equal = true;
     uint16_t i;
 
@@ -290,11 +297,15 @@ static int run(void)
     }
     manage_until_stop();
     rte_eal_mp_wait_lcore();
-    print_summary(prefix, reta_equal);
+    pcap_errors = print_summary(prefix, reta_equal);
     for (i = 0U; i < g_conf.port_count; i++) {
         dp_port_shutdown(g_ports[i].port_id);
     }
     rte_mempool_free(pool);
+    if (pcap_errors > 0U) {
+        fprintf(stderr, "PCAP 读取错误 %" PRIu64 " 次，回放不完整\n", pcap_errors);
+        return -1;
+    }
     return 0;
 }
 

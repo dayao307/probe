@@ -185,7 +185,25 @@ def main():
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
             print(f"FAIL: Jumbo: {error}", flush=True)
             failures += 1
-    print(f"net_pcap 回归汇总: {len(pcaps) + 2} 项，{failures} 个失败")
+
+        truncated = workdir / "truncated.pcap"
+        write_pcap(truncated, frames[:2])
+        data = truncated.read_bytes()
+        truncated.write_bytes(data[: len(data) - 100])
+        try:
+            run_probe(args.binary, [truncated], workdir, 3)
+            print("FAIL: 截断 PCAP 未报告读取错误", flush=True)
+            failures += 1
+        except RuntimeError as error:
+            if "回放不完整" in str(error):
+                print("PASS: 截断 PCAP 读取错误导致非零退出", flush=True)
+            else:
+                print(f"FAIL: 截断 PCAP: {error}", flush=True)
+                failures += 1
+        except (ValueError, subprocess.TimeoutExpired) as error:
+            print(f"FAIL: 截断 PCAP: {error}", flush=True)
+            failures += 1
+    print(f"net_pcap 回归汇总: {len(pcaps) + 3} 项，{failures} 个失败")
     return 1 if failures else 0
 
 

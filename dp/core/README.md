@@ -16,7 +16,7 @@
 
 ### 启动流程
 
-1. `probe-dp -c <文件> [-s key=value]...`：先读文件，再按顺序应用 `-s` 覆盖，最后统一校验。
+1. `probe-dp -c <文件> [-s key=value]...`：先读文件，再按顺序应用 `-s` 覆盖，最后统一校验。文件读取或解析失败时直接退出（不被 `-s` 掩盖）；net_pcap 口出现读错误（ierrors > 0，如截断 PCAP）时以非零码退出。
 2. `dp_lcore_plan_build` 规划角色；当前只接受 `rtc`，`pipeline2/pipeline3` 的规划已实现但启动时报错退出（第 2 部分实现）。
 3. `dp_eal_init`：`--file-prefix`（默认 `probe-dp<instance.id>`）、`--main-lcore`、`-l`、
    `--socket-mem/--socket-limit`（只在实例 NUMA 上分配大页）、PCI 口 `-a`，PCAP 口 `--no-pci --vdev net_pcap_i<实例>p<口>,rx_pcap=<文件>`。
@@ -67,12 +67,12 @@
 |----|------|------|
 | `instance.id` / `instance.numa` / `instance.numa_strict` | 0 / 0 / 1 | 实例号、NUMA、是否强制 NUMA 归属 |
 | `dataplane.sched_mode` | `rtc` | `rtc`/`pipeline2`/`pipeline3` |
-| `dataplane.burst` | 32 | 1~32 |
+| `dataplane.burst` | 32 | 4~32（hns3 等向量收包把请求数向下取整到 4 的倍数） |
 | `dataplane.pipeline2.rx_lcores` 等 | 4 / 4,14,13 | pipeline 核划分（第 2 部分使用） |
 | `dataplane.ring_size` / `ring_high_watermark` | 4096 / 80% | 第 2 部分使用 |
 | `eal.main_lcore` / `eal.lcores` | 10 / `17-47` | 实现方案 3.2 节 NUMA0 规划 |
 | `eal.memory_mb` / `eal.no_huge` / `eal.in_memory` / `eal.file_prefix` | 0 / 0 / 0 / 自动 | EAL 内存与隔离 |
-| `port.N.pci` / `port.N.pcap` | — | N ∈ {0,1}，同一实例不得混用 |
+| `port.N.pci` / `port.N.pcap` | — | N ∈ {0,1}，同一实例不得混用；PCI 短地址 `bb:dd.f` 自动补全为 `0000:bb:dd.f` |
 | `port.mtu` / `port.rx_desc` / `port.mbufs` / `port.mbuf_cache` | 9600 / 4096 / 2097151 / 256 | 端口与 mbuf 池 |
 | `run.offline_idle_ms` / `run.duration_s` | 200 / 0 | 离线空闲退出、最长运行时间（0 不限） |
 

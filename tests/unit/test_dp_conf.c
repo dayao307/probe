@@ -42,7 +42,7 @@ static void test_conf_parses_full_file(void **state)
                                "  eal.main_lcore=58  \n"
                                "eal.lcores = 65-68,70\n"
                                "port.0.pci = 0000:bd:00.0\n"
-                               "port.1.pci = 0000:bd:00.1\n"
+                               "port.1.pci = bd:00.1\n"
                                "\n"
                                "port.mtu = 9000\n";
     struct dp_conf conf;
@@ -69,6 +69,9 @@ static void test_conf_rejects_invalid_values(void **state)
     static const char *const bad[] = {
         "dataplane.burst = 33\nport.0.pcap = a\n",
         "dataplane.burst = 0\nport.0.pcap = a\n",
+        "dataplane.burst = 3\nport.0.pcap = a\n",
+        "instance.id = 5\nport.0.pcap = a\n",
+        "instance.numa = 9\nport.0.pcap = a\n",
         "dataplane.sched_mode = graph\nport.0.pcap = a\n",
         "dataplane.ring_size = 1000\nport.0.pcap = a\n",
         "unknown.key = 1\n",

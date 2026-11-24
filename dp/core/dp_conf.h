@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define DP_CONF_MIN_BURST 4U
 #define DP_CONF_MAX_LINE 512U
 #define DP_CONF_MAX_LINES 1024U
 #define DP_CONF_MAX_PORTS 2U

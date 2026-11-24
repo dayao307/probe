@@ -41,7 +41,7 @@ static int parse_u64(const char *text, uint64_t max, uint64_t *value)
             return -1;
         }
         digit = (uint64_t)(text[i] - '0');
-        if (result > (max - digit) / 10U) {
+        if (digit > max || result > (max - digit) / 10U) {
             return -1;
         }
         result = result * 10U + digit;
@@ -262,6 +262,14 @@ static int apply_port_key(struct dp_conf *conf, const char *key, const char *val
     if (copy_text(port->source, sizeof(port->source), value) != 0 || strchr(value, ',') != NULL) {
         return conf_fail(err, "端口 %u 的地址为空、过长或含逗号", index);
     }
+    /* 省略 PCI 域的短地址（bb:dd.f）补全为 DPDK 注册的设备名 0000:bb:dd.f。 */
+    if (port->kind == DP_PORT_PCI && strchr(value, ':') == strrchr(value, ':')) {
+        int written = snprintf(port->source, sizeof(port->source), "0000:%s", value);
+
+        if (written < 0 || (size_t)written >= sizeof(port->source)) {
+            return conf_fail(err, "端口 %u 的地址过长", index);
+        }
+    }
     if (index + 1U > conf->port_count) {
         conf->port_count = (uint16_t)(index + 1U);
     }
@@ -412,8 +420,9 @@ int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err)
     if (conf == NULL) {
         return conf_fail(err, "参数无效");
     }
-    if (conf->burst == 0U || conf->burst > DP_MAX_BURST) {
-        return conf_fail(err, "dataplane.burst 必须在 1~%u", DP_MAX_BURST);
+    /* 向量收包（如 hns3）把请求数向下取整到 4 的倍数，小于 4 会一直收不到包。 */
+    if (conf->burst < DP_CONF_MIN_BURST || conf->burst > DP_MAX_BURST) {
+        return conf_fail(err, "dataplane.burst 必须在 %u~%u", DP_CONF_MIN_BURST, DP_MAX_BURST);
     }
     if (conf->ring_size < 64U || !is_power_of_two(conf->ring_size)) {
         return conf_fail(err, "dataplane.ring_size 必须是 64~65536 的 2 的幂");
