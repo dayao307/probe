@@ -6,6 +6,9 @@ policy:
     - ISC
     - MIT
   lgpl_linkage: shared-only
+development_tools:
+  clang-format:
+    formatting_baseline: "17.0.6"
 dependencies:
   - name: DPDK
     version: "24.11.3"

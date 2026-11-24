@@ -16,20 +16,114 @@ struct field_table {
     uint16_t count_id;
 };
 
-#define FIELD_TABLE(record, RECORD)                                                                \
-    {                                                                                              \
-#record, dp_xdr_##record##_fields, dp_xdr_##record##_field_count,                          \
-            DP_XDR_##RECORD##_FIELD_BASE, DP_XDR_##RECORD##_FIELD_COUNT                            \
-    }
-
 static void test_generated_field_tables(void **state)
 {
     const struct field_table tables[] = {
-        FIELD_TABLE(session, SESSION), FIELD_TABLE(http, HTTP), FIELD_TABLE(dns, DNS),
-        FIELD_TABLE(tls, TLS),         FIELD_TABLE(quic, QUIC), FIELD_TABLE(mail, MAIL),
-        FIELD_TABLE(ftp, FTP),         FIELD_TABLE(smb, SMB),   FIELD_TABLE(remote, REMOTE),
-        FIELD_TABLE(db, DB),           FIELD_TABLE(auth, AUTH), FIELD_TABLE(dhcp, DHCP),
-        FIELD_TABLE(basic, BASIC),     FIELD_TABLE(file, FILE), FIELD_TABLE(alert, ALERT),
+        {
+            .name = "session",
+            .fields = dp_xdr_session_fields,
+            .count = dp_xdr_session_field_count,
+            .first_id = DP_XDR_SESSION_FIELD_BASE,
+            .count_id = DP_XDR_SESSION_FIELD_COUNT,
+        },
+        {
+            .name = "http",
+            .fields = dp_xdr_http_fields,
+            .count = dp_xdr_http_field_count,
+            .first_id = DP_XDR_HTTP_FIELD_BASE,
+            .count_id = DP_XDR_HTTP_FIELD_COUNT,
+        },
+        {
+            .name = "dns",
+            .fields = dp_xdr_dns_fields,
+            .count = dp_xdr_dns_field_count,
+            .first_id = DP_XDR_DNS_FIELD_BASE,
+            .count_id = DP_XDR_DNS_FIELD_COUNT,
+        },
+        {
+            .name = "tls",
+            .fields = dp_xdr_tls_fields,
+            .count = dp_xdr_tls_field_count,
+            .first_id = DP_XDR_TLS_FIELD_BASE,
+            .count_id = DP_XDR_TLS_FIELD_COUNT,
+        },
+        {
+            .name = "quic",
+            .fields = dp_xdr_quic_fields,
+            .count = dp_xdr_quic_field_count,
+            .first_id = DP_XDR_QUIC_FIELD_BASE,
+            .count_id = DP_XDR_QUIC_FIELD_COUNT,
+        },
+        {
+            .name = "mail",
+            .fields = dp_xdr_mail_fields,
+            .count = dp_xdr_mail_field_count,
+            .first_id = DP_XDR_MAIL_FIELD_BASE,
+            .count_id = DP_XDR_MAIL_FIELD_COUNT,
+        },
+        {
+            .name = "ftp",
+            .fields = dp_xdr_ftp_fields,
+            .count = dp_xdr_ftp_field_count,
+            .first_id = DP_XDR_FTP_FIELD_BASE,
+            .count_id = DP_XDR_FTP_FIELD_COUNT,
+        },
+        {
+            .name = "smb",
+            .fields = dp_xdr_smb_fields,
+            .count = dp_xdr_smb_field_count,
+            .first_id = DP_XDR_SMB_FIELD_BASE,
+            .count_id = DP_XDR_SMB_FIELD_COUNT,
+        },
+        {
+            .name = "remote",
+            .fields = dp_xdr_remote_fields,
+            .count = dp_xdr_remote_field_count,
+            .first_id = DP_XDR_REMOTE_FIELD_BASE,
+            .count_id = DP_XDR_REMOTE_FIELD_COUNT,
+        },
+        {
+            .name = "db",
+            .fields = dp_xdr_db_fields,
+            .count = dp_xdr_db_field_count,
+            .first_id = DP_XDR_DB_FIELD_BASE,
+            .count_id = DP_XDR_DB_FIELD_COUNT,
+        },
+        {
+            .name = "auth",
+            .fields = dp_xdr_auth_fields,
+            .count = dp_xdr_auth_field_count,
+            .first_id = DP_XDR_AUTH_FIELD_BASE,
+            .count_id = DP_XDR_AUTH_FIELD_COUNT,
+        },
+        {
+            .name = "dhcp",
+            .fields = dp_xdr_dhcp_fields,
+            .count = dp_xdr_dhcp_field_count,
+            .first_id = DP_XDR_DHCP_FIELD_BASE,
+            .count_id = DP_XDR_DHCP_FIELD_COUNT,
+        },
+        {
+            .name = "basic",
+            .fields = dp_xdr_basic_fields,
+            .count = dp_xdr_basic_field_count,
+            .first_id = DP_XDR_BASIC_FIELD_BASE,
+            .count_id = DP_XDR_BASIC_FIELD_COUNT,
+        },
+        {
+            .name = "file",
+            .fields = dp_xdr_file_fields,
+            .count = dp_xdr_file_field_count,
+            .first_id = DP_XDR_FILE_FIELD_BASE,
+            .count_id = DP_XDR_FILE_FIELD_COUNT,
+        },
+        {
+            .name = "alert",
+            .fields = dp_xdr_alert_fields,
+            .count = dp_xdr_alert_field_count,
+            .first_id = DP_XDR_ALERT_FIELD_BASE,
+            .count_id = DP_XDR_ALERT_FIELD_COUNT,
+        },
     };
 
     (void)state;
@@ -42,8 +136,7 @@ static void test_generated_field_tables(void **state)
             assert_non_null(field->name);
             assert_true(field->name[0] != '\0');
             if (field->type == DP_XDR_TYPE_STRING || field->type == DP_XDR_TYPE_BYTES ||
-                field->type == DP_XDR_TYPE_LIST_STRING ||
-                field->type == DP_XDR_TYPE_LIST_U16) {
+                field->type == DP_XDR_TYPE_LIST_STRING || field->type == DP_XDR_TYPE_LIST_U16) {
                 assert_true(field->max_len > 0);
             }
             for (size_t other_index = field_index + 1; other_index < table->count; other_index++) {
