@@ -18,10 +18,11 @@ enum dp_xdr_field_type {
     DP_XDR_TYPE_MAC = 8,
     DP_XDR_TYPE_STRING = 9,
     DP_XDR_TYPE_TS_NS = 10,
-    DP_XDR_TYPE_U16 = 11,
-    DP_XDR_TYPE_U32 = 12,
-    DP_XDR_TYPE_U64 = 13,
-    DP_XDR_TYPE_U8 = 14,
+    DP_XDR_TYPE_U8 = 11,
+    DP_XDR_TYPE_U16 = 12,
+    DP_XDR_TYPE_U32 = 13,
+    DP_XDR_TYPE_U64 = 14,
+    DP_XDR_TYPE_LIST_U16 = 15,
 };
 
 enum dp_xdr_field_flags {

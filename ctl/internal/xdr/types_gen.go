@@ -20,7 +20,7 @@ type SessionRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -80,7 +80,7 @@ type HTTPRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -137,7 +137,7 @@ type DNSRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -184,7 +184,7 @@ type TLSRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -241,7 +241,7 @@ type QUICRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -280,7 +280,7 @@ type MailRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -328,7 +328,7 @@ type FTPRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -374,7 +374,7 @@ type SMBRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -422,7 +422,7 @@ type RemoteRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -467,7 +467,7 @@ type DBRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -512,7 +512,7 @@ type AuthRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -557,7 +557,7 @@ type DHCPRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -599,7 +599,7 @@ type BasicRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -648,7 +648,7 @@ type FileRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`
@@ -698,7 +698,7 @@ type AlertRecord struct {
 	AssetSrc string `json:"asset_src"`
 	AssetDst string `json:"asset_dst"`
 	Ts int64 `json:"ts"`
-	VlanID []string `json:"vlan_id"`
+	VlanID []uint16 `json:"vlan_id"`
 	TunnelType string `json:"tunnel_type"`
 	TunnelID uint32 `json:"tunnel_id"`
 	SrcIP string `json:"src_ip"`

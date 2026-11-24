@@ -312,7 +312,7 @@ message SessionRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -371,7 +371,7 @@ message HTTPRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -427,7 +427,7 @@ message DNSRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -473,7 +473,7 @@ message TLSRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -529,7 +529,7 @@ message QUICRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -567,7 +567,7 @@ message MailRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -614,7 +614,7 @@ message FTPRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -659,7 +659,7 @@ message SMBRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -706,7 +706,7 @@ message RemoteRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -750,7 +750,7 @@ message DBRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -794,7 +794,7 @@ message AuthRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -838,7 +838,7 @@ message DHCPRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -879,7 +879,7 @@ message BasicRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -927,7 +927,7 @@ message FileRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;
@@ -976,7 +976,7 @@ message AlertRecord {
   string asset_src = 14;
   string asset_dst = 15;
   int64 ts = 16;
-  repeated string vlan_id = 17;
+  repeated uint32 vlan_id = 17;
   string tunnel_type = 18;
   uint32 tunnel_id = 19;
   string src_ip = 20;

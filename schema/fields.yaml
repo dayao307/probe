@@ -146,12 +146,12 @@ common:
   desc: UTC 时间戳，纳秒精度
   pb_id: 16
 - name: vlan_id
-  type: list_string
+  type: list_u16
   max_len: 8
   default_output: true
   sensitive: false
   since: 1.0.0
-  desc: VLAN 标签列表，元素为十进制整数文本
+  desc: VLAN 标签 ID 列表
   pb_id: 17
 - name: tunnel_type
   type: string

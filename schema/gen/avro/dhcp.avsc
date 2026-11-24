@@ -182,12 +182,12 @@
     },
     {
       "name": "vlan_id",
-      "doc": "VLAN 标签列表，元素为十进制整数文本",
+      "doc": "VLAN 标签 ID 列表",
       "type": [
         "null",
         {
           "type": "array",
-          "items": "string"
+          "items": "int"
         }
       ],
       "default": null

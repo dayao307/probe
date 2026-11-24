@@ -42,7 +42,8 @@ static void test_generated_field_tables(void **state)
             assert_non_null(field->name);
             assert_true(field->name[0] != '\0');
             if (field->type == DP_XDR_TYPE_STRING || field->type == DP_XDR_TYPE_BYTES ||
-                field->type == DP_XDR_TYPE_LIST_STRING) {
+                field->type == DP_XDR_TYPE_LIST_STRING ||
+                field->type == DP_XDR_TYPE_LIST_U16) {
                 assert_true(field->max_len > 0);
             }
             for (size_t other_index = field_index + 1; other_index < table->count; other_index++) {

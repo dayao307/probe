@@ -17,23 +17,25 @@ except ImportError as error:
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "schema" / "fields.yaml"
-ALLOWED_TYPES = {
+C_FIELD_TYPE_ORDER = (
+    "bool",
+    "bytes",
+    "enum",
+    "f64",
+    "i64",
+    "ip",
+    "list_string",
+    "mac",
+    "string",
+    "ts_ns",
     "u8",
     "u16",
     "u32",
     "u64",
-    "i64",
-    "f64",
-    "bool",
-    "string",
-    "bytes",
-    "ip",
-    "mac",
-    "ts_ns",
-    "enum",
-    "list_string",
-}
-LENGTH_TYPES = {"string", "bytes", "list_string"}
+    "list_u16",
+)
+ALLOWED_TYPES = set(C_FIELD_TYPE_ORDER)
+LENGTH_TYPES = {"string", "bytes", "list_string", "list_u16"}
 NAME_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 GO_INITIALISMS = {
@@ -285,7 +287,7 @@ def render_c_header(data):
         "",
         "enum dp_xdr_field_type {",
     ]
-    for index, field_type in enumerate(sorted(ALLOWED_TYPES), 1):
+    for index, field_type in enumerate(C_FIELD_TYPE_ORDER, 1):
         lines.append(f"    {c_type(field_type)} = {index},")
     lines.extend(
         [
@@ -393,6 +395,7 @@ def clickhouse_type(field):
         "ts_ns": "DateTime64(9, 'UTC')",
         "enum": "LowCardinality(String)",
         "list_string": "Array(String)",
+        "list_u16": "Array(UInt16)",
     }
     return scalar_types[field_type]
 
@@ -445,6 +448,7 @@ def avro_type(record, field, common):
         "mac": "string",
         "ts_ns": {"type": "long", "logicalType": "timestamp-nanos"},
         "list_string": {"type": "array", "items": "string"},
+        "list_u16": {"type": "array", "items": "int"},
     }
     if field_type == "enum":
         return {
@@ -493,6 +497,7 @@ def proto_type(record, field, common):
         "mac": "string",
         "ts_ns": "int64",
         "list_string": "repeated string",
+        "list_u16": "repeated uint32",
     }
     if field_type == "enum":
         return proto_enum_name(record, field, common)
@@ -547,6 +552,7 @@ def go_type(field):
         "ts_ns": "int64",
         "enum": "string",
         "list_string": "[]string",
+        "list_u16": "[]uint16",
     }[field["type"]]
 
 
@@ -595,7 +601,7 @@ def render_dictionary(data):
         "",
         "C 事件 TLV 字段 ID 由 `pb_id + 255` 映射，编号从 256 开始以避开 `dp_event_type` 的现有值 1–5。",
         "",
-        "字符串和字节串的 `max_len` 单位为字节；`list_string` 的 `max_len` 单位为元素个数。",
+        "字符串和字节串的 `max_len` 单位为字节；list 类型的 `max_len` 单位为元素个数。",
         "",
         "公共字段按 YAML 中的顺序出现在每类话单字段表的前部。",
         "",
