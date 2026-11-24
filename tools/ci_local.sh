@@ -3,7 +3,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-export PATH="$HOME/.local/bin:$HOME/.local/opt/go1.22.12/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.local/opt/go1.22.12/bin:/usr/local/go/bin:$PATH"
 PROBE_DEPS_PREFIX="${PROBE_DEPS_PREFIX:-/opt/probe-deps}"
 PROBE_VECTORSCAN_PREFIX="${PROBE_VECTORSCAN_PREFIX:-$PROBE_DEPS_PREFIX/vectorscan}"
 export PROBE_DEPS_PREFIX PROBE_VECTORSCAN_PREFIX
@@ -102,6 +102,14 @@ check_tools() {
         printf '缺少关键依赖: libndpi 6.0.0；运行 tools/setup_env.sh 安装 nDPI 6.0。\n' >&2
         return 1
     fi
+    if [ "$(pkg-config --modversion yyjson 2>/dev/null || true)" != "0.10.0" ]; then
+        printf '缺少关键依赖: yyjson 0.10.0；运行 tools/setup_env.sh 安装。\n' >&2
+        return 1
+    fi
+    if [ "$(pkg-config --modversion yara 2>/dev/null || true)" != "4.5.2" ]; then
+        printf '缺少关键依赖: libyara 4.5.2；运行 tools/setup_env.sh 安装。\n' >&2
+        return 1
+    fi
     if ! pkg-config --exists libpcap || ! pkg-config --exists cmocka; then
         printf '缺少关键依赖: libpcap 或 cmocka；请按 README 的系统包清单安装。\n' >&2
         return 1
@@ -143,7 +151,7 @@ tidy_check() {
         return 1
     fi
     mapfile -t cflags < <(
-        python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka", "libndpi"], text=True))))'
+        python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka", "libndpi", "yyjson", "yara"], text=True))))'
     )
     clang-tidy --warnings-as-errors='*' "${sources[@]}" -- -std=c11 -D_DEFAULT_SOURCE \
         -Wall -Wextra "${cflags[@]}"
@@ -151,8 +159,21 @@ tidy_check() {
 
 ndpi_link_check() {
     local binary="build/native/dp/probe-ndpi-hello"
-    if ! ldd "$binary" | rg -q 'libndpi\.so'; then
+    if ! ldd "$binary" | grep -q 'libndpi\.so'; then
         printf 'nDPI 必须以动态库方式链接: %s\n' "$binary" >&2
+        return 1
+    fi
+    "$binary"
+}
+
+dataplane_deps_link_check() {
+    local binary="build/native/dp/probe-deps-hello"
+    if ! ldd "$binary" | grep -q 'libyyjson\.so'; then
+        printf 'yyjson 必须以动态库方式链接: %s\n' "$binary" >&2
+        return 1
+    fi
+    if ! ldd "$binary" | grep -q 'libyara\.so'; then
+        printf 'libyara 必须以动态库方式链接: %s\n' "$binary" >&2
         return 1
     fi
     "$binary"
@@ -196,6 +217,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "第三方依赖许可证清单" python3 tools/check_dependencies.py
     run_gate "C 原生构建与 cmocka 单测" native_build_and_tests
     run_gate "nDPI 6.0 动态链接" ndpi_link_check
+    run_gate "yyjson/libyara 示例动态链接" dataplane_deps_link_check
     run_gate "Go 测试、构建与 golangci-lint" go_checks
     run_gate "clang-format" format_check
     run_gate "clang-tidy" tidy_check

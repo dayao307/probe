@@ -16,6 +16,8 @@ dpdk_dep = dependency('libdpdk', version: '>=24.11')
 pcap_dep = dependency('libpcap')
 cmocka_dep = dependency('cmocka')
 ndpi_dep = dependency('libndpi', version: '>=6.0', static: false)
+yyjson_dep = dependency('yyjson', version: '>=0.10.0', static: false)
+yara_dep = dependency('yara', version: '>=4.5.2', static: false)
 
 mpm_choice = get_option('mpm_lib')
 mpm_dep = dependency('libhs', required: false)

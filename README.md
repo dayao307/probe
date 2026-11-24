@@ -32,9 +32,9 @@
 
 ## 进度记录
 
-- 已完成：main 文档基线；T10 工程骨架、构建/测试脚本和 CI。
-- 未完成：T13 样本集与清单；公共接口、正式解析器与检测引擎、Web 端。
-- 下一步：完成 T13 合成样本与许可证清单；完成 T11/T12 冻结；在鲲鹏 openEuler 上运行原生 CI。
+- 已完成：main 文档基线；T10 工程骨架、构建/测试脚本和 CI；T13 合成样本集与许可证清单；阶段 0 T01/T02 结果归档。
+- 未完成：公共接口、正式解析器与检测引擎、Web 端。
+- 下一步：完成 T11 公共接口和 T12 话单模型；在鲲鹏 openEuler 上运行原生 CI。
 
 ## 第三方组件
 
@@ -42,7 +42,9 @@
 |---|---|---|---|
 | DPDK | 24.11 LTS（VM 使用 24.11.3） | BSD-3-Clause | 数据面构建依赖 |
 | nDPI | 6.0 | LGPLv3 | 应用识别；只构建核心库并动态链接 |
-| Hyperscan / Vectorscan | 系统提供的 `libhs` | BSD-3-Clause | 可选 MPM hello 链接验证 |
+| Hyperscan / Vectorscan | Vectorscan 5.4.11 或系统提供的 `libhs` | BSD-3-Clause | 可选 MPM hello 链接验证 |
+| yyjson | 0.10.0 | MIT | JSON 解析与数据面链接验证 |
+| libyara | 4.5.2 | BSD-3-Clause | 文件特征匹配与数据面链接验证 |
 | libpcap | 系统提供版本 | BSD-3-Clause | 离线 PCAP 读取 |
 | cmocka | 系统提供版本 | Apache-2.0 | C 单元测试 |
 | Meson / Ninja | Meson 1.x / 系统 Ninja | Apache-2.0 | 构建 |
@@ -51,7 +53,7 @@
 | LLVM/Clang 工具 | 系统提供版本 | Apache-2.0 WITH LLVM-exception | 格式化、静态检查与 libFuzzer |
 | PyYAML | 系统提供版本 | MIT | 校验 PCAP 样本 YAML 清单 |
 
-第三方依赖的版本、来源和许可证记录于 `DEPENDENCIES.yaml`。nDPI 6.0 核心库按 LGPLv3 要求仅动态链接，安装到 `/opt/probe-deps`；Vectorscan 在鲲鹏上的默认前缀为 `/opt/probe-deps/vectorscan`。
+第三方依赖的版本、来源和许可证记录于 `DEPENDENCIES.yaml`。nDPI 6.0 核心库按 LGPLv3 要求仅动态链接，安装到 `/opt/probe-deps`；yyjson 与 libyara 也安装为共享库。Vectorscan 5.4.11 在 aarch64 上默认构建，或在其它架构设置 `PROBE_BUILD_VECTORSCAN=1` 构建，前缀为 `/opt/probe-deps/vectorscan`。
 
 ## openEuler 24.03 鲲鹏构建依赖
 
@@ -59,11 +61,32 @@
 
 ```sh
 sudo dnf install -y gcc gcc-c++ make autoconf automake autoconf-archive libtool \
-  pkgconf-pkg-config json-c-devel python3 python3-devel \
+  pkgconf-pkg-config boost-devel ragel libyaml-devel jansson-devel file-devel \
+  libcap-ng-devel numactl-devel json-c-devel python3 python3-devel \
   python3-pip python3-pyelftools python3-pyyaml libnuma-devel libpcap-devel \
   elfutils-libelf-devel openssl-devel libbsd-devel libpciaccess-devel libcmocka-devel \
   clang clang-tools-extra llvm meson ninja-build cmake zlib-devel lz4-devel \
   libzstd-devel systemd-devel curl xz
 ```
 
-`tools/setup_env.sh` 调用 `tools/bootstrap_deps.sh`；后者从提供的本地归档或上游 6.0 tag 获取 nDPI，并校验 SHA-256 后以动态库方式安装。Go 1.22.12 与 golangci-lint 1.64.8 由 bootstrap 脚本下载到用户目录；`vectorscan-devel`（或 `hyperscan-devel`）是可选 MPM hello 依赖，未安装时 `-Dmpm_lib=auto` 会说明并跳过该独立目标。脚本在 `openEuler` 上原生运行 CI，不以 x86 交叉编译或 QEMU 结果代替鲲鹏门禁。
+鲲鹏上的 DPDK 24.11.3 已安装到 `/usr/local`，`tools/setup_env.sh` 会检测并复用。setup/bootstrap 支持 `PROBE_SRC_CACHE`（默认 `$HOME/.cache/probe`）中的已校验源码归档；Go 下载基址可用 `PROBE_GO_DL_BASE` 覆盖为 `https://mirrors.ustc.edu.cn/golang`，GitHub 源码包基址可用 `PROBE_GITHUB_BASE` 覆盖。golangci-lint release 镜像可用 `PROBE_GOLANGCI_DL_BASE` 覆盖。
+
+按顺序准备和检查鲲鹏主机：
+
+```sh
+sudo dnf install -y gcc gcc-c++ make autoconf automake autoconf-archive libtool \
+  pkgconf-pkg-config boost-devel ragel libyaml-devel jansson-devel file-devel \
+  libcap-ng-devel numactl-devel json-c-devel python3 python3-devel python3-pip \
+  python3-pyelftools python3-pyyaml libnuma-devel libpcap-devel elfutils-libelf-devel \
+  openssl-devel libbsd-devel libpciaccess-devel libcmocka-devel clang clang-tools-extra \
+  llvm meson ninja-build cmake zlib-devel lz4-devel libzstd-devel systemd-devel curl xz
+tools/setup_env.sh
+sudo tools/nic_bind.sh bind
+tools/hugepages_check.sh --grub-config /etc/default/grub
+sudo dpdk-testpmd -l 24-25 -n 8 -a 0000:7d:00.0 -a 0000:7d:00.1 -- \
+  -i --rxq=16 --txq=16
+```
+
+`nic_bind.sh` 默认检查并绑定 `0000:7d:00.0/1` 与 `0000:bd:00.0/1`，仅在接口没有 IP 且未处于 UP 时允许绑定；`--force` 仅用于人工确认非管理口后覆盖保护。原驱动记录在 `/var/lib/probe/nic_orig_driver`，`restore` 按记录恢复，缺少记录时使用 hns3。`hugepages_check.sh` 只读 1 GiB hugepage 总数/空闲数，并比较 `/proc/cmdline` 的 `isolcpus`、`nohz_full` 与 GRUB 配置；可用 `--min-total`、`--min-free` 设定大页下限，不修改内核参数。
+
+`tools/setup_env.sh` 校验并安装 nDPI 6.0、yyjson 0.10.0、libyara 4.5.2；Vectorscan 5.4.11 在 aarch64 上默认构建，在其它架构可通过 `PROBE_BUILD_VECTORSCAN=1` 显式启用。Go 1.22.12 与 golangci-lint 1.64.8 下载到用户目录。T00/T01/T02 阶段结果归档在 `docs/poc/T01/` 和 `docs/poc/T02/`，未收入 PCAP、规则集或日志目录。

@@ -19,6 +19,13 @@ executable(
   install: false,
 )
 
+executable(
+  'probe-deps-hello',
+  'deps_hello.c',
+  dependencies: [yyjson_dep, yara_dep],
+  install: false,
+)
+
 if mpm_dep.found()
   executable(
     'probe-mpm-hello',
