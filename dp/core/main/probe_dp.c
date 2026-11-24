@@ -1,4 +1,6 @@
+#ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
+#endif
 
 /*
  * probe-dp：T20 数据面主程序（第 1 部分：EAL/NUMA 实例、端口接入、lcore 角色、RTC 调度）。
