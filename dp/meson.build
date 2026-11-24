@@ -26,7 +26,7 @@ executable(
   install: false,
 )
 
-if mpm_dep.found()
+if mpm_dep.found() and not cross_configure_only
   executable(
     'probe-mpm-hello',
     'mpm_hello.c',

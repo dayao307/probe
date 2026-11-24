@@ -77,6 +77,23 @@ skip_gate() {
     printf 'SKIP: %s — %s\n' "$name" "$reason"
 }
 
+cross_configure_check() {
+    local build_dir="build/cross-aarch64"
+    if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+        printf '缺少交叉编译器 aarch64-linux-gnu-gcc；安装命令: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu\n' >&2
+        return 1
+    fi
+    if [ -f "$build_dir/meson-private/coredata.dat" ]; then
+        meson setup --reconfigure "$build_dir" \
+            --cross-file cross/aarch64-linux-gnu.ini \
+            -Dcross_configure_only=true
+    else
+        meson setup "$build_dir" \
+            --cross-file cross/aarch64-linux-gnu.ini \
+            -Dcross_configure_only=true
+    fi
+}
+
 check_tools() {
     local missing=()
     local tool
@@ -221,6 +238,11 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "Go 测试、构建与 golangci-lint" go_checks
     run_gate "clang-format" format_check
     run_gate "clang-tidy" tidy_check
+    if [ "$(uname -m)" = "aarch64" ]; then
+        skip_gate "aarch64 Meson configure" "原生 ARM 构建覆盖"
+    else
+        run_gate "aarch64 Meson configure" cross_configure_check
+    fi
     run_gate "PCAP JSONL 回归" regression_check
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml

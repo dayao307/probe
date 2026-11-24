@@ -7,3 +7,7 @@ option('fuzzing',
   type: 'boolean',
   value: false,
   description: '构建 libFuzzer 冒烟目标')
+option('cross_configure_only',
+  type: 'boolean',
+  value: false,
+  description: '仅验证交叉工具链和 Meson 目标图；不检查目标架构依赖')
