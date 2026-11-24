@@ -168,6 +168,8 @@ tidy_check() {
     local -a dp_sources=()
     local -a unit_sources=()
     local -a cflags=()
+    local -a packages=(libdpdk libpcap cmocka libndpi yyjson yara)
+    local -a mpm_define=()
     local -a includes=()
     if [ ! -f build/native/compile_commands.json ]; then
         printf '缺少 build/native/compile_commands.json；请先完成原生构建\n' >&2
@@ -203,18 +205,41 @@ PY
         printf '没有静态检查目标\n' >&2
         return 1
     fi
+    if pkg-config --exists libhs; then
+        packages+=(libhs)
+        mpm_define=(-DMPM_HAVE_LIBHS=1)
+    fi
+    read -r -a cflags <<<"$(pkg-config --cflags "${packages[@]}")"
     if [ "${#dp_sources[@]}" -gt 0 ]; then
         clang-tidy --warnings-as-errors='*' -p build/native "${dp_sources[@]}" || return 1
     fi
-    mapfile -t cflags < <(
-        python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka", "libndpi", "yyjson", "yara"], text=True))))'
-    )
     if [ -d dp/include ]; then
         includes+=("-Idp/include")
     fi
     if [ "${#unit_sources[@]}" -gt 0 ]; then
         clang-tidy --warnings-as-errors='*' "${unit_sources[@]}" -- -std=c11 \
-            -D_DEFAULT_SOURCE -Wall -Wextra "${includes[@]}" "${cflags[@]}"
+            -D_DEFAULT_SOURCE "${mpm_define[@]}" "${includes[@]}" -Wall -Wextra "${cflags[@]}"
+    fi
+}
+
+header_check() {
+    CC=gcc python3 tools/check_headers.py
+}
+
+cross_configure_check() {
+    local build_dir="build/cross-aarch64"
+    if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+        printf '缺少交叉编译器 aarch64-linux-gnu-gcc；安装命令: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu\n' >&2
+        return 1
+    fi
+    if [ -f "$build_dir/meson-private/coredata.dat" ]; then
+        meson setup --reconfigure "$build_dir" \
+            --cross-file cross/aarch64-linux-gnu.ini \
+            -Dcross_configure_only=true
+    else
+        meson setup "$build_dir" \
+            --cross-file cross/aarch64-linux-gnu.ini \
+            -Dcross_configure_only=true
     fi
 }
 
@@ -254,13 +279,21 @@ sanitizer_check() {
 }
 
 fuzzer_check() {
+    local fuzz_status=0
+
     CC=clang meson_setup build/fuzz -Dfuzzing=true || return 1
     meson compile -C build/fuzz || return 1
     local corpus_dir="build/fuzz/corpus-ci-$(date +%s)"
     mkdir -p "$corpus_dir"
     cp tests/fuzz/corpus/* "$corpus_dir/" || return 1
-    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}log_path=$ROOT/build/logs/asan-libfuzzer" \
-        build/fuzz/tests/fuzz/fuzz-packet -runs=1000 "$corpus_dir"
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-packet -runs=1000 "$corpus_dir" || fuzz_status=1
+    local event_corpus_dir="build/fuzz/corpus-event-ci-$(date +%s)"
+    mkdir -p "$event_corpus_dir"
+    cp tests/fuzz/corpus/* "$event_corpus_dir/" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-event-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-event -runs=1000 "$event_corpus_dir" || fuzz_status=1
+    return "$fuzz_status"
 }
 
 optional_mpm_check() {
@@ -285,6 +318,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "Go 测试、构建与 golangci-lint" go_checks
     run_gate "clang-format" format_check
     run_gate "clang-tidy" tidy_check
+    run_gate "dp/include 头文件独立编译" header_check
     if [ "$(uname -m)" = "aarch64" ]; then
         skip_gate "aarch64 Meson configure" "原生 ARM 构建覆盖"
     elif command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
@@ -317,8 +351,7 @@ if [ "$(uname -m)" = "aarch64" ]; then
 else
     skip_gate "ARM 原生运行" "当前架构为 $(uname -m)；在带 kunpeng 标签的 aarch64 runner 上原生运行本脚本"
 fi
-skip_gate "RTC 与三级 pipeline 一致性" "阶段调度器尚未由 T20 实现"
-skip_gate "话单完整性/out_seq" "会话与话单模型尚未由 T11/T28 实现"
+skip_gate "话单完整性/out_seq" "话单模型与输出序号尚未由 T28 实现"
 skip_gate "热路径性能基准" "性能基准尚未由 T71 实现"
 skip_gate "Suricata 夜间对照" "本任务无检测引擎；该项属于夜间 CI 而非每次 PR 门禁"
 

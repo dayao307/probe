@@ -7,15 +7,18 @@ import subprocess
 from pathlib import Path
 
 
-PACKAGES = ("libdpdk", "libpcap", "cmocka")
-
-
 def pkg_config_flags(option, packages):
     output = subprocess.check_output(
         ["pkg-config", option, *packages],
         text=True,
     )
     return shlex.split(output)
+
+
+def libhs_available():
+    return subprocess.run(
+        ["pkg-config", "--exists", "libhs"], check=False
+    ).returncode == 0
 
 
 def pkg_config_rpath_flags(packages):
@@ -37,17 +40,54 @@ def main():
     parser.add_argument("--sanitize", default="none")
     args = parser.parse_args()
     source_dir = Path(__file__).resolve().parent
+    repository_dir = source_dir.parents[1]
     sources = sorted(source_dir.glob("*.c"))
     if not sources:
         parser.error(f"没有发现 cmocka 测试源文件: {source_dir}")
 
+    core_sources = sorted((repository_dir / "dp" / "core").glob("*.c"))
+    packages = ["libdpdk", "libpcap", "cmocka"]
+    have_libhs = libhs_available()
+    if have_libhs:
+        packages.append("libhs")
     args.build_dir.mkdir(parents=True, exist_ok=True)
-    cflags = pkg_config_flags("--cflags", PACKAGES)
-    libraries = pkg_config_flags("--libs", PACKAGES)
-    rpath_flags = pkg_config_rpath_flags(PACKAGES)
+    cflags = pkg_config_flags("--cflags", packages)
+    libraries = pkg_config_flags("--libs", packages)
+    rpath_flags = pkg_config_rpath_flags(packages)
+    include_flags = [
+        "-I",
+        str(repository_dir / "dp" / "include"),
+        *(["-DMPM_HAVE_LIBHS=1"] if have_libhs else []),
+    ]
     sanitizer_flags = []
     if args.sanitize != "none":
         sanitizer_flags = [f"-fsanitize={args.sanitize}", "-fno-omit-frame-pointer"]
+
+    core_object_dir = args.build_dir / "core-objects"
+    core_object_dir.mkdir(parents=True, exist_ok=True)
+    core_objects = []
+    for core_source in core_sources:
+        object_file = core_object_dir / f"{core_source.stem}.o"
+        command = [
+            args.compiler,
+            "-std=c11",
+            "-D_DEFAULT_SOURCE",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            *sanitizer_flags,
+            *cflags,
+            *include_flags,
+            "-c",
+            str(core_source),
+            "-o",
+            str(object_file),
+        ]
+        compiled = subprocess.run(command, check=False)
+        if compiled.returncode:
+            print(f"核心实现编译失败: {core_source.name}", flush=True)
+            return 1
+        core_objects.append(str(object_file))
 
     failures = 0
     for source in sources:
@@ -61,7 +101,9 @@ def main():
             "-Werror",
             *sanitizer_flags,
             *cflags,
+            *include_flags,
             str(source),
+            *core_objects,
             "-o",
             str(binary),
             *libraries,
