@@ -163,18 +163,57 @@ format_check() {
 }
 
 tidy_check() {
-    local -a sources=()
+    local -a dp_sources=()
+    local -a unit_sources=()
     local -a cflags=()
-    mapfile -d '' sources < <(find dp tests/unit -type f -name '*.c' -print0)
-    if [ "${#sources[@]}" -eq 0 ]; then
+    local -a includes=()
+    if [ ! -f build/native/compile_commands.json ]; then
+        printf '缺少 build/native/compile_commands.json；请先完成原生构建\n' >&2
+        return 1
+    fi
+    mapfile -d '' dp_sources < <(
+        python3 - "$ROOT/build/native/compile_commands.json" "$ROOT/dp" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+database_path, dp_root = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
+entries = json.loads(database_path.read_text(encoding="utf-8"))
+sources = set()
+for entry in entries:
+    source = Path(entry["file"])
+    if not source.is_absolute():
+        source = Path(entry["directory"]) / source
+    source = source.resolve()
+    try:
+        source.relative_to(dp_root)
+    except ValueError:
+        continue
+    if source.suffix == ".c":
+        sources.add(source)
+
+for source in sorted(sources):
+    sys.stdout.write(f"{source}\0")
+PY
+    )
+    mapfile -d '' unit_sources < <(find tests/unit -type f -name '*.c' -print0)
+    if [ "${#dp_sources[@]}" -eq 0 ] && [ "${#unit_sources[@]}" -eq 0 ]; then
         printf '没有静态检查目标\n' >&2
         return 1
+    fi
+    if [ "${#dp_sources[@]}" -gt 0 ]; then
+        clang-tidy --warnings-as-errors='*' -p build/native "${dp_sources[@]}" || return 1
     fi
     mapfile -t cflags < <(
         python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka", "libndpi", "yyjson", "yara"], text=True))))'
     )
-    clang-tidy --warnings-as-errors='*' "${sources[@]}" -- -std=c11 -D_DEFAULT_SOURCE \
-        -Wall -Wextra "${cflags[@]}"
+    if [ -d dp/include ]; then
+        includes+=("-Idp/include")
+    fi
+    if [ "${#unit_sources[@]}" -gt 0 ]; then
+        clang-tidy --warnings-as-errors='*' "${unit_sources[@]}" -- -std=c11 \
+            -D_DEFAULT_SOURCE -Wall -Wextra "${includes[@]}" "${cflags[@]}"
+    fi
 }
 
 ndpi_link_check() {
