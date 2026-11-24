@@ -38,7 +38,7 @@ def load_json_lines(text, source):
 
 
 def expected_path(capture):
-    relative = capture.relative_to(PCAP_ROOT)
+    relative = capture.absolute().relative_to(PCAP_ROOT)
     return EXPECTED_ROOT / relative.parent / f"{relative.name}.jsonl"
 
 
@@ -59,7 +59,7 @@ def main():
     if not binary.is_file():
         parser.error(f"找不到桩程序: {binary}")
 
-    captures = sorted(args.pcap_dir.rglob("*.pcap"))
+    captures = sorted(args.pcap_dir.absolute().rglob("*.pcap"))
     if not captures:
         print(f"没有发现 PCAP 样本: {args.pcap_dir}", file=sys.stderr)
         return 1
