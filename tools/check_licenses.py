@@ -57,12 +57,18 @@ def main():
             errors.append(f"不允许或未确认的许可证: {relative} ({entry.get('license')})")
         if not entry.get("source") or not entry.get("source_url"):
             errors.append(f"缺少来源或来源 URL: {relative}")
+        elif not entry["source_url"].startswith("https://"):
+            errors.append(f"来源 URL 必须使用 HTTPS: {relative}")
+        if not entry.get("expected_points"):
+            errors.append(f"缺少预期要点: {relative}")
         if not sample_path.is_file():
             errors.append(f"样本文件不存在: {relative}")
             continue
         size = sample_path.stat().st_size
         if size > MAX_SAMPLE_BYTES:
             errors.append(f"样本超过 10 MiB: {relative} ({size} bytes)")
+        if entry.get("size_bytes") != size:
+            errors.append(f"大小记录不匹配: {relative} (清单 {entry.get('size_bytes')}, 实际 {size})")
         expected_digest = entry.get("sha256", "")
         actual_digest = sha256(sample_path)
         if expected_digest != actual_digest:
