@@ -2,8 +2,12 @@
 
 #include <hs/hs.h>
 
-#ifndef PROBE_MPM_BACKEND
-#define PROBE_MPM_BACKEND "libhs"
+#ifndef PROBE_MPM_VERSION
+#define PROBE_MPM_VERSION "unknown"
+#endif
+
+#ifndef PROBE_MPM_PREFIX
+#define PROBE_MPM_PREFIX "unknown"
 #endif
 
 int main(void)
@@ -20,7 +24,8 @@ int main(void)
         return 1;
     }
 
-    printf("MPM backend %s linked through libhs\n", PROBE_MPM_BACKEND);
+    printf("MPM backend detected through libhs: version %s, pkg-config prefix %s\n",
+           PROBE_MPM_VERSION, PROBE_MPM_PREFIX);
     hs_free_database(database);
     return 0;
 }
