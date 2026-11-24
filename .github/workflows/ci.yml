@@ -2,7 +2,13 @@ name: 探针本地质量门禁
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   x86_64:
@@ -15,6 +21,7 @@ jobs:
         run: ./tools/ci_local.sh
 
   kunpeng:
+    if: vars.KUNPENG_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Linux, ARM64, kunpeng]
     steps:
       - uses: actions/checkout@v4

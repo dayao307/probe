@@ -26,12 +26,15 @@ executable(
   install: false,
 )
 
-if mpm_dep.found()
+if mpm_dep.found() and not cross_configure_only
   executable(
     'probe-mpm-hello',
     'mpm_hello.c',
     dependencies: mpm_dep,
-    c_args: ['-DPROBE_MPM_BACKEND="' + mpm_choice + '"'],
+    c_args: [
+      '-DPROBE_MPM_VERSION="' + mpm_version + '"',
+      '-DPROBE_MPM_PREFIX="' + mpm_prefix + '"',
+    ],
     install: false,
   )
 endif

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+export UBSAN_OPTIONS="${UBSAN_OPTIONS:+$UBSAN_OPTIONS:}halt_on_error=1:print_stacktrace=1"
+export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}halt_on_error=1:abort_on_error=1"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.local/bin:$HOME/.local/opt/go1.22.12/bin:/usr/local/go/bin:$PATH"
@@ -77,6 +80,23 @@ skip_gate() {
     printf 'SKIP: %s — %s\n' "$name" "$reason"
 }
 
+cross_configure_check() {
+    local build_dir="build/cross-aarch64"
+    if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+        printf '缺少交叉编译器 aarch64-linux-gnu-gcc；安装命令: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu\n' >&2
+        return 1
+    fi
+    if [ -f "$build_dir/meson-private/coredata.dat" ]; then
+        meson setup --reconfigure "$build_dir" \
+            --cross-file cross/aarch64-linux-gnu.ini \
+            -Dcross_configure_only=true
+    else
+        meson setup "$build_dir" \
+            --cross-file cross/aarch64-linux-gnu.ini \
+            -Dcross_configure_only=true
+    fi
+}
+
 check_tools() {
     local missing=()
     local tool
@@ -143,18 +163,57 @@ format_check() {
 }
 
 tidy_check() {
-    local -a sources=()
+    local -a dp_sources=()
+    local -a unit_sources=()
     local -a cflags=()
-    mapfile -d '' sources < <(find dp tests/unit -type f -name '*.c' -print0)
-    if [ "${#sources[@]}" -eq 0 ]; then
+    local -a includes=()
+    if [ ! -f build/native/compile_commands.json ]; then
+        printf '缺少 build/native/compile_commands.json；请先完成原生构建\n' >&2
+        return 1
+    fi
+    mapfile -d '' dp_sources < <(
+        python3 - "$ROOT/build/native/compile_commands.json" "$ROOT/dp" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+database_path, dp_root = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
+entries = json.loads(database_path.read_text(encoding="utf-8"))
+sources = set()
+for entry in entries:
+    source = Path(entry["file"])
+    if not source.is_absolute():
+        source = Path(entry["directory"]) / source
+    source = source.resolve()
+    try:
+        source.relative_to(dp_root)
+    except ValueError:
+        continue
+    if source.suffix == ".c":
+        sources.add(source)
+
+for source in sorted(sources):
+    sys.stdout.write(f"{source}\0")
+PY
+    )
+    mapfile -d '' unit_sources < <(find tests/unit -type f -name '*.c' -print0)
+    if [ "${#dp_sources[@]}" -eq 0 ] && [ "${#unit_sources[@]}" -eq 0 ]; then
         printf '没有静态检查目标\n' >&2
         return 1
+    fi
+    if [ "${#dp_sources[@]}" -gt 0 ]; then
+        clang-tidy --warnings-as-errors='*' -p build/native "${dp_sources[@]}" || return 1
     fi
     mapfile -t cflags < <(
         python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka", "libndpi", "yyjson", "yara"], text=True))))'
     )
-    clang-tidy --warnings-as-errors='*' "${sources[@]}" -- -std=c11 -D_DEFAULT_SOURCE \
-        -Wall -Wextra "${cflags[@]}"
+    if [ -d dp/include ]; then
+        includes+=("-Idp/include")
+    fi
+    if [ "${#unit_sources[@]}" -gt 0 ]; then
+        clang-tidy --warnings-as-errors='*' "${unit_sources[@]}" -- -std=c11 \
+            -D_DEFAULT_SOURCE -Wall -Wextra "${includes[@]}" "${cflags[@]}"
+    fi
 }
 
 ndpi_link_check() {
@@ -180,7 +239,9 @@ dataplane_deps_link_check() {
 }
 
 regression_check() {
-    python3 tests/regress/run.py --binary build/native/dp/probe-pcap-dump
+    python3 tests/regress/run.py \
+        --binary build/native/dp/probe-pcap-dump \
+        --pcap-dir tests/pcap
 }
 
 sanitizer_check() {
@@ -216,11 +277,17 @@ run_gate "依赖与工具探测" check_tools
 if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "第三方依赖许可证清单" python3 tools/check_dependencies.py
     run_gate "C 原生构建与 cmocka 单测" native_build_and_tests
+    run_gate "GRUB hugepage quoted parameters" tests/scripts/test_hugepages_check.sh
     run_gate "nDPI 6.0 动态链接" ndpi_link_check
     run_gate "yyjson/libyara 示例动态链接" dataplane_deps_link_check
     run_gate "Go 测试、构建与 golangci-lint" go_checks
     run_gate "clang-format" format_check
     run_gate "clang-tidy" tidy_check
+    if [ "$(uname -m)" = "aarch64" ]; then
+        skip_gate "aarch64 Meson configure" "原生 ARM 构建覆盖"
+    else
+        run_gate "aarch64 Meson configure" cross_configure_check
+    fi
     run_gate "PCAP JSONL 回归" regression_check
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
