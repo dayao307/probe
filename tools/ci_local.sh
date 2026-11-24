@@ -265,6 +265,35 @@ dataplane_deps_link_check() {
     "$binary"
 }
 
+schema_check() {
+    python3 tools/schema/gen.py --check || return 1
+    python3 - <<'PY' || return 1
+import json
+from pathlib import Path
+
+schemas = sorted(Path("schema/gen/avro").glob("*.avsc"))
+if not schemas:
+    raise SystemExit("缺少 Avro schema 文件")
+for path in schemas:
+    with path.open(encoding="utf-8") as stream:
+        json.load(stream)
+print(f"Avro JSON 检查通过：{len(schemas)} 个文件")
+PY
+    if command -v protoc >/dev/null 2>&1; then
+        mkdir -p build/schema
+        protoc --proto_path=schema/gen \
+            --descriptor_set_out=build/schema/xdr.pb schema/gen/xdr.proto || return 1
+    else
+        skip_gate "Protobuf 编译" "未安装 protoc"
+    fi
+    if command -v clickhouse-local >/dev/null 2>&1; then
+        clickhouse-local --multiquery \
+            --queries-file=schema/gen/clickhouse.sql || return 1
+    else
+        skip_gate "ClickHouse DDL 执行" "未安装 clickhouse-local"
+    fi
+}
+
 regression_check() {
     python3 tests/regress/run.py \
         --binary build/native/dp/probe-pcap-dump \
@@ -311,6 +340,7 @@ run_gate "依赖与工具探测" check_tools
 
 if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "第三方依赖许可证清单" python3 tools/check_dependencies.py
+    run_gate "XDR schema 生成与格式检查" schema_check
     run_gate "C 原生构建与 cmocka 单测" native_build_and_tests
     run_gate "GRUB hugepage quoted parameters" tests/scripts/test_hugepages_check.sh
     run_gate "nDPI 6.0 动态链接" ndpi_link_check

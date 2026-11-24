@@ -1,0 +1,520 @@
+{
+  "type": "record",
+  "name": "DNSRecord",
+  "namespace": "probe.xdr",
+  "doc": "DNS 查询事务话单",
+  "fields": [
+    {
+      "name": "device_id",
+      "doc": "探针设备唯一 ID",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "link_tag",
+      "doc": "链路或区域标签",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ingress_port",
+      "doc": "入接口号",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "session_id",
+      "doc": "会话全局唯一 ID，由设备 ID、时间和序号组成",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "record_id",
+      "doc": "话单全局唯一 ID，由 session_id、记录类型和 txn_seq 组成",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "record_type",
+      "doc": "话单记录类型",
+      "type": [
+        "null",
+        {
+          "type": "enum",
+          "name": "CommonRecordType",
+          "symbols": [
+            "session",
+            "http",
+            "dns",
+            "tls",
+            "quic",
+            "mail",
+            "ftp",
+            "smb",
+            "remote",
+            "db",
+            "auth",
+            "dhcp",
+            "basic",
+            "file",
+            "alert"
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "schema_version",
+      "doc": "话单格式版本",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "txn_seq",
+      "doc": "会话内事务序号，会话话单为 0",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "out_seq",
+      "doc": "按设备和输出通道单调递增的输出序号",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "boot_id",
+      "doc": "设备启动纪元标识",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "direction",
+      "doc": "流量方向：in、out、lateral 或 external",
+      "type": [
+        "null",
+        {
+          "type": "enum",
+          "name": "CommonDirection",
+          "symbols": [
+            "in",
+            "out",
+            "lateral",
+            "external"
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "user_src",
+      "doc": "源端补充的用户身份，无法确定时为空",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "user_dst",
+      "doc": "目的端补充的用户身份，无法确定时为空",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "asset_src",
+      "doc": "源端资产对象的 JSON 文本，内容为资产名、资产组和负责人",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "asset_dst",
+      "doc": "目的端资产对象的 JSON 文本，内容为资产名、资产组和负责人",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ts",
+      "doc": "UTC 时间戳，纳秒精度",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-nanos"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "vlan_id",
+      "doc": "VLAN 标签 ID 列表",
+      "type": [
+        "null",
+        {
+          "type": "array",
+          "items": "int"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "tunnel_type",
+      "doc": "隧道类型",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "tunnel_id",
+      "doc": "隧道标识，例如 VXLAN VNI 或 GRE Key",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "src_ip",
+      "doc": "源 IP 地址，支持 IPv4 和 IPv6",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dst_ip",
+      "doc": "目的 IP 地址，支持 IPv4 和 IPv6",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "src_port",
+      "doc": "源端口",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "dst_port",
+      "doc": "目的端口",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "proto",
+      "doc": "L4 协议号",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "app",
+      "doc": "应用名称",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "app_category",
+      "doc": "应用分类",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "src_mac",
+      "doc": "源 MAC 地址",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dst_mac",
+      "doc": "目的 MAC 地址",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "geo_src",
+      "doc": "源端地理信息对象的 JSON 文本，内容为国家、省、市和运营商",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "geo_dst",
+      "doc": "目的端地理信息对象的 JSON 文本，内容为国家、省、市和运营商",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "txn_state",
+      "doc": "事务状态",
+      "type": [
+        "null",
+        {
+          "type": "enum",
+          "name": "DNSTxnState",
+          "symbols": [
+            "complete",
+            "incomplete",
+            "gap",
+            "timeout"
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "resp_time_ms",
+      "doc": "请求到响应的时延，单位毫秒",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_trans_id",
+      "doc": "DNS 事务 ID",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_qname",
+      "doc": "查询域名",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_qname_truncated",
+      "doc": "dns_qname是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_qtype",
+      "doc": "查询类型",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_qtype_truncated",
+      "doc": "dns_qtype是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_qclass",
+      "doc": "查询类别",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_qclass_truncated",
+      "doc": "dns_qclass是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_rcode",
+      "doc": "响应码，未应答时为空",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_rcode_truncated",
+      "doc": "dns_rcode是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_flags",
+      "doc": "DNS 标志列表，例如 aa、tc、rd、ra、ad、cd",
+      "type": [
+        "null",
+        {
+          "type": "array",
+          "items": "string"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_flags_truncated",
+      "doc": "dns_flags是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_answers",
+      "doc": "DNS 应答记录列表，每项以 JSON 文本表示 type、data 和 ttl",
+      "type": [
+        "null",
+        {
+          "type": "array",
+          "items": "string"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_answers_truncated",
+      "doc": "dns_answers是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_answer_ips",
+      "doc": "A 或 AAAA 应答中的 IP 地址列表",
+      "type": [
+        "null",
+        {
+          "type": "array",
+          "items": "string"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_answer_ips_truncated",
+      "doc": "dns_answer_ips是否被截断",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_transport",
+      "doc": "DNS 传输方式，dot 和 doh 仅标识",
+      "type": [
+        "null",
+        {
+          "type": "enum",
+          "name": "DNSDNSTransport",
+          "symbols": [
+            "udp",
+            "tcp",
+            "dot",
+            "doh"
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_retrans",
+      "doc": "查询重传次数",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "dns_unanswered",
+      "doc": "是否超时未应答",
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "default": null
+    }
+  ]
+}

@@ -1,0 +1,451 @@
+{
+  "type": "record",
+  "name": "AlertRecord",
+  "namespace": "probe.xdr",
+  "doc": "安全告警话单",
+  "fields": [
+    {
+      "name": "device_id",
+      "doc": "探针设备唯一 ID",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "link_tag",
+      "doc": "链路或区域标签",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ingress_port",
+      "doc": "入接口号",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "session_id",
+      "doc": "会话全局唯一 ID，由设备 ID、时间和序号组成",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "record_id",
+      "doc": "话单全局唯一 ID，由 session_id、记录类型和 txn_seq 组成",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "record_type",
+      "doc": "话单记录类型",
+      "type": [
+        "null",
+        {
+          "type": "enum",
+          "name": "CommonRecordType",
+          "symbols": [
+            "session",
+            "http",
+            "dns",
+            "tls",
+            "quic",
+            "mail",
+            "ftp",
+            "smb",
+            "remote",
+            "db",
+            "auth",
+            "dhcp",
+            "basic",
+            "file",
+            "alert"
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "schema_version",
+      "doc": "话单格式版本",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "txn_seq",
+      "doc": "会话内事务序号，会话话单为 0",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "out_seq",
+      "doc": "按设备和输出通道单调递增的输出序号",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "boot_id",
+      "doc": "设备启动纪元标识",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "direction",
+      "doc": "流量方向：in、out、lateral 或 external",
+      "type": [
+        "null",
+        {
+          "type": "enum",
+          "name": "CommonDirection",
+          "symbols": [
+            "in",
+            "out",
+            "lateral",
+            "external"
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "user_src",
+      "doc": "源端补充的用户身份，无法确定时为空",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "user_dst",
+      "doc": "目的端补充的用户身份，无法确定时为空",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "asset_src",
+      "doc": "源端资产对象的 JSON 文本，内容为资产名、资产组和负责人",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "asset_dst",
+      "doc": "目的端资产对象的 JSON 文本，内容为资产名、资产组和负责人",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ts",
+      "doc": "UTC 时间戳，纳秒精度",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-nanos"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "vlan_id",
+      "doc": "VLAN 标签 ID 列表",
+      "type": [
+        "null",
+        {
+          "type": "array",
+          "items": "int"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "tunnel_type",
+      "doc": "隧道类型",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "tunnel_id",
+      "doc": "隧道标识，例如 VXLAN VNI 或 GRE Key",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "src_ip",
+      "doc": "源 IP 地址，支持 IPv4 和 IPv6",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dst_ip",
+      "doc": "目的 IP 地址，支持 IPv4 和 IPv6",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "src_port",
+      "doc": "源端口",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "dst_port",
+      "doc": "目的端口",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "proto",
+      "doc": "L4 协议号",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "app",
+      "doc": "应用名称",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "app_category",
+      "doc": "应用分类",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "src_mac",
+      "doc": "源 MAC 地址",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "dst_mac",
+      "doc": "目的 MAC 地址",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "geo_src",
+      "doc": "源端地理信息对象的 JSON 文本，内容为国家、省、市和运营商",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "geo_dst",
+      "doc": "目的端地理信息对象的 JSON 文本，内容为国家、省、市和运营商",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "alert_id",
+      "doc": "告警唯一 ID",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "rule_id",
+      "doc": "规则 ID",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "rule_name",
+      "doc": "规则名称",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "severity",
+      "doc": "告警级别：1 高、2 中、3 低、4 信息",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "category",
+      "doc": "告警类型",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "attack_result",
+      "doc": "攻击结果",
+      "type": [
+        "null",
+        {
+          "type": "enum",
+          "name": "AlertAttackResult",
+          "symbols": [
+            "success",
+            "failed",
+            "attempt",
+            "unknown"
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "cve",
+      "doc": "关联 CVE 列表",
+      "type": [
+        "null",
+        {
+          "type": "array",
+          "items": "string"
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "mitre_tactic",
+      "doc": "ATT&CK 战术 ID",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "mitre_technique",
+      "doc": "ATT&CK 技术 ID",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ioc",
+      "doc": "命中的威胁情报指标",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "ioc_source",
+      "doc": "威胁情报来源",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "confidence",
+      "doc": "命中置信度",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    },
+    {
+      "name": "payload",
+      "doc": "触发载荷片段，源文档标记为 base64",
+      "type": [
+        "null",
+        "bytes"
+      ],
+      "default": null
+    },
+    {
+      "name": "pcap_ref",
+      "doc": "关联报文存储引用",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    }
+  ]
+}
