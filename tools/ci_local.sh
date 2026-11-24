@@ -239,7 +239,9 @@ dataplane_deps_link_check() {
 }
 
 regression_check() {
-    python3 tests/regress/run.py --binary build/native/dp/probe-pcap-dump
+    python3 tests/regress/run.py \
+        --binary build/native/dp/probe-pcap-dump \
+        --pcap-dir tests/pcap
 }
 
 sanitizer_check() {
