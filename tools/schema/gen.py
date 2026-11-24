@@ -253,7 +253,7 @@ def validate_field(field, location):
         errors.append(f"{location}: only string and list_string fields may be truncatable")
     if "truncated_pb_id" in field and field.get("truncatable") is not True:
         errors.append(f"{location}.truncated_pb_id requires truncatable: true")
-    if field.get("truncatable") is True and "truncated_pb_id" not in field:
+    if field.get("truncatable") is True and field.get("truncated_pb_id") is None:
         errors.append(f"{location}.truncated_pb_id is required for truncatable fields")
     if not VERSION_PATTERN.fullmatch(str(field.get("since", ""))):
         errors.append(f"{location}.since must be a semantic version")
@@ -305,10 +305,10 @@ def assign_pb_ids(data):
         default=0,
     ) + 1
     for field in all_fields(data):
-        if "pb_id" not in field:
+        if field.get("pb_id") is None:
             field["pb_id"] = next_id
             next_id += 1
-        if field.get("truncatable") is True and "truncated_pb_id" not in field:
+        if field.get("truncatable") is True and field.get("truncated_pb_id") is None:
             field["truncated_pb_id"] = next_id
             next_id += 1
 
@@ -751,7 +751,7 @@ def main():
     )
     args = parser.parse_args()
     data = yaml.safe_load(SOURCE.read_text(encoding="utf-8"))
-    missing_pb_ids = [field for field in all_fields(data) if "pb_id" not in field]
+    missing_pb_ids = [field for field in all_fields(data) if field.get("pb_id") is None]
     if args.check and missing_pb_ids:
         print(
             f"FAIL: {len(missing_pb_ids)} fields lack pb_id; run gen.py to assign IDs",
