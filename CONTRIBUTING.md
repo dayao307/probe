@@ -3,7 +3,7 @@
 ## 本地构建与测试
 
 ```sh
-tools/bootstrap_deps.sh
+tools/setup_env.sh
 tools/ci_local.sh
 ```
 
@@ -11,4 +11,4 @@ tools/ci_local.sh
 
 ## 依赖与数据
 
-新增依赖须遵循设计提示词中的 BSD、MIT、Apache、ISC 许可约束。PCAP 样本须在 `tests/pcap/MANIFEST.yaml` 中记录来源、许可证和 SHA-256；不确定可再分发许可的样本不得入库。
+新增依赖须登记到 `DEPENDENCIES.yaml`，遵循 BSD、MIT、Apache、ISC 许可约束；LGPLv3 组件仅允许动态链接。PCAP 样本须在 `tests/pcap/MANIFEST.yaml` 中记录来源、许可证和 SHA-256；不确定可再分发许可的样本不得入库。

@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 安装构建依赖
-        run: ./tools/bootstrap_deps.sh
+        run: ./tools/setup_env.sh
       - name: 运行本地质量门禁
         run: ./tools/ci_local.sh
 
@@ -19,6 +19,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 安装构建依赖
-        run: ./tools/bootstrap_deps.sh
+        run: ./tools/setup_env.sh
       - name: 运行本地质量门禁
         run: ./tools/ci_local.sh

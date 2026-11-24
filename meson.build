@@ -15,6 +15,7 @@ cc = meson.get_compiler('c')
 dpdk_dep = dependency('libdpdk', version: '>=24.11')
 pcap_dep = dependency('libpcap')
 cmocka_dep = dependency('cmocka')
+ndpi_dep = dependency('libndpi', version: '>=6.0', static: false)
 
 mpm_choice = get_option('mpm_lib')
 mpm_dep = dependency('libhs', required: false)

@@ -12,6 +12,13 @@ executable(
   install: false,
 )
 
+executable(
+  'probe-ndpi-hello',
+  'ndpi_hello.c',
+  dependencies: ndpi_dep,
+  install: false,
+)
+
 if mpm_dep.found()
   executable(
     'probe-mpm-hello',

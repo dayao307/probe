@@ -9,7 +9,7 @@ x86_64:
   tags:
     - x86_64
   script:
-    - ./tools/bootstrap_deps.sh
+    - ./tools/setup_env.sh
     - ./tools/ci_local.sh
 
 kunpeng:
@@ -17,5 +17,5 @@ kunpeng:
   tags:
     - kunpeng
   script:
-    - ./tools/bootstrap_deps.sh
+    - ./tools/setup_env.sh
     - ./tools/ci_local.sh

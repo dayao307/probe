@@ -2,16 +2,36 @@
 set -euo pipefail
 
 ARCH="$(uname -m)"
-export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}"
+PROBE_DEPS_PREFIX="${PROBE_DEPS_PREFIX:-/opt/probe-deps}"
+PROBE_VECTORSCAN_PREFIX="${PROBE_VECTORSCAN_PREFIX:-$PROBE_DEPS_PREFIX/vectorscan}"
+export PROBE_DEPS_PREFIX PROBE_VECTORSCAN_PREFIX
+PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}"
 for pkgconfig_dir in \
     "/usr/local/lib/pkgconfig" \
     "/usr/local/lib64/pkgconfig" \
-    "/usr/local/lib/${ARCH}-linux-gnu/pkgconfig"; do
+    "/usr/local/lib/${ARCH}-linux-gnu/pkgconfig" \
+    "$PROBE_VECTORSCAN_PREFIX/lib/pkgconfig" \
+    "$PROBE_VECTORSCAN_PREFIX/lib64/pkgconfig" \
+    "$PROBE_DEPS_PREFIX/lib/pkgconfig" \
+    "$PROBE_DEPS_PREFIX/lib64/pkgconfig" \
+    "$PROBE_DEPS_PREFIX/lib/${ARCH}-linux-gnu/pkgconfig"; do
     if [ -d "$pkgconfig_dir" ]; then
-        PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$pkgconfig_dir"
+        PKG_CONFIG_PATH="$pkgconfig_dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
     fi
 done
 export PKG_CONFIG_PATH
+LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+for library_dir in \
+    "$PROBE_DEPS_PREFIX/lib" \
+    "$PROBE_DEPS_PREFIX/lib64" \
+    "$PROBE_DEPS_PREFIX/lib/${ARCH}-linux-gnu" \
+    "$PROBE_VECTORSCAN_PREFIX/lib" \
+    "$PROBE_VECTORSCAN_PREFIX/lib64"; do
+    if [ -d "$library_dir" ]; then
+        LD_LIBRARY_PATH="$library_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+done
+export LD_LIBRARY_PATH
 case "$ARCH" in
     x86_64) GO_ARCH=amd64; GOLANGCI_ARCH=amd64 ;;
     aarch64|arm64) GO_ARCH=arm64; GOLANGCI_ARCH=arm64 ;;
@@ -33,22 +53,25 @@ if [ "${PROBE_SKIP_PACKAGES:-0}" != "1" ]; then
     if command -v apt-get >/dev/null 2>&1; then
         as_root apt-get update
         as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            build-essential pkg-config python3 python3-dev python3-pip python3-pyelftools python3-yaml \
+            build-essential autoconf automake autoconf-archive libtool pkg-config \
+            python3 python3-dev python3-pip python3-pyelftools python3-yaml \
             libnuma-dev libpcap-dev libelf-dev libssl-dev libbsd-dev libpciaccess-dev \
             libcmocka-dev clang clang-format clang-tidy llvm ninja-build cmake \
-            zlib1g-dev liblz4-dev libzstd-dev libudev-dev libhyperscan-dev curl xz-utils
+            libjson-c-dev zlib1g-dev liblz4-dev libzstd-dev libudev-dev \
+            libhyperscan-dev curl xz-utils
     elif command -v dnf >/dev/null 2>&1; then
         as_root dnf install -y \
-            gcc gcc-c++ make pkgconf-pkg-config python3 python3-devel python3-pip \
+            gcc gcc-c++ make autoconf automake autoconf-archive libtool pkgconf-pkg-config \
+            python3 python3-devel python3-pip \
             python3-pyelftools python3-pyyaml libnuma-devel libpcap-devel elfutils-libelf-devel \
             openssl-devel libbsd-devel libpciaccess-devel libcmocka-devel \
             clang clang-tools-extra llvm meson ninja-build cmake zlib-devel \
-            lz4-devel libzstd-devel systemd-devel curl xz
-        if dnf -q list --available vectorscan-devel >/dev/null 2>&1; then
+            lz4-devel libzstd-devel systemd-devel json-c-devel curl xz
+        if ! pkg-config --exists libhs && dnf -q list --available vectorscan-devel >/dev/null 2>&1; then
             as_root dnf install -y vectorscan-devel
-        elif dnf -q list --available hyperscan-devel >/dev/null 2>&1; then
+        elif ! pkg-config --exists libhs && dnf -q list --available hyperscan-devel >/dev/null 2>&1; then
             as_root dnf install -y hyperscan-devel
-        else
+        elif ! pkg-config --exists libhs; then
             printf '未找到可选的 vectorscan-devel/hyperscan-devel；MPM hello 将按 auto 模式跳过。\n'
         fi
     else
@@ -64,6 +87,52 @@ python3 -m pip install --user --upgrade 'meson>=1.3,<2'
 
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/probe"
 mkdir -p "$CACHE_DIR"
+NDPI_VERSION=6.0
+NDPI_PKG_VERSION=6.0.0
+NDPI_SHA256=21fc40cab5505942c0b21d9bbaf73e9adf8162ddfe782e4cd072cab855a2eda9
+NDPI_ARCHIVE="$CACHE_DIR/ndpi-${NDPI_VERSION}.tar.gz"
+NDPI_LOCAL_ARCHIVE="${PROBE_NDPI_ARCHIVE:-/home/ubuntu/poc/src/ndpi-6.0.tar.gz}"
+if [ "$(pkg-config --modversion libndpi 2>/dev/null || true)" != "$NDPI_PKG_VERSION" ]; then
+    if [ ! -f "$NDPI_ARCHIVE" ]; then
+        if [ -f "$NDPI_LOCAL_ARCHIVE" ]; then
+            cp "$NDPI_LOCAL_ARCHIVE" "$NDPI_ARCHIVE"
+        else
+            curl -fL \
+                "https://github.com/ntop/nDPI/archive/refs/tags/${NDPI_VERSION}.tar.gz" \
+                -o "$NDPI_ARCHIVE"
+        fi
+    fi
+    printf '%s  %s\n' "$NDPI_SHA256" "$NDPI_ARCHIVE" | sha256sum --check -
+    NDPI_SOURCE="$CACHE_DIR/nDPI-${NDPI_VERSION}"
+    NDPI_BUILD="$CACHE_DIR/ndpi-${NDPI_VERSION}-build"
+    if [ ! -d "$NDPI_SOURCE" ]; then
+        tar -xzf "$NDPI_ARCHIVE" -C "$CACHE_DIR"
+    fi
+    if [ ! -x "$NDPI_SOURCE/configure" ]; then
+        (cd "$NDPI_SOURCE" && ./autogen.sh)
+    fi
+    mkdir -p "$NDPI_BUILD"
+    (
+        cd "$NDPI_BUILD"
+        "$NDPI_SOURCE/configure" --prefix="$PROBE_DEPS_PREFIX" \
+            --with-only-libndpi --disable-static
+    )
+    make -C "$NDPI_BUILD" -j"$(getconf _NPROCESSORS_ONLN)"
+    as_root make -C "$NDPI_BUILD" install
+    as_root ldconfig
+fi
+
+for pkgconfig_dir in "$PROBE_DEPS_PREFIX/lib/pkgconfig" "$PROBE_DEPS_PREFIX/lib64/pkgconfig"; do
+    if [ -d "$pkgconfig_dir" ] && [[ ":$PKG_CONFIG_PATH:" != *":$pkgconfig_dir:"* ]]; then
+        PKG_CONFIG_PATH="$pkgconfig_dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    fi
+done
+export PKG_CONFIG_PATH
+if [ -d "$PROBE_DEPS_PREFIX/lib" ] && [[ ":$LD_LIBRARY_PATH:" != *":$PROBE_DEPS_PREFIX/lib:"* ]]; then
+    LD_LIBRARY_PATH="$PROBE_DEPS_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+export LD_LIBRARY_PATH
+
 GO_VERSION=1.22.12
 GO_ROOT="$HOME/.local/opt/go${GO_VERSION}"
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -Eq 'go1\.22\.'; then
@@ -122,6 +191,7 @@ fi
 
 printf '\n环境依赖准备完成：\n'
 printf '  DPDK: %s\n' "$(pkg-config --modversion libdpdk)"
+printf '  nDPI: %s (shared library)\n' "$(pkg-config --modversion libndpi)"
 printf '  Meson: %s\n' "$(meson --version)"
 printf '  Go: %s\n' "$(go version)"
 printf '  golangci-lint: %s\n' "$(golangci-lint --version | head -n 1)"

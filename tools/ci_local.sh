@@ -4,21 +4,42 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.local/bin:$HOME/.local/opt/go1.22.12/bin:$PATH"
+PROBE_DEPS_PREFIX="${PROBE_DEPS_PREFIX:-/opt/probe-deps}"
+PROBE_VECTORSCAN_PREFIX="${PROBE_VECTORSCAN_PREFIX:-$PROBE_DEPS_PREFIX/vectorscan}"
+export PROBE_DEPS_PREFIX PROBE_VECTORSCAN_PREFIX
 export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}"
 for pkgconfig_dir in \
     "/usr/local/lib/pkgconfig" \
     "/usr/local/lib64/pkgconfig" \
-    "/usr/local/lib/$(uname -m)-linux-gnu/pkgconfig"; do
+    "/usr/local/lib/$(uname -m)-linux-gnu/pkgconfig" \
+    "$PROBE_VECTORSCAN_PREFIX/lib/pkgconfig" \
+    "$PROBE_VECTORSCAN_PREFIX/lib64/pkgconfig" \
+    "$PROBE_DEPS_PREFIX/lib/pkgconfig" \
+    "$PROBE_DEPS_PREFIX/lib64/pkgconfig" \
+    "$PROBE_DEPS_PREFIX/lib/$(uname -m)-linux-gnu/pkgconfig"; do
     if [ -d "$pkgconfig_dir" ]; then
-        PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$pkgconfig_dir"
+        PKG_CONFIG_PATH="$pkgconfig_dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
     fi
 done
 export PKG_CONFIG_PATH
+LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+for library_dir in \
+    "$PROBE_DEPS_PREFIX/lib" \
+    "$PROBE_DEPS_PREFIX/lib64" \
+    "$PROBE_DEPS_PREFIX/lib/$(uname -m)-linux-gnu" \
+    "$PROBE_VECTORSCAN_PREFIX/lib" \
+    "$PROBE_VECTORSCAN_PREFIX/lib64"; do
+    if [ -d "$library_dir" ]; then
+        LD_LIBRARY_PATH="$library_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+done
+export LD_LIBRARY_PATH
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 LOG_DIR="$ROOT/build/logs"
 mkdir -p "$LOG_DIR"
 LOG_PATH="$LOG_DIR/ci-local-${TIMESTAMP}.log"
 exec > >(tee -a "$LOG_PATH") 2>&1
+MESON_PKG_CONFIG_PATH="$PROBE_DEPS_PREFIX/lib/pkgconfig,$PROBE_DEPS_PREFIX/lib64/pkgconfig,$PROBE_DEPS_PREFIX/lib/$(uname -m)-linux-gnu/pkgconfig,$PROBE_VECTORSCAN_PREFIX/lib/pkgconfig,$PROBE_VECTORSCAN_PREFIX/lib64/pkgconfig,/usr/local/lib/pkgconfig,/usr/local/lib64/pkgconfig,/usr/local/lib/$(uname -m)-linux-gnu/pkgconfig"
 
 PASSED=()
 FAILED=()
@@ -34,6 +55,18 @@ run_gate() {
     else
         FAILED+=("$name")
         printf 'FAIL: %s\n' "$name"
+    fi
+}
+
+meson_setup() {
+    local build_dir="$1"
+    shift
+    local pkg_config_option="-Dpkg_config_path=$MESON_PKG_CONFIG_PATH"
+    if [ -f "$build_dir/meson-private/coredata.dat" ]; then
+        meson configure "$build_dir" "$pkg_config_option" || return 1
+        meson setup --reconfigure "$build_dir" "$@" || return 1
+    else
+        meson setup "$build_dir" "$pkg_config_option" "$@" || return 1
     fi
 }
 
@@ -65,21 +98,21 @@ check_tools() {
         printf '缺少关键依赖: libdpdk >= 24.11；运行 tools/bootstrap_deps.sh 安装 DPDK 24.11.3。\n' >&2
         return 1
     fi
+    if [ "$(pkg-config --modversion libndpi 2>/dev/null || true)" != "6.0.0" ]; then
+        printf '缺少关键依赖: libndpi 6.0.0；运行 tools/setup_env.sh 安装 nDPI 6.0。\n' >&2
+        return 1
+    fi
     if ! pkg-config --exists libpcap || ! pkg-config --exists cmocka; then
         printf '缺少关键依赖: libpcap 或 cmocka；请按 README 的系统包清单安装。\n' >&2
         return 1
     fi
-    printf 'DPDK %s; Meson %s; Ninja %s; Go %s\n' \
-        "$(pkg-config --modversion libdpdk)" "$(meson --version)" "$(ninja --version)" \
-        "$(go version)"
+    printf 'DPDK %s; nDPI %s; Meson %s; Ninja %s; Go %s\n' \
+        "$(pkg-config --modversion libdpdk)" "$(pkg-config --modversion libndpi)" \
+        "$(meson --version)" "$(ninja --version)" "$(go version)"
 }
 
 native_build_and_tests() {
-    if [ -f build/native/build.ninja ]; then
-        meson setup build/native --reconfigure -Dmpm_lib=auto || return 1
-    else
-        meson setup build/native -Dmpm_lib=auto || return 1
-    fi
+    meson_setup build/native -Dmpm_lib=auto || return 1
     meson compile -C build/native || return 1
     meson test -C build/native --print-errorlogs
 }
@@ -110,10 +143,19 @@ tidy_check() {
         return 1
     fi
     mapfile -t cflags < <(
-        python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka"], text=True))))'
+        python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka", "libndpi"], text=True))))'
     )
     clang-tidy --warnings-as-errors='*' "${sources[@]}" -- -std=c11 -D_DEFAULT_SOURCE \
         -Wall -Wextra "${cflags[@]}"
+}
+
+ndpi_link_check() {
+    local binary="build/native/dp/probe-ndpi-hello"
+    if ! ldd "$binary" | rg -q 'libndpi\.so'; then
+        printf 'nDPI 必须以动态库方式链接: %s\n' "$binary" >&2
+        return 1
+    fi
+    "$binary"
 }
 
 regression_check() {
@@ -121,22 +163,14 @@ regression_check() {
 }
 
 sanitizer_check() {
-    if [ -f build/asan/build.ninja ]; then
-        meson setup build/asan --reconfigure -Db_sanitize=address,undefined || return 1
-    else
-        meson setup build/asan -Db_sanitize=address,undefined || return 1
-    fi
+    meson_setup build/asan -Db_sanitize=address,undefined || return 1
     meson compile -C build/asan || return 1
     meson test -C build/asan --print-errorlogs || return 1
     python3 tests/regress/run.py --binary build/asan/dp/probe-pcap-dump
 }
 
 fuzzer_check() {
-    if [ -f build/fuzz/build.ninja ]; then
-        CC=clang meson setup build/fuzz --reconfigure -Dfuzzing=true || return 1
-    else
-        CC=clang meson setup build/fuzz -Dfuzzing=true || return 1
-    fi
+    CC=clang meson_setup build/fuzz -Dfuzzing=true || return 1
     meson compile -C build/fuzz || return 1
     local corpus_dir="build/fuzz/corpus-ci-$(date +%s)"
     mkdir -p "$corpus_dir"
@@ -159,7 +193,9 @@ printf '日志文件：%s\n' "$LOG_PATH"
 run_gate "依赖与工具探测" check_tools
 
 if [ "${#FAILED[@]}" -eq 0 ]; then
+    run_gate "第三方依赖许可证清单" python3 tools/check_dependencies.py
     run_gate "C 原生构建与 cmocka 单测" native_build_and_tests
+    run_gate "nDPI 6.0 动态链接" ndpi_link_check
     run_gate "Go 测试、构建与 golangci-lint" go_checks
     run_gate "clang-format" format_check
     run_gate "clang-tidy" tidy_check
