@@ -49,6 +49,7 @@ def main():
         [
             *(repository_dir / "dp" / "core").glob("*.c"),
             *(repository_dir / "dp" / "core" / "gen").glob("*.c"),
+            *(repository_dir / "dp" / "io").glob("*.c"),
         ]
     )
     packages = ["libdpdk", "libpcap", "cmocka"]
@@ -62,6 +63,10 @@ def main():
     include_flags = [
         "-I",
         str(repository_dir / "dp" / "include"),
+        "-I",
+        str(repository_dir / "dp" / "core"),
+        "-I",
+        str(repository_dir / "dp" / "io"),
         *(["-DMPM_HAVE_LIBHS=1"] if have_libhs else []),
     ]
     sanitizer_flags = []

@@ -1,0 +1,5 @@
+dataplane.sched_mode = pipeline2
+dataplane.pipeline2.rx_lcores = 4
+port.0.pcap = a
+port.1.pcap = b
+# 注释
