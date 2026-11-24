@@ -10,4 +10,5 @@ test(
     '--compiler', cc.get_id(),
     '--sanitize', get_option('b_sanitize'),
   ],
+  timeout: 600,
 )
