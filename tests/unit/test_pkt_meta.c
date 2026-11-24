@@ -12,6 +12,7 @@ static void test_pkt_meta_abi_and_init(void **state)
 
     (void)state;
     assert_int_equal(sizeof(meta), 128);
+    assert_int_equal(_Alignof(struct pkt_meta), RTE_CACHE_LINE_SIZE);
     assert_int_equal(offsetof(struct pkt_meta, offsets), 0);
     assert_int_equal(offsetof(struct pkt_meta, flow) % 8U, 0);
     pkt_meta_init(&meta);

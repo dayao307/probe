@@ -7,6 +7,8 @@
 
 #include <rte_mbuf.h>
 
+#include "dp_common.h"
+
 #define PKT_META_PRIV_SIZE 128U
 #define PKT_META_RESERVED_SIZE 32U
 
@@ -73,6 +75,8 @@ struct pkt_meta {
 
 _Static_assert(sizeof(struct pkt_meta) == PKT_META_PRIV_SIZE,
                "pkt_meta must match the mbuf private-area ABI");
+_Static_assert(_Alignof(struct pkt_meta) == RTE_CACHE_LINE_SIZE,
+               "pkt_meta alignment must match the DPDK cache-line size");
 
 void pkt_meta_init(struct pkt_meta *meta);
 

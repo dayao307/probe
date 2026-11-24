@@ -8,7 +8,8 @@
 
 #include <rte_common.h>
 
-#define DP_FLOW_CACHELINE_SIZE 64U
+#include "dp_common.h"
+
 #define DP_FLOW_SIZE 256U
 #define DP_FLOW_COUNTER48_MAX UINT64_C(0x0000ffffffffffff)
 #define DP_SESSION_SEQUENCE_MAX UINT32_C(0x003fffff)
@@ -76,18 +77,20 @@ struct dp_flow {
     struct dp_flow_cl3 cl3;
 } __rte_cache_aligned;
 
-_Static_assert(sizeof(struct dp_flow_cl0) == DP_FLOW_CACHELINE_SIZE,
-               "flow CL0 must occupy one cache line");
-_Static_assert(sizeof(struct dp_flow_cl1) == DP_FLOW_CACHELINE_SIZE,
-               "flow CL1 must occupy one cache line");
-_Static_assert(sizeof(struct dp_flow_cl2) == DP_FLOW_CACHELINE_SIZE,
-               "flow CL2 must occupy one cache line");
-_Static_assert(sizeof(struct dp_flow_cl3) == DP_FLOW_CACHELINE_SIZE,
-               "flow CL3 must occupy one cache line");
+_Static_assert(sizeof(struct dp_flow_cl0) == DP_LAYOUT_LINE,
+               "flow CL0 must occupy one layout line");
+_Static_assert(sizeof(struct dp_flow_cl1) == DP_LAYOUT_LINE,
+               "flow CL1 must occupy one layout line");
+_Static_assert(sizeof(struct dp_flow_cl2) == DP_LAYOUT_LINE,
+               "flow CL2 must occupy one layout line");
+_Static_assert(sizeof(struct dp_flow_cl3) == DP_LAYOUT_LINE,
+               "flow CL3 must occupy one layout line");
 _Static_assert(offsetof(struct dp_flow, cl0) == 0U, "flow CL0 offset");
-_Static_assert(offsetof(struct dp_flow, cl1) == 64U, "flow CL1 offset");
-_Static_assert(offsetof(struct dp_flow, cl2) == 128U, "flow CL2 offset");
-_Static_assert(offsetof(struct dp_flow, cl3) == 192U, "flow CL3 offset");
+_Static_assert(offsetof(struct dp_flow, cl1) == DP_LAYOUT_LINE, "flow CL1 offset");
+_Static_assert(offsetof(struct dp_flow, cl2) == 2U * DP_LAYOUT_LINE, "flow CL2 offset");
+_Static_assert(offsetof(struct dp_flow, cl3) == 3U * DP_LAYOUT_LINE, "flow CL3 offset");
+_Static_assert(_Alignof(struct dp_flow) == RTE_CACHE_LINE_SIZE,
+               "flow alignment must match the DPDK cache-line size");
 _Static_assert(sizeof(struct dp_flow) == DP_FLOW_SIZE, "flow must be 256 bytes");
 
 struct dp_session_id_fields {

@@ -7,14 +7,15 @@
 
 #include "flow.h"
 
-static void test_flow_cacheline_layout(void **state)
+static void test_flow_layout(void **state)
 {
     (void)state;
-    assert_int_equal(sizeof(struct dp_flow), 256);
+    assert_int_equal(sizeof(struct dp_flow), DP_FLOW_SIZE);
+    assert_int_equal(_Alignof(struct dp_flow), RTE_CACHE_LINE_SIZE);
     assert_int_equal(offsetof(struct dp_flow, cl0), 0);
-    assert_int_equal(offsetof(struct dp_flow, cl1), 64);
-    assert_int_equal(offsetof(struct dp_flow, cl2), 128);
-    assert_int_equal(offsetof(struct dp_flow, cl3), 192);
+    assert_int_equal(offsetof(struct dp_flow, cl1), DP_LAYOUT_LINE);
+    assert_int_equal(offsetof(struct dp_flow, cl2), 2U * DP_LAYOUT_LINE);
+    assert_int_equal(offsetof(struct dp_flow, cl3), 3U * DP_LAYOUT_LINE);
 }
 
 static void test_session_id_roundtrip_and_bounds(void **state)
@@ -93,7 +94,7 @@ static void test_flow_counter48_saturates_without_wrap(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_flow_cacheline_layout),
+        cmocka_unit_test(test_flow_layout),
         cmocka_unit_test(test_session_id_roundtrip_and_bounds),
         cmocka_unit_test(test_flow_inflight_and_release_guard),
         cmocka_unit_test(test_session_generator_does_not_wrap),
