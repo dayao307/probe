@@ -1,0 +1,69 @@
+# 新会话起步手册
+
+本手册与 `docs/PROGRESS.md` 是会话之间唯一的衔接依据。任务按 `docs/任务拆解.md` 的“串行开发顺序（权威）”逐个推进；每个任务或分片完成后，先评审并合并 PR，再开下一个会话。
+
+## 开场必做清单
+
+1. 拉取 `main`：`git fetch origin main`，新任务分支必须从最新 `origin/main` 创建。
+2. 阅读 `docs/PROGRESS.md` 的状态表和最新交接记录。上一个任务的 PR 尚未合入 `main` 时，停止开发并告诉用户，不要开始下一任务。
+3. 阅读 `docs/interfaces/`、本任务相关的需求文档和实现方案章节，以及任务对应的提示词。
+4. 创建分支：单会话任务使用 `feature/<TID>-<slug>`；多会话任务的每个独立分片使用 `feature/<TID>-partN`。下一分片按 PROGRESS.md 最新交接记录中的“下一步”继续。
+
+## 环境事实
+
+- x86：会话 VM，Ubuntu 22.04。
+- 鲲鹏：openEuler 24.03 SP1；DPDK 24.11.3 安装在 `/usr/local`；依赖在 `/opt/probe-deps`；Go 在 `/usr/local/go`；golangci-lint 在 `/root/go/bin`。
+- 鲲鹏 hns3 四口已绑定 `vfio-pci`，但尚未接线。
+- 不要修改内核启动参数，不要重启机器。
+
+## 鲲鹏接入与代码传输
+
+用户在鲲鹏上运行 `devin connect` 后，会话即可使用本地机器工具。鲲鹏访问 GitHub 带宽仅约 20~60 KB/s，代码一律用 git bundle 并通过 `local_copy` 传输，不要在鲲鹏上直接克隆或拉取 GitHub 仓库。
+
+VM 端：
+
+```sh
+git bundle create ~/probe.bundle origin/<branch>
+```
+
+使用 `local_copy` 将 `~/probe.bundle` 传到鲲鹏的 `/root/probe-setup/probe.bundle`。
+
+鲲鹏端：
+
+```sh
+cd /root/probe-setup
+rm -rf probe
+git init -q probe
+cd probe
+git fetch -q ../probe.bundle 'refs/remotes/origin/<branch>:refs/heads/work'
+git checkout -q work
+env PATH=/root/go/bin:/usr/local/go/bin:$PATH ./tools/ci_local.sh
+```
+
+以上是已验证的传输和门禁命令序列。完成验证后，把 x86 与鲲鹏的门禁汇总都写入 PR 描述。
+
+## 已知坑
+
+- 鲲鹏上的 DPDK 将 `RTE_CACHE_LINE_SIZE` 定义为 128；固定尺寸结构必须在鲲鹏原生验证。
+- 鲲鹏 ASan 二进制退出时，LSan 每个测试约多耗时 5 秒；Meson 测试需设置较长超时。
+- clang-format 基准版本为 17.0.6；VM 自带版本为 14。
+- 鲲鹏有 protoc 25.1，但没有 `clickhouse-local`。
+
+## 门禁
+
+GitHub Actions 当前未启用。每个任务必须在 x86 和鲲鹏两边都运行 `tools/ci_local.sh`，两边结果均为 0 FAIL，并将两边汇总贴进 PR 描述。不得以 Actions 状态代替本地门禁。
+
+## 开发规则
+
+- 不得擅自修改公共接口；需要修改时，先在 `docs/interface-change/` 提交接口变更申请并等待评审。
+- Suricata 只能作为独立进程使用，不得链接或拷贝其代码。
+- nDPI 只能动态链接。
+- 不得 force push，不得自行合并 PR。
+- 提交信息使用中文。
+
+## 收尾必做清单
+
+1. x86 和鲲鹏两边的 `tools/ci_local.sh` 均通过，且均为 0 FAIL。
+2. 在同一个 PR 中更新 `docs/PROGRESS.md`：更新状态行，并在“交接记录”顶部增加本会话记录。
+3. 创建目标为 `main` 的 PR；等待评审和用户合并，不要自行合并。
+4. 回复用户 PR 链接、完成与验证摘要，以及“下一个任务 ID 及其提示词位置”。
