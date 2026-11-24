@@ -1,3 +1,5 @@
+#define _DEFAULT_SOURCE
+
 #include "dp_rtc.h"
 
 #include <string.h>

@@ -1,3 +1,5 @@
+#define _DEFAULT_SOURCE
+
 #include "dp_port.h"
 
 #include <stdarg.h>

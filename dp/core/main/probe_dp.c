@@ -1,3 +1,5 @@
+#define _DEFAULT_SOURCE
+
 /*
  * probe-dp：T20 数据面主程序（第 1 部分：EAL/NUMA 实例、端口接入、lcore 角色、RTC 调度）。
  * 用法：probe-dp -c <配置文件> [-s key=value]...
