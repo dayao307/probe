@@ -72,7 +72,7 @@ date: "2026-11-24"
 - docs/任务拆解.md：T00 任务卡片、"质量门禁"一章
 
 【任务范围】
-在鲲鹏（openEuler 24.03）和 x86 上编译安装 DPDK 23.11、Vectorscan/Hyperscan、nDPI、PCRE2、librdkafka、yyjson、libyara、ClickHouse；hns3 口绑定 vfio-pci；大页与隔离核配置
+在鲲鹏（openEuler 24.03）和 x86 上编译安装 DPDK 24.11 LTS（鲲鹏实装 24.11.3）、Vectorscan/Hyperscan、nDPI 6.0（LGPLv3，仅动态链接）、PCRE2、librdkafka、yyjson、libyara、ClickHouse；hns3 口绑定 vfio-pci；大页与隔离核配置
 
 【依赖】
 无。
@@ -277,7 +277,7 @@ T00；需要 100G 线缆和 x86 TRex。依赖的模块未合入时，按公共�
 - docs/任务拆解.md：T10 任务卡片、"质量门禁"一章
 
 【任务范围】
-目录结构（实现方案 9.1 节）；meson（C）、Go modules、pnpm（前端）；x86/ARM 双架构 CI；clang-format、clang-tidy、golangci-lint、ESLint；cmocka 单测框架；libFuzzer 模板；PCAP 回归测试框架（`pcap → json`，与期望文件逐字段比对）
+目录结构（实现方案 9.1 节）；meson（C）、Go modules；当前不建 pnpm/前端工程和 ESLint；x86/ARM 双架构 CI；clang-format、clang-tidy、golangci-lint；cmocka 单测框架；libFuzzer 模板；PCAP 回归测试框架（`pcap → json`，与期望文件逐字段比对）
 
 【依赖】
 无。
@@ -289,11 +289,11 @@ T00；需要 100G 线缆和 x86 TRex。依赖的模块未合入时，按公共�
 两个架构上 CI 通过；新增一个示例测试能被自动发现并运行
 
 【补充说明】
-本任务还负责把三份设计文档放入仓库：docs/需求文档.md、docs/实现方案.md、docs/任务拆解.md、docs/AI开发提示词.md（来自我附上的四个文件，原样保存，不改内容）。ARM 构建在没有 ARM CI 机器时用 aarch64 交叉编译 + qemu-user 跑单测；有鲲鹏 runner 时改为原生运行。
+本任务负责把四份设计文档同步到仓库：docs/需求文档.md、docs/实现方案.md、docs/任务拆解.md、docs/AI开发提示词.md。当前只搭建数据面 C/Go 工程，不建 pnpm/前端工程，也不配置 ESLint。ARM 构建在没有 ARM CI 机器时用 aarch64 交叉编译 + qemu-user 跑单测；有鲲鹏 runner 时改为原生运行。
 
 【构建与 CI 约束】
-- C：meson + ninja，提供 x86_64 原生与 aarch64 交叉编译文件；Go：Go 1.22 modules；前端：pnpm + Vite。
-- CI 必须覆盖 docs/任务拆解.md"质量门禁 / CI 必过项"的全部项目，并提供本地一键运行脚本 tools/ci_local.sh。
+- C：meson + ninja，提供 x86_64 原生与 aarch64 交叉编译文件；Go：Go 1.22 modules。当前不建 pnpm/前端工程，也不配置 ESLint。
+- CI 必须覆盖 docs/任务拆解.md"质量门禁 / CI 必过项"的当前适用项目，并提供本地一键运行脚本 tools/ci_local.sh。
 
 【通用规则】
 - 先读必读文档和公共接口，再动手。直接执行，不需要等我确认计划；文档没写清的地方按最合理的方式实现，并记录到 README 的"设计决策"一节。
@@ -356,7 +356,7 @@ T10。依赖的模块未合入时，按公共接口写桩或 mock。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -392,7 +392,7 @@ T10。依赖的模块未合入时，按公共接口写桩或 mock。
 本会话只做第 2 部分。结束前按原任务的"通用规则"完成测试、更新 README 进度记录、提交并创建 PR，最后回复总结。
 ```
 
-## T12 管理与数据接口
+## T12 数据面 schema 与数据字典
 
 | 启动时机 | 依赖 | 会话数 | 分支 |
 |---|---|---|---|
@@ -401,7 +401,7 @@ T10。依赖的模块未合入时，按公共接口写桩或 mock。
 **提示词（第 1 个会话）：**
 
 ```text
-你负责探针项目的任务 T12：管理与数据接口。
+你负责探针项目的任务 T12：数据面 schema 与数据字典。
 
 【项目背景】
 你在参与"网络安全探针设备"的开发。这是商用闭源产品，旁路接入 100G 链路，完成收包、会话管理、协议解析、威胁检测、报文存储和可视化。
@@ -414,12 +414,12 @@ T10。依赖的模块未合入时，按公共接口写桩或 mock。
 从 main 拉出分支 feature/T12-schema。
 
 必读文档：
-- docs/需求文档.md：3.11 数据输出；3.15 数据面与控制面接口；4 可视化展示需求；附录 A 数据字典
-- docs/实现方案.md：3.12 输出（DP-OUT）；3.14 配置热更新与数据面接口（DP-IF）；5.1 架构；5.2 ClickHouse 表设计
+- docs/需求文档.md：3.11 数据输出；3.15 数据面与控制面接口；附录 A 数据字典
+- docs/实现方案.md：3.12 输出（DP-OUT）；附录 A 数据字典
 - docs/任务拆解.md：T12 任务卡片、"质量门禁"一章
 
 【任务范围】
-数据字典单一来源（YAML，覆盖需求文档附录 A.1~A.6 的全部记录类型与字段，每个字段含类型、最大长度、默认是否输出、敏感标记、加入版本），由它生成 C 事件字段、Go 结构体、TS 类型、ClickHouse DDL、CSV 列序、Avro/Protobuf schema 和对接方字段说明表；配置 protobuf；Unix Socket 控制协议；共享内存统计布局；probe-ctl gRPC；Web REST OpenAPI；PostgreSQL 表结构
+当前只做数据面部分：数据字典 YAML 单一来源（覆盖附录 A.1~A.6）；生成 C/Go 结构、ClickHouse DDL、CSV 列序、Avro/Protobuf schema 和数据字典文档。TS 类型、OpenAPI 和 PostgreSQL 表结构随 Web 一起暂缓
 
 【依赖】
 T10。依赖的模块未合入时，按公共接口写桩或 mock。
@@ -428,19 +428,19 @@ T10。依赖的模块未合入时，按公共接口写桩或 mock。
 `schema/` 目录及生成脚本
 
 【验收标准】
-生成脚本可重复运行；ClickHouse/PostgreSQL 初始化脚本可执行；OpenAPI 可生成前后端桩代码
+生成物可重复生成并通过检查；C/Go 结构、ClickHouse DDL、CSV、Avro/Protobuf 与字典文档齐全
 
 【补充说明】
-fields.yaml 是字段名的唯一来源，生成代码放在 */gen/ 目录并在文件头注明"自动生成，勿手改"。告警表包含 detect_mode（online/nearline/offline/retro）和 detect_delay_s 字段。话单字段按需求文档 3.16 节和附录 A.1~A.6 定义，每个字段写明类型、最大长度、默认是否输出、敏感标记和加入的 schema 版本；同时生成 CSV 列序、Avro/Protobuf schema 和发给对接方的字段说明表。
+当前只做数据面部分：字段 YAML、C/Go 结构、ClickHouse DDL、CSV、Avro/Protobuf。TS 类型、OpenAPI 和 PostgreSQL 表结构随 Web 一起暂缓；fields.yaml 是唯一字段源，话单字段按需求文档 3.16 节和附录 A.1~A.6 定义。
 
 【分会话安排】
 本任务计划分 2 个会话完成：
-1. schema/fields.yaml 数据字典（覆盖需求文档附录 A 全部字段）及生成脚本：C 事件字段、Go 结构体、TS 类型、ClickHouse DDL；PostgreSQL 表结构
-2. 配置 protobuf、Unix Socket 控制协议、共享内存统计布局、probe-ctl gRPC、Web REST OpenAPI（覆盖需求文档第 4 章全部页面所需接口）；生成前后端桩代码
+1. 数据面数据字典单一来源 schema/fields.yaml（覆盖附录 A.1~A.6），生成 C 事件字段、Go 结构体和 ClickHouse DDL
+2. 生成 CSV 列序、Avro/Protobuf schema 与数据字典文档，并提供可重复生成与检查
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -464,7 +464,7 @@ fields.yaml 是字段名的唯一来源，生成代码放在 */gen/ 目录并在
 **续接提示词（第 2 个会话）：**
 
 ```text
-继续探针项目任务 T12（管理与数据接口）的第 2 部分：配置 protobuf、Unix Socket 控制协议、共享内存统计布局、probe-ctl gRPC、Web REST OpenAPI（覆盖需求文档第 4 章全部页面所需接口）；生成前后端桩代码
+继续探针项目任务 T12（数据面 schema 与数据字典）的第 2 部分：生成 CSV 列序、Avro/Protobuf schema 与数据字典文档，并提供可重复生成与检查
 
 代码仓库：<仓库地址>。如果前一部分的 PR 已合入 main，从 main 新拉分支 feature/T12-schema-p2；否则在 feature/T12-schema 上继续。
 
@@ -587,7 +587,7 @@ T11、T12。依赖的模块未合入时，按公共接口写桩或 mock。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -702,7 +702,7 @@ T11。依赖的模块未合入时，按公共接口写桩或 mock。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -787,7 +787,7 @@ T11。依赖的模块未合入时，按公共接口写桩或 mock。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -872,7 +872,7 @@ T11、T22 接口。依赖的模块未合入时，按公共接口写桩或 mock�
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -951,7 +951,7 @@ T11、T20 接口。依赖的模块未合入时，按公共接口写桩或 mock�
 BPF 表达式在控制面用 libpcap 编译后转成 rte_bpf；rte_flow 下沉要先探测网卡能力，不支持时自动退回软件过滤。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1021,7 +1021,7 @@ Worker 只负责把二进制事件放入环，序列化和网络发送全部在�
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1106,7 +1106,7 @@ T11、T12。依赖的模块未合入时，按公共接口写桩或 mock。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1191,7 +1191,7 @@ Worker 内只做本地计数，合并在管理线程完成；跨线程读取计�
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1276,7 +1276,7 @@ T11、T12、T25 输出目的地接口。依赖的模块未合入时，按公共�
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1342,7 +1342,7 @@ T11、T12、T25 输出目的地接口。依赖的模块未合入时，按公共�
 - 公共接口（只读）：dp/include/*.h、schema/fields.yaml、schema/ 下的协议与 OpenAPI 定义
 
 【任务范围】
-nDPI 封装（会话前 8 个载荷包，识别后释放状态）、自研特征库（域名/SNI/IP 前缀）、特征库热更新、自定义应用
+nDPI 6.0 封装（会话前 8 个载荷包，识别后释放状态）、自研特征库（域名/SNI/IP 前缀）、特征库热更新、自定义应用
 
 【依赖】
 T11。依赖的模块未合入时，按公共接口写桩或 mock。
@@ -1354,7 +1354,7 @@ T11。依赖的模块未合入时，按公共接口写桩或 mock。
 None
 
 【补充说明】
-nDPI 为 LGPLv3，必须动态链接，不得修改后静态链接进产品。
+使用 nDPI 6.0；LGPLv3 组件只允许动态链接，不得修改后静态链接进产品。
 
 【分会话安排】
 本任务计划分 2 个会话完成：
@@ -1363,7 +1363,7 @@ nDPI 为 LGPLv3，必须动态链接，不得修改后静态链接进产品。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1448,7 +1448,7 @@ dp/proto/http 源码；单元测试；libFuzzer harness；tests/pcap/ 对应协�
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1535,7 +1535,7 @@ dp/proto/dns 源码；单元测试；libFuzzer harness；tests/pcap/ 对应协�
 压缩指针必须防循环（限制跳转次数并检查只能向前引用）；TCP DNS 需处理长度前缀跨段。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1613,7 +1613,7 @@ ASN.1 解析限制嵌套深度和长度，不使用递归无上限的实现。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1703,7 +1703,7 @@ dp/proto/smtp、pop3、imap 源码；单元测试；libFuzzer harness；tests/pc
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1790,7 +1790,7 @@ dp/proto/ftp 源码；单元测试；libFuzzer harness；tests/pcap/ 对应协�
 数据通道关联需要 T22 的"预期会话表"接口；若尚未合入，按 T11 头文件写桩。注意数据通道可能落在不同 Worker，按 T11 约定的方式处理。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1868,7 +1868,7 @@ SMB3 加密会话只记录元数据，不尝试解密。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -1952,7 +1952,7 @@ dp/proto/ssh、telnet、rdp、vnc 源码；单元测试；libFuzzer harness；te
 满足"解析器统一要求"；关键字段准确率 ≥ 99%（与期望输出比对）；单会话上下文内存与单包处理耗时在 README 中给出
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2030,7 +2030,7 @@ SQL 语句字段按配置截断（默认 4KB）；加密连接只记录握手元
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2123,7 +2123,7 @@ LDAP/Kerberos/SNMP 都是 ASN.1 BER 编码，抽一个公共的有界 BER 解析
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2210,7 +2210,7 @@ dp/proto/http2 源码；单元测试；libFuzzer harness；tests/pcap/ 对应协
 输出字段与检测缓冲区沿用 T31 的 http.* 约定；HPACK 动态表大小按协议协商值限制。只处理明文 h2c 和解密后的数据，不做 TLS 解密。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2289,7 +2289,7 @@ P2 优先级，阶段 7 之后再启动。字段重点：功能码、寄存器/�
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2399,7 +2399,7 @@ ET Open 规则集解析，报告支持率；错误规则给出行号与原因
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2484,7 +2484,7 @@ x86 与 ARM 上对同一规则集匹配结果一致；3 万条规则编译时间
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2570,7 +2570,7 @@ T13 攻击样本检出率 ≥ 95%，与 Suricata 结果对比差异有说明；�
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2667,7 +2667,7 @@ T11。依赖的模块未合入时，按公共接口写桩或 mock。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -2752,7 +2752,7 @@ YARA 扫描不得在 Worker 中运行。
 本会话只完成第 1 部分，同时为后续部分留好接口和 TODO；结束时在 README 进度记录中写清下一部分的起点。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
@@ -3230,6 +3230,8 @@ T10、T12。依赖的模块未合入时，按公共接口写桩或 mock。
 ```
 
 # 阶段 6：Web 平台
+
+当前阶段暂缓，优先数据面；恢复时间另定。
 
 ## T60 后端框架与安全
 
@@ -4187,7 +4189,7 @@ T13 全部样本端到端结果正确；界面各页面有数据；话单完整�
 用 net_pcap 回放 T13 全部样本，跑通 数据面 → 输出 → ClickHouse → Web 全链路，RTC 与 pipeline 两种调度模式都要跑并比对结果；同时校验话单完整性（结束会话数 = 最终会话话单数、out_seq 连续）和话单文件 .ok 清单。发现的接口不一致问题，小修直接改；涉及公共接口的，写接口变更说明并通知相关模块。
 
 【C 数据面约束】
-- C11 + DPDK 23.11，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
+- C11 + DPDK 24.11 LTS，meson 构建。x86_64 和 aarch64 都要编译通过，编译选项 -Wall -Wextra -Werror。没有 ARM 机器时用交叉编译 + qemu-user 运行单测。
 - 热路径（Worker 逐包处理）禁止 malloc/free、锁、系统调用和日志打印。内存从 T11 定义的内存池或大页预分配；所有表和缓存都有容量上限，到达上限时走降级路径并计数，不能崩溃或无限增长。
 - 跨核共享数据只用 C11 __atomic（acquire/release）或 DPDK 封装的原子接口，不能依赖 x86 的强内存序（鲲鹏是弱内存序）。结构体用 __rte_cache_aligned，热字段集中在第一个缓存行。
 - 所有长度、偏移和计数使用前都做边界检查，禁止没有上限的循环和递归。
