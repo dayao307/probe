@@ -3,6 +3,7 @@
 #endif
 
 #include "dp_rtc.h"
+#include "dp_stage_internal.h"
 
 #include <string.h>
 
@@ -19,13 +20,13 @@ const struct dp_stage dp_count_stage = {
     .flags = 0U,
 };
 
-uint32_t dp_rtc_packet_digest(const struct rte_mbuf *mbuf, bool *truncated)
+/* 摘要内联实现：截断标志经返回值带回寄存器，避免逐包经栈往返（鲲鹏上对栈布局敏感）。 */
+static inline uint32_t rtc_digest(const struct rte_mbuf *mbuf, uint32_t *truncated)
 {
     uint32_t crc = 0xffffffffU;
     uint32_t seen = 0U;
     uint32_t segs = 0U;
 
-    *truncated = false;
     while (mbuf != NULL && segs < DP_RTC_MAX_SEGS) {
         uint16_t length = rte_pktmbuf_data_len(mbuf);
 
@@ -36,16 +37,27 @@ uint32_t dp_rtc_packet_digest(const struct rte_mbuf *mbuf, bool *truncated)
         mbuf = mbuf->next;
         segs++;
     }
-    if (mbuf != NULL) {
-        *truncated = true;
-    }
+    *truncated = mbuf != NULL ? 1U : 0U;
     return crc ^ seen;
+}
+
+uint32_t dp_rtc_packet_digest(const struct rte_mbuf *mbuf, bool *truncated)
+{
+    uint32_t cut = 0U;
+    uint32_t digest = rtc_digest(mbuf, &cut);
+
+    *truncated = cut != 0U;
+    return digest;
 }
 
 uint16_t dp_count_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                 uint8_t *next)
 {
     struct dp_count_state *state;
+    uint64_t bytes = 0U;
+    uint64_t segments = 0U;
+    uint64_t digest = 0U;
+    uint64_t truncated = 0U;
     uint16_t i;
 
     if (ctx == NULL || ctx->user_data == NULL || packets == NULL || next == NULL ||
@@ -53,17 +65,22 @@ uint16_t dp_count_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
         return 0U;
     }
     state = &((struct dp_rtc_worker *)ctx->user_data)->count;
+    /* 局部累加、批末一次写回：避免逐包对 state 的读改写与 next[] 写入互相别名。 */
     for (i = 0U; i < count; i++) {
         const struct rte_mbuf *mbuf = packets[i];
-        bool truncated;
+        uint32_t cut = 0U;
 
-        state->packets++;
-        state->bytes += rte_pktmbuf_pkt_len(mbuf);
-        state->segments += mbuf->nb_segs;
-        state->digest += dp_rtc_packet_digest(mbuf, &truncated);
-        state->truncated += truncated ? 1U : 0U;
+        bytes += rte_pktmbuf_pkt_len(mbuf);
+        segments += mbuf->nb_segs;
+        digest += rtc_digest(mbuf, &cut);
+        truncated += cut;
         next[i] = DP_NEXT_CONTINUE;
     }
+    state->packets += count;
+    state->bytes += bytes;
+    state->segments += segments;
+    state->digest += digest;
+    state->truncated += truncated;
     return count;
 }
 
@@ -106,39 +123,6 @@ int dp_rtc_worker_init(struct dp_rtc_worker *worker, const struct dp_stage *stag
         }
     }
     return 0;
-}
-
-void dp_rtc_process_burst(struct dp_rtc_worker *worker, struct rte_mbuf **packets, uint16_t count,
-                          uint16_t port_id, uint64_t now_tsc)
-{
-    struct dp_stage_run_result result = {0U, 0U, 0U};
-    enum dp_stage_status status;
-    uint16_t i;
-
-    if (count == 0U) {
-        return;
-    }
-    for (i = 0U; i < count; i++) {
-        struct pkt_meta *meta = pkt_meta_from_mbuf(packets[i]);
-
-        pkt_meta_init(meta);
-        meta->timestamp_tsc = now_tsc;
-        meta->port_id = port_id;
-        meta->queue_id = worker->queue_id;
-    }
-    status = dp_stage_run_rtc(&worker->ctx, worker->stages, worker->stage_count, packets, count,
-                              &result);
-    worker->bursts++;
-    dp_stats_add(&worker->stats, DP_STAT_PACKETS, count);
-    if (status != DP_STAGE_OK) {
-        /* 阶段返回异常：整批计为丢弃，不中断 Worker。 */
-        worker->stage_errors++;
-        dp_stats_add(&worker->stats, DP_STAT_DROPS, count);
-    } else if (result.dropped > 0U) {
-        dp_stats_add(&worker->stats, DP_STAT_DROPS, result.dropped);
-    }
-    /* RTC 最后一级之后报文生命周期结束；PCAP 候选引用由后续任务在阶段内另行加引用。 */
-    rte_pktmbuf_free_bulk(packets, count);
 }
 
 uint32_t dp_rtc_poll_once(struct dp_rtc_worker *worker)

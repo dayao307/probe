@@ -60,7 +60,7 @@ static int timed_baseline(struct rte_mempool *pool, uint16_t length, uint64_t *c
     if (fill(pool, packets, length) != 0) {
         return -1;
     }
-    start = rte_rdtsc();
+    start = rte_rdtsc_precise();
     now = start;
     for (i = 0U; i < DP_MAX_BURST; i++) {
         struct pkt_meta *meta = pkt_meta_from_mbuf(packets[i]);
@@ -73,7 +73,7 @@ static int timed_baseline(struct rte_mempool *pool, uint16_t length, uint64_t *c
     (void)dp_count_stage_process(&g_worker.ctx, packets, DP_MAX_BURST, next);
     dp_stats_add(&g_worker.stats, DP_STAT_PACKETS, DP_MAX_BURST);
     rte_pktmbuf_free_bulk(packets, DP_MAX_BURST);
-    *cycles += rte_rdtsc() - start;
+    *cycles += rte_rdtsc_precise() - start;
     return 0;
 }
 
@@ -85,9 +85,9 @@ static int timed_rtc(struct rte_mempool *pool, uint16_t length, uint64_t *cycles
     if (fill(pool, packets, length) != 0) {
         return -1;
     }
-    start = rte_rdtsc();
+    start = rte_rdtsc_precise();
     dp_rtc_process_burst(&g_worker, packets, DP_MAX_BURST, 0U, start);
-    *cycles += rte_rdtsc() - start;
+    *cycles += rte_rdtsc_precise() - start;
     return 0;
 }
 
@@ -130,6 +130,7 @@ static int cmp_double(const void *a, const void *b)
 int main(int argc, char **argv)
 {
     static const uint16_t lengths[] = {64U, 512U, 1500U};
+    const char *lcore = getenv("PROBE_BENCH_LCORE");
     char *eal_argv[] = {argv[0], "--no-huge", "--no-pci", "--no-shconf",   "-m",
                         "128",   "-l",        "0",        "--log-level=3", NULL};
     struct rte_mempool *pool;
@@ -138,6 +139,9 @@ int main(int argc, char **argv)
     double worst = 0.0;
     size_t l;
 
+    if (lcore != NULL && lcore[0] != '\0') {
+        eal_argv[7] = (char *)lcore;
+    }
     if (rte_eal_init((int)(sizeof(eal_argv) / sizeof(eal_argv[0])) - 1, eal_argv) < 0) {
         fprintf(stderr, "EAL 初始化失败\n");
         return 2;

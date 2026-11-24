@@ -41,9 +41,17 @@
 
 ### dp_stage_run_rtc 快速路径
 
-原实现每一轮都扫描整批并按目标阶段重新分组，线性流水线下也付出逐包状态开销。现在报文只走
-CONTINUE/DROP 时原地压缩存活报文，不维护逐包状态，并按 8 字节字判断“全部继续”以跳过逐包判定；某一阶段首次出现 `DP_NEXT_STAGE`
-跳转时，按原规则重建逐包状态后转入通用循环，调用顺序与批次组成不变（`test_stage`、`test_dp_stage_fastpath` 覆盖）。
+原实现每一轮都扫描整批并按目标阶段重新分组，线性流水线下也付出逐包状态开销。现在分三层：
+
+1. 内联快速路径 `dp_stage_run_rtc_trusted`（`dp_stage_internal.h`，dp/core 内部）：参数与阶段数组在 Worker
+   初始化时校验一次，热路径不再逐阶段、逐包检查；按 8 字节字判断 `next[]` 是否“全部继续”，全部继续时不压缩、
+   不建逐包状态，并与 `dp_rtc_process_burst`（同为头文件内联）共用栈帧。
+2. 非内联慢路径 `dp_stage_rtc_decide_slow`：某阶段出现 DROP 时原地压缩存活报文后继续线性前进。
+3. 通用循环：首次出现 `DP_NEXT_STAGE` 跳转时按原规则重建逐包状态后转入，调用顺序与批次组成不变。
+
+公开的 `dp_stage_run_rtc` 保留完整参数检查后调用同一快速路径（`test_stage`、`test_dp_stage_fastpath` 覆盖语义）。
+鲲鹏 perf 显示调度层开销主要来自跨编译单元调用的寄存器保存、结果结构往返和逐包检查，内联与校验前移后
+64 B 报文调度开销由约 4%~6% 降至约 2%~2.9%。
 
 ## 设计决策
 
@@ -86,7 +94,7 @@ CONTINUE/DROP 时原地压缩存活报文，不维护逐包状态，并按 8 字
 - cmocka：`test_dp_conf`、`test_dp_eal_lcore`、`test_dp_rtc`、`test_dp_stage_fastpath`（及 T11 的 `test_stage`）。
 - libFuzzer：`fuzz-conf`（配置文本 → 校验 → EAL 参数 / lcore 规划），种子 `tests/fuzz/corpus-conf/`。
 - net_pcap 端到端：`tests/netpcap/run.py`，对 `tests/pcap` 全部样本比对包数、字节、CRC32C 摘要与端口计数，另含双口同源、Jumbo 多段两项。
-- 微基准：`build/native/tests/bench/bench-rtc`，基线与 RTC 按 burst 交替执行、只计处理段周期，9 轮取开销中位数，输出 ns/包，> 3% 判失败（x86 VM 实测约 0.2%~1.2%）。
+- 微基准：`build/native/tests/bench/bench-rtc`，基线与 RTC 按 burst 交替执行、只计处理段周期，9 轮取开销中位数，输出 ns/包，> 3% 判失败（x86 VM 实测约 0%~1.2%，鲲鹏 64 B 约 1.9%~2.9%，距门限余量较小）。计时用 `rte_rdtsc_precise`；环境变量 `PROBE_BENCH_LCORE` 可指定运行核（默认 lcore 0）。
 
 ## 已知限制
 
