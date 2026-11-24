@@ -1,0 +1,24 @@
+name: 探针本地质量门禁
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  x86_64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装构建依赖
+        run: ./tools/bootstrap_deps.sh
+      - name: 运行本地质量门禁
+        run: ./tools/ci_local.sh
+
+  kunpeng:
+    runs-on: [self-hosted, Linux, ARM64, kunpeng]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装构建依赖
+        run: ./tools/bootstrap_deps.sh
+      - name: 运行本地质量门禁
+        run: ./tools/ci_local.sh

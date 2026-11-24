@@ -1,0 +1,4 @@
+Checks: '-*,clang-analyzer-core.*'
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'dp/|tests/'
+FormatStyle: file

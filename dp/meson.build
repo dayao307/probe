@@ -1,0 +1,23 @@
+executable(
+  'probe-dp-hello',
+  'hello.c',
+  dependencies: dpdk_dep,
+  install: false,
+)
+
+executable(
+  'probe-pcap-dump',
+  'probe-pcap-dump.c',
+  dependencies: [dpdk_dep, pcap_dep],
+  install: false,
+)
+
+if mpm_dep.found()
+  executable(
+    'probe-mpm-hello',
+    'mpm_hello.c',
+    dependencies: mpm_dep,
+    c_args: ['-DPROBE_MPM_BACKEND="' + mpm_choice + '"'],
+    install: false,
+  )
+endif

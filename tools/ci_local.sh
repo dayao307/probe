@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+export PATH="$HOME/.local/bin:$HOME/.local/opt/go1.22.12/bin:$PATH"
+export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}"
+for pkgconfig_dir in \
+    "/usr/local/lib/pkgconfig" \
+    "/usr/local/lib64/pkgconfig" \
+    "/usr/local/lib/$(uname -m)-linux-gnu/pkgconfig"; do
+    if [ -d "$pkgconfig_dir" ]; then
+        PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$pkgconfig_dir"
+    fi
+done
+export PKG_CONFIG_PATH
+TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
+LOG_DIR="$ROOT/build/logs"
+mkdir -p "$LOG_DIR"
+LOG_PATH="$LOG_DIR/ci-local-${TIMESTAMP}.log"
+exec > >(tee -a "$LOG_PATH") 2>&1
+
+PASSED=()
+FAILED=()
+SKIPPED=()
+
+run_gate() {
+    local name="$1"
+    shift
+    printf '\n==== %s ====\n' "$name"
+    if "$@"; then
+        PASSED+=("$name")
+        printf 'PASS: %s\n' "$name"
+    else
+        FAILED+=("$name")
+        printf 'FAIL: %s\n' "$name"
+    fi
+}
+
+skip_gate() {
+    local name="$1"
+    local reason="$2"
+    SKIPPED+=("$name: $reason")
+    printf 'SKIP: %s — %s\n' "$name" "$reason"
+}
+
+check_tools() {
+    local missing=()
+    local tool
+    for tool in gcc clang clang-format clang-tidy meson ninja pkg-config python3 go golangci-lint; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            missing+=("$tool")
+        fi
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        printf '缺少关键工具: %s\n' "${missing[*]}" >&2
+        printf 'Ubuntu: 运行 tools/bootstrap_deps.sh；openEuler: 按 README 的 dnf 清单安装后再运行。\n' >&2
+        return 1
+    fi
+    if ! go version | grep -Eq 'go1\.22\.'; then
+        printf 'Go 版本错误: 要求 Go 1.22；当前为 %s\n' "$(go version)" >&2
+        return 1
+    fi
+    if ! pkg-config --atleast-version=24.11 libdpdk; then
+        printf '缺少关键依赖: libdpdk >= 24.11；运行 tools/bootstrap_deps.sh 安装 DPDK 24.11.3。\n' >&2
+        return 1
+    fi
+    if ! pkg-config --exists libpcap || ! pkg-config --exists cmocka; then
+        printf '缺少关键依赖: libpcap 或 cmocka；请按 README 的系统包清单安装。\n' >&2
+        return 1
+    fi
+    printf 'DPDK %s; Meson %s; Ninja %s; Go %s\n' \
+        "$(pkg-config --modversion libdpdk)" "$(meson --version)" "$(ninja --version)" \
+        "$(go version)"
+}
+
+native_build_and_tests() {
+    if [ -f build/native/build.ninja ]; then
+        meson setup build/native --reconfigure -Dmpm_lib=auto || return 1
+    else
+        meson setup build/native -Dmpm_lib=auto || return 1
+    fi
+    meson compile -C build/native || return 1
+    meson test -C build/native --print-errorlogs
+}
+
+go_checks() (
+    cd "$ROOT/ctl" || exit 1
+    go test -cover ./... || return 1
+    go build ./... || return 1
+    golangci-lint run --config "$ROOT/.golangci.yml" --timeout=3m ./...
+)
+
+format_check() {
+    local -a sources=()
+    mapfile -d '' sources < <(find dp tests -type f \( -name '*.c' -o -name '*.h' \) -print0)
+    if [ "${#sources[@]}" -eq 0 ]; then
+        printf '没有 C 源文件\n' >&2
+        return 1
+    fi
+    clang-format --dry-run --Werror "${sources[@]}"
+}
+
+tidy_check() {
+    local -a sources=()
+    local -a cflags=()
+    mapfile -d '' sources < <(find dp tests/unit -type f -name '*.c' -print0)
+    if [ "${#sources[@]}" -eq 0 ]; then
+        printf '没有静态检查目标\n' >&2
+        return 1
+    fi
+    mapfile -t cflags < <(
+        python3 -c 'import shlex, subprocess; print("\n".join(shlex.split(subprocess.check_output(["pkg-config", "--cflags", "libdpdk", "libpcap", "cmocka"], text=True))))'
+    )
+    clang-tidy --warnings-as-errors='*' "${sources[@]}" -- -std=c11 -D_DEFAULT_SOURCE \
+        -Wall -Wextra "${cflags[@]}"
+}
+
+regression_check() {
+    python3 tests/regress/run.py --binary build/native/dp/probe-pcap-dump
+}
+
+sanitizer_check() {
+    if [ -f build/asan/build.ninja ]; then
+        meson setup build/asan --reconfigure -Db_sanitize=address,undefined || return 1
+    else
+        meson setup build/asan -Db_sanitize=address,undefined || return 1
+    fi
+    meson compile -C build/asan || return 1
+    meson test -C build/asan --print-errorlogs || return 1
+    python3 tests/regress/run.py --binary build/asan/dp/probe-pcap-dump
+}
+
+fuzzer_check() {
+    if [ -f build/fuzz/build.ninja ]; then
+        CC=clang meson setup build/fuzz --reconfigure -Dfuzzing=true || return 1
+    else
+        CC=clang meson setup build/fuzz -Dfuzzing=true || return 1
+    fi
+    meson compile -C build/fuzz || return 1
+    local corpus_dir="build/fuzz/corpus-ci-$(date +%s)"
+    mkdir -p "$corpus_dir"
+    cp tests/fuzz/corpus/* "$corpus_dir/" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}log_path=$ROOT/build/logs/asan-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-packet -runs=1000 "$corpus_dir"
+}
+
+optional_mpm_check() {
+    if [ -x build/native/dp/probe-mpm-hello ]; then
+        build/native/dp/probe-mpm-hello
+    else
+        skip_gate "libhs hello 链接" "libhs 未安装且 -Dmpm_lib=auto 允许纯骨架构建"
+        return 2
+    fi
+}
+
+printf '本地质量门禁开始：%s\n' "$(date -Is)"
+printf '日志文件：%s\n' "$LOG_PATH"
+run_gate "依赖与工具探测" check_tools
+
+if [ "${#FAILED[@]}" -eq 0 ]; then
+    run_gate "C 原生构建与 cmocka 单测" native_build_and_tests
+    run_gate "Go 测试、构建与 golangci-lint" go_checks
+    run_gate "clang-format" format_check
+    run_gate "clang-tidy" tidy_check
+    run_gate "PCAP JSONL 回归" regression_check
+    if [ -f tests/pcap/MANIFEST.yaml ]; then
+        run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
+    else
+        skip_gate "PCAP 样本许可证与大小检查" "T13 清单尚未合入"
+    fi
+    run_gate "ASan/UBSan 单测与 PCAP 回归" sanitizer_check
+    run_gate "libFuzzer 冒烟（1000 次）" fuzzer_check
+    if [ -x build/native/dp/probe-mpm-hello ]; then
+        run_gate "可用的 MPM 后端链接" optional_mpm_check
+    else
+        optional_mpm_check
+    fi
+else
+    skip_gate "构建与测试" "关键依赖探测失败；请先安装依赖，不能把关键依赖缺失当成通过"
+fi
+
+if [ "$(uname -m)" = "aarch64" ]; then
+    printf 'ARM 原生门禁架构: %s\n' "$(uname -m)"
+else
+    skip_gate "ARM 原生运行" "当前架构为 $(uname -m)；在带 kunpeng 标签的 aarch64 runner 上原生运行本脚本"
+fi
+skip_gate "RTC 与三级 pipeline 一致性" "阶段调度器尚未由 T20 实现"
+skip_gate "话单完整性/out_seq" "会话与话单模型尚未由 T11/T28 实现"
+skip_gate "热路径性能基准" "性能基准尚未由 T71 实现"
+skip_gate "Suricata 夜间对照" "本任务无检测引擎；该项属于夜间 CI 而非每次 PR 门禁"
+
+printf '\n==== 本地 CI 汇总 ====\n'
+printf '通过: %s\n' "${#PASSED[@]}"
+for item in "${PASSED[@]}"; do printf '  PASS %s\n' "$item"; done
+printf '跳过: %s\n' "${#SKIPPED[@]}"
+for item in "${SKIPPED[@]}"; do printf '  SKIP %s\n' "$item"; done
+printf '失败: %s\n' "${#FAILED[@]}"
+for item in "${FAILED[@]}"; do printf '  FAIL %s\n' "$item"; done
+printf '日志文件：%s\n' "$LOG_PATH"
+
+[ "${#FAILED[@]}" -eq 0 ]

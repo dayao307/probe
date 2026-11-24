@@ -1,0 +1,9 @@
+option('mpm_lib',
+  type: 'combo',
+  choices: ['auto', 'hyperscan', 'vectorscan'],
+  value: 'auto',
+  description: '选择 libhs 正则匹配后端')
+option('fuzzing',
+  type: 'boolean',
+  value: false,
+  description: '构建 libFuzzer 冒烟目标')
