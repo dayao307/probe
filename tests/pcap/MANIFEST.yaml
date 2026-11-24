@@ -1,0 +1,1458 @@
+version: 1
+license_policy: 仅收录项目自有的离线合成样本；不含来源或许可证未确认的第三方数据。
+priority_basis:
+  protocols: 需求文档 DP-META-01 表中标记 P0 的协议行；组内协议分别计数。
+  attacks: DP-IDS-02 的 12 类攻击；扫描、DoS/DDoS 与暴力破解同时覆盖 DP-ANO-01~03 的代表性子类。
+p0_protocols:
+- category: http-1x
+  name: HTTP/1.x
+  requirement: DP-META-01
+  minimum: 5
+- category: dns
+  name: DNS
+  requirement: DP-META-01
+  minimum: 5
+- category: tls-ssl
+  name: TLS/SSL
+  requirement: DP-META-01
+  minimum: 5
+- category: smtp
+  name: SMTP
+  requirement: DP-META-01
+  minimum: 5
+- category: pop3
+  name: POP3
+  requirement: DP-META-01
+  minimum: 5
+- category: imap
+  name: IMAP
+  requirement: DP-META-01
+  minimum: 5
+- category: ftp
+  name: FTP
+  requirement: DP-META-01
+  minimum: 5
+- category: tftp
+  name: TFTP
+  requirement: DP-META-01
+  minimum: 5
+- category: smb-cifs
+  name: SMB/CIFS
+  requirement: DP-META-01
+  minimum: 5
+- category: ssh
+  name: SSH
+  requirement: DP-META-01
+  minimum: 5
+- category: telnet
+  name: Telnet
+  requirement: DP-META-01
+  minimum: 5
+- category: rdp
+  name: RDP
+  requirement: DP-META-01
+  minimum: 5
+- category: vnc
+  name: VNC
+  requirement: DP-META-01
+  minimum: 5
+- category: dhcp
+  name: DHCP
+  requirement: DP-META-01
+  minimum: 5
+- category: arp
+  name: ARP
+  requirement: DP-META-01
+  minimum: 5
+- category: icmp
+  name: ICMP
+  requirement: DP-META-01
+  minimum: 5
+- category: ntp
+  name: NTP
+  requirement: DP-META-01
+  minimum: 5
+- category: snmp
+  name: SNMP
+  requirement: DP-META-01
+  minimum: 5
+p0_attacks:
+- category: vulnerability-exploitation
+  name: 漏洞利用
+  requirement: DP-IDS-02
+  minimum: 3
+- category: sql-injection
+  name: SQL 注入
+  requirement: DP-IDS-02
+  minimum: 3
+- category: xss
+  name: 跨站脚本（XSS）
+  requirement: DP-IDS-02
+  minimum: 3
+- category: command-injection
+  name: 命令注入
+  requirement: DP-IDS-02
+  minimum: 3
+- category: file-inclusion
+  name: 文件包含
+  requirement: DP-IDS-02
+  minimum: 3
+- category: webshell
+  name: WebShell
+  requirement: DP-IDS-02
+  minimum: 3
+- category: trojan-c2
+  name: 木马远控
+  requirement: DP-IDS-02
+  minimum: 3
+- category: worm
+  name: 蠕虫
+  requirement: DP-IDS-02
+  minimum: 3
+- category: scanning
+  name: 扫描探测
+  requirement: DP-IDS-02
+  minimum: 3
+- category: brute-force
+  name: 暴力破解
+  requirement: DP-IDS-02
+  minimum: 3
+- category: cryptomining
+  name: 挖矿
+  requirement: DP-IDS-02
+  minimum: 3
+- category: dos-ddos
+  name: DoS/DDoS
+  requirement: DP-IDS-02
+  minimum: 3
+samples:
+- file: tests/pcap/protocols/http-1x/sample-01.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 66b9ab9fc66221e3f7a4a22dd2255ed439a74eecb0aa74e0de5a9fce7f24fed7
+  size_bytes: 140
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/http-1x/sample-02.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 13a5e309183336b90ab126110ab160320e18d0e09615aa0b16802c86403ba93f
+  size_bytes: 140
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/http-1x/sample-03.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: bf489fe76ea6ae94a0303a177203c2732ae6f3b66799ae6d41a6999807635de3
+  size_bytes: 140
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/http-1x/sample-04.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 68050ecdd4a3271a35548b56622d65cbe72373c0fcc5588b3a78a179b6074886
+  size_bytes: 140
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/http-1x/sample-05.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: dbc4065ed8196d2d6fb878e7a5e335f53ab71b2d501c9b4712f1e5ea26737c02
+  size_bytes: 140
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dns/sample-01.pcap
+  kind: protocol
+  category: dns
+  name: DNS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: eea56d64ff39fbbdb59f9bc772d4472b292417645c60ab161dc3f730bae0f670
+  size_bytes: 112
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dns/sample-02.pcap
+  kind: protocol
+  category: dns
+  name: DNS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 8e5f692a35691c5551a78a3fa1ba6df9863917c312fd52c49e93ee1cfd4c60c4
+  size_bytes: 112
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dns/sample-03.pcap
+  kind: protocol
+  category: dns
+  name: DNS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 69b3fd330f211004c58c0d2b4b00a340cb446c507190ab92601cfe4d73f527c5
+  size_bytes: 112
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dns/sample-04.pcap
+  kind: protocol
+  category: dns
+  name: DNS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: a3817765945db4f7f7051137e1bbd6f51c4ad61ca45a76f0aa18c3637807c494
+  size_bytes: 112
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dns/sample-05.pcap
+  kind: protocol
+  category: dns
+  name: DNS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 1744c1b998a39f637bcdbb31d5b76ab24d634b6b5b7531566d6ee8b77d855885
+  size_bytes: 112
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tls-ssl/sample-01.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 53a90d0b6d17a3bb3efc71f0b7923bdf9829321dfa95a15f71e32e3c3dfffd73
+  size_bytes: 103
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tls-ssl/sample-02.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: ec2643b8039434a12e08e2390614174ceff50905c055ff87d34e53d40705a9fe
+  size_bytes: 103
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tls-ssl/sample-03.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: af3acfdef1fbbf8f45e2b894b2e89da7e7fd76871e7237338f31a946295eeb01
+  size_bytes: 103
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tls-ssl/sample-04.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c8678b5f938698030ed53b78ff3703adc6f469a2f9d523a6ad999438a9bff89a
+  size_bytes: 103
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tls-ssl/sample-05.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: cb752f49f71ce0630ed8e7ccb5878388e39ddddbd1a33e20ccb5fb3748d84dcb
+  size_bytes: 123
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smtp/sample-01.pcap
+  kind: protocol
+  category: smtp
+  name: SMTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: d630c17c139501836de726ac49cf9cbc0d4daf5d6110aaa2e48c0f85323d5849
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smtp/sample-02.pcap
+  kind: protocol
+  category: smtp
+  name: SMTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: fbe02bee3079b2e66c7cc39a5b2adf033c566065e177466290ff8e25d3a4791a
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smtp/sample-03.pcap
+  kind: protocol
+  category: smtp
+  name: SMTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c979d2456b86708138cf0aa97d5ebf7939105fa6573fe51eccfc099c77b8c31a
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smtp/sample-04.pcap
+  kind: protocol
+  category: smtp
+  name: SMTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 94bc430656bcd1b5b5d2dd1fb02f1a099ae527c1c477d48bc776f4df1d3e9f76
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smtp/sample-05.pcap
+  kind: protocol
+  category: smtp
+  name: SMTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: a10cb58aaa16db62843f4b6ccf7d824b15a22d5dd4df2ed7098b08309bc42f61
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/pop3/sample-01.pcap
+  kind: protocol
+  category: pop3
+  name: POP3
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 4006f28a5ec707df2565f3d5bd480b08b961c753dafa10e756eb084c91f79d16
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/pop3/sample-02.pcap
+  kind: protocol
+  category: pop3
+  name: POP3
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 9d9596b754b5919102b623544b64df805d4869544cd1cf4e9d2ec047332a0a33
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/pop3/sample-03.pcap
+  kind: protocol
+  category: pop3
+  name: POP3
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 9d2a1a134d9c467ddbb24b1c2a33a46ed2b90586156ddcb80d6a6ef2187f3be1
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/pop3/sample-04.pcap
+  kind: protocol
+  category: pop3
+  name: POP3
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 4a230ba025648e0d585b19d13628256c6b876b6e80364113a6294936847dd92c
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/pop3/sample-05.pcap
+  kind: protocol
+  category: pop3
+  name: POP3
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: acda3e77c2083a4bd0c7660d27e500f1f9558073ac442ca2ce6a7b62b312b375
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/imap/sample-01.pcap
+  kind: protocol
+  category: imap
+  name: IMAP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f0ba7a7adde6f223ce5cf9b3764303dda9467fdd7a52f4db1ab16089400deadb
+  size_bytes: 111
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/imap/sample-02.pcap
+  kind: protocol
+  category: imap
+  name: IMAP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: e5ff4ae83f321f22d0a581fdd01f54e8bed30ae8faea1f71dc31c78c4e429a06
+  size_bytes: 111
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/imap/sample-03.pcap
+  kind: protocol
+  category: imap
+  name: IMAP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 72ac858310402a4d942bf41b80457796604d81a23242f1e9ff971d84fb37cc84
+  size_bytes: 111
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/imap/sample-04.pcap
+  kind: protocol
+  category: imap
+  name: IMAP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f2603fa9859147d14e0eff4beaa402e626657f82f6518d5bd46eaae27aacdfa8
+  size_bytes: 111
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/imap/sample-05.pcap
+  kind: protocol
+  category: imap
+  name: IMAP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 755a8c23a3eb2f68f0c3e2b3bd08475aa63ce760eb2786a5721945b890fc0a95
+  size_bytes: 111
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ftp/sample-01.pcap
+  kind: protocol
+  category: ftp
+  name: FTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 247a4b5cd075f17360d1eeb5366e4b47c3504e7a1fcb2c342587a52c8427a655
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ftp/sample-02.pcap
+  kind: protocol
+  category: ftp
+  name: FTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: b41d2c93007eb2931fbff527ef5656caa62dac78ca479077b9b48ffeb8d49814
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ftp/sample-03.pcap
+  kind: protocol
+  category: ftp
+  name: FTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c04839f0eaf5d3b68da4831a6ab4e3248f41e575e92b45d653f1f4e8bcd96a06
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ftp/sample-04.pcap
+  kind: protocol
+  category: ftp
+  name: FTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 2d04485da206ea2665568c3a6406acfbad824a3cb0b61b6e2881c13541582490
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ftp/sample-05.pcap
+  kind: protocol
+  category: ftp
+  name: FTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 084692176d5d65a16659fb6f2b3ccf95015ad4d0a3c2c53561ae6f618b537df5
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tftp/sample-01.pcap
+  kind: protocol
+  category: tftp
+  name: TFTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: df55451f8927c3637249268ee708a80ca330f92bce4b8b7af81fe84edd3f8549
+  size_bytes: 101
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tftp/sample-02.pcap
+  kind: protocol
+  category: tftp
+  name: TFTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 66b58ebd4b4e67fc787e6a1e87f48ce3f590647367e2fde76a844625a8635f67
+  size_bytes: 101
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tftp/sample-03.pcap
+  kind: protocol
+  category: tftp
+  name: TFTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 0c2a56dc2ff9bc18acea1fe9938f6049c9910975fa483ab62fa24cf41b985d61
+  size_bytes: 101
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tftp/sample-04.pcap
+  kind: protocol
+  category: tftp
+  name: TFTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 998c1319de8fa233d9f0cdd839227634fdc9dd241d3dc889c8e485eea46f5dc2
+  size_bytes: 101
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tftp/sample-05.pcap
+  kind: protocol
+  category: tftp
+  name: TFTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: dc6cd55a1505fb1f13934452c12c32db3617887f6ed14b70452c8870192275dd
+  size_bytes: 101
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smb-cifs/sample-01.pcap
+  kind: protocol
+  category: smb-cifs
+  name: SMB/CIFS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 77e8f5e85e2be23dc03f16ba15e89fd8fc5edc3e66c212edd3daa8dd00d05a82
+  size_bytes: 158
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smb-cifs/sample-02.pcap
+  kind: protocol
+  category: smb-cifs
+  name: SMB/CIFS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 688ce9cd5582dcf7d85f7965427ab53bf592ff76f96cf20d43c81eee52c4624c
+  size_bytes: 158
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smb-cifs/sample-03.pcap
+  kind: protocol
+  category: smb-cifs
+  name: SMB/CIFS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: af53213c933599aa743f9c9f5b080c5b68503fc9742286cc17eee29ba14bbce3
+  size_bytes: 158
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smb-cifs/sample-04.pcap
+  kind: protocol
+  category: smb-cifs
+  name: SMB/CIFS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: d13acef077b727112f75b81079742b9d23a2e076a3c81a93ff9266d21c9b588c
+  size_bytes: 158
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smb-cifs/sample-05.pcap
+  kind: protocol
+  category: smb-cifs
+  name: SMB/CIFS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 5947cf899f08dadba5566da3f6254b5042b56f841cee58a7ef16993b00043559
+  size_bytes: 158
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ssh/sample-01.pcap
+  kind: protocol
+  category: ssh
+  name: SSH
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 7741fd6e816906fe6b053c09baac582e08ff1f36c013ae125820438da8f0279e
+  size_bytes: 115
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ssh/sample-02.pcap
+  kind: protocol
+  category: ssh
+  name: SSH
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: a120d980adef6e8eba9d72345fb4b4eb345edb563818ccb4417be2ec593c0ba6
+  size_bytes: 115
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ssh/sample-03.pcap
+  kind: protocol
+  category: ssh
+  name: SSH
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 652b24d76e413e502ebef89df49f7d0484ccff8fbf7d0e7978bd1c741fd5c4b8
+  size_bytes: 115
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ssh/sample-04.pcap
+  kind: protocol
+  category: ssh
+  name: SSH
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 334c3fdfc81e3269ed0e98aa7aca0e85ebe3a80e0de1c1d64afc6b3d8628c749
+  size_bytes: 115
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ssh/sample-05.pcap
+  kind: protocol
+  category: ssh
+  name: SSH
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 58199450d169ac5414bfe9f7a5ff8993ee48a6333bf8f60b56e69ad8bc099041
+  size_bytes: 115
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/telnet/sample-01.pcap
+  kind: protocol
+  category: telnet
+  name: Telnet
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 410cc41d1576f2bd5484af90eaea38d56337fbf2ae91c7b02fd11976ab6cf52b
+  size_bytes: 104
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/telnet/sample-02.pcap
+  kind: protocol
+  category: telnet
+  name: Telnet
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c41a2964df7bc6ff22d5626cff25bd2e63c8d8760e36023fba94d2a2e3ff9fce
+  size_bytes: 104
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/telnet/sample-03.pcap
+  kind: protocol
+  category: telnet
+  name: Telnet
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: ca315b4236d2b617ad7373a0b9f0a190fdb3aaa3d49ce458c3b7131bd973f5fd
+  size_bytes: 104
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/telnet/sample-04.pcap
+  kind: protocol
+  category: telnet
+  name: Telnet
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 68b09232179768e1d07d6e9887e8d1d025f7ddeaae045b90e688433535cb77d7
+  size_bytes: 104
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/telnet/sample-05.pcap
+  kind: protocol
+  category: telnet
+  name: Telnet
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: fab5fcb4d672d87daaad01822384f9276f044f9b93bb7d20557cbb04024f7e92
+  size_bytes: 104
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/rdp/sample-01.pcap
+  kind: protocol
+  category: rdp
+  name: RDP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 393e9cf393f0995f3749a2fd1766e3d75a3e2bbf10c2db8fa6db71fda7ea396d
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/rdp/sample-02.pcap
+  kind: protocol
+  category: rdp
+  name: RDP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 0f591207e7f996fd312e971270c1f3a576df219119616fd1e38a4d6b8b63574c
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/rdp/sample-03.pcap
+  kind: protocol
+  category: rdp
+  name: RDP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: af544ceda2759f2f8c830c0c11d11d4b6fab480b0dd72f2b58d3abfaf298c4ff
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/rdp/sample-04.pcap
+  kind: protocol
+  category: rdp
+  name: RDP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 3f47138df5f0a9052c008ebece5df2314abc11b094180910b880a2175b0eff14
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/rdp/sample-05.pcap
+  kind: protocol
+  category: rdp
+  name: RDP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 6e824e4064c4e27c5defdb922acb6526c7c3e6af1fddd83f906f1a9ec82d8c72
+  size_bytes: 113
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/vnc/sample-01.pcap
+  kind: protocol
+  category: vnc
+  name: VNC
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 955ce962d2a1648ea43822bbd2bd07a30779ff9e0e980bf79bd51ff8dd325ef7
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/vnc/sample-02.pcap
+  kind: protocol
+  category: vnc
+  name: VNC
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c721b7b92edbb6434dbc24f7012d43eb05077559500f89eadaac81335c0d0d71
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/vnc/sample-03.pcap
+  kind: protocol
+  category: vnc
+  name: VNC
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 9578f32520f9461c4281c7ce5892a56b93ef58b9a24f4815056ecbbbd77b5eaa
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/vnc/sample-04.pcap
+  kind: protocol
+  category: vnc
+  name: VNC
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c7d037ccb99bddacc0f65956fcd8c8b43489629de0c21688697ff3d2222a9657
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/vnc/sample-05.pcap
+  kind: protocol
+  category: vnc
+  name: VNC
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 30edf6d02c8c69749c41cdef72a30b899ff1fd7219fc073bdaada1c896281c0d
+  size_bytes: 106
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dhcp/sample-01.pcap
+  kind: protocol
+  category: dhcp
+  name: DHCP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: afbe6a21cab7a46d2237ba61aca4b0d0b5e30e665a25cf384dd56ca979654e24
+  size_bytes: 330
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dhcp/sample-02.pcap
+  kind: protocol
+  category: dhcp
+  name: DHCP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 0a79a300f5416bb12b62359a81ad762d2478a026438807cc778550b770197e3e
+  size_bytes: 330
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dhcp/sample-03.pcap
+  kind: protocol
+  category: dhcp
+  name: DHCP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f452b5ca5b967067ee9c43a869eb11f48dc1429f95a60c84211b2cc8a4b940ec
+  size_bytes: 330
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dhcp/sample-04.pcap
+  kind: protocol
+  category: dhcp
+  name: DHCP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 6f334c4eb40d2a2fee918e097c5438e21100b916de261156c36a315de6c5eb67
+  size_bytes: 330
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dhcp/sample-05.pcap
+  kind: protocol
+  category: dhcp
+  name: DHCP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: ba5840ff97633edc4b51eba9115a77cbf3b340c273afce666f1b63613f79f5aa
+  size_bytes: 330
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/arp/sample-01.pcap
+  kind: protocol
+  category: arp
+  name: ARP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f42d0f7761da5f3d167744bfad116e6b0ec3644e9e93f1b6e9149013c9822bc7
+  size_bytes: 82
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/arp/sample-02.pcap
+  kind: protocol
+  category: arp
+  name: ARP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 6e6df39321f29fbbc84b4493f558e81263bf4dc83babd03fe6f7fea9dc183e11
+  size_bytes: 82
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/arp/sample-03.pcap
+  kind: protocol
+  category: arp
+  name: ARP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: bf98d304a09e12a7432a9b9c16c948e4dd2c341e28c7974fc1a0bf6c34d6da08
+  size_bytes: 82
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/arp/sample-04.pcap
+  kind: protocol
+  category: arp
+  name: ARP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 76c4ec031cb146ed0c0fc5cd9d7f5e401324ba81138419b827c561fab22ec73d
+  size_bytes: 82
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/arp/sample-05.pcap
+  kind: protocol
+  category: arp
+  name: ARP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: b2017e5b390164361ed57f56c0cb1609483eb5d886a987c83ffa9ab060c168bd
+  size_bytes: 82
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/icmp/sample-01.pcap
+  kind: protocol
+  category: icmp
+  name: ICMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: ef9b959a197e4651974e7abde4d3704b4ffec4147a47793dc11978376595796f
+  size_bytes: 87
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/icmp/sample-02.pcap
+  kind: protocol
+  category: icmp
+  name: ICMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 9784a6f2855bc5ac7f446fdd6ad3c83ee0f231c0370fabe77d78b74bfa45ed54
+  size_bytes: 87
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/icmp/sample-03.pcap
+  kind: protocol
+  category: icmp
+  name: ICMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 3eb35fdf83f1411ea725241c16281c5b8941a678cf87c22a771f61440906facc
+  size_bytes: 87
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/icmp/sample-04.pcap
+  kind: protocol
+  category: icmp
+  name: ICMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 493e3390050d49ad6d113a2bd7df5591890ba1edac8e5cc458c25869aaa8dfc4
+  size_bytes: 87
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/icmp/sample-05.pcap
+  kind: protocol
+  category: icmp
+  name: ICMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 53b686d199800797720aa9d80e659dce04d6ddc11399a28fc69ee36130b66d47
+  size_bytes: 87
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ntp/sample-01.pcap
+  kind: protocol
+  category: ntp
+  name: NTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: dd47eb9b6274c2e1052f920f4e44d38e501bb59d4beaf16937d77a44d0b44217
+  size_bytes: 130
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ntp/sample-02.pcap
+  kind: protocol
+  category: ntp
+  name: NTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 8e18754bccd662daab4b7954875018946969cb2ce78c08abd8ce8992819287be
+  size_bytes: 130
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ntp/sample-03.pcap
+  kind: protocol
+  category: ntp
+  name: NTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: bb2aa5ee271b4b2d18776c3d375018f05a4b791d8af63e7b3ff6ea09d3baf90c
+  size_bytes: 130
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ntp/sample-04.pcap
+  kind: protocol
+  category: ntp
+  name: NTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: fd0b733dc0b5bd41d9b85aa09e8be8de7cbe854d5d9f59713da446994dead36d
+  size_bytes: 130
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ntp/sample-05.pcap
+  kind: protocol
+  category: ntp
+  name: NTP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c23c6252d9ea83ccb65dbdbd51c8a8c6a36a2768f322df5fb02be91253f861b2
+  size_bytes: 130
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/snmp/sample-01.pcap
+  kind: protocol
+  category: snmp
+  name: SNMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 4c3904d09ded3c89e7bffb29fd21c0ebb7b161fda24242a2129e7f4ad5705fd8
+  size_bytes: 122
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/snmp/sample-02.pcap
+  kind: protocol
+  category: snmp
+  name: SNMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 6c7444de73ca282dd5c3afd6591f5c434253747a18213c149c4073d8f79b755b
+  size_bytes: 122
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/snmp/sample-03.pcap
+  kind: protocol
+  category: snmp
+  name: SNMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c10f7d3d216592531d06937ad2e0b885c87c0f91a41264326517a07c982c552c
+  size_bytes: 122
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/snmp/sample-04.pcap
+  kind: protocol
+  category: snmp
+  name: SNMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c41cdf803b1ad743ad670207b352f6f68673d1dc982a2dee3fd85b1e0386fcce
+  size_bytes: 122
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/snmp/sample-05.pcap
+  kind: protocol
+  category: snmp
+  name: SNMP
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: d37b03ff30e5e00c2014500c30f673a1b17c5c3eec85300c8dad9afad0e1eee4
+  size_bytes: 122
+  expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/attacks/vulnerability-exploitation/sample-01.pcap
+  kind: attack
+  category: vulnerability-exploitation
+  name: 漏洞利用
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f29ef988ff5ae957f95cf30b1cb2fb5f0cc7495e17fdb032e336a1a16a9637f6
+  size_bytes: 155
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/vulnerability-exploitation/sample-02.pcap
+  kind: attack
+  category: vulnerability-exploitation
+  name: 漏洞利用
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 027ca965e8551650d6302390e4a143a3cfff6af92c4c6952a3e8ad9345f7a255
+  size_bytes: 155
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/vulnerability-exploitation/sample-03.pcap
+  kind: attack
+  category: vulnerability-exploitation
+  name: 漏洞利用
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 1ba8c98e6cbf3faab0b48879762c5ffd5480f4140da625a288cd335df7ccaa77
+  size_bytes: 155
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/sql-injection/sample-01.pcap
+  kind: attack
+  category: sql-injection
+  name: SQL 注入
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 22d77ec1293d1111a94beacfd6e393e8a0e65fb23c654ab0a1b170182fa3b805
+  size_bytes: 146
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/sql-injection/sample-02.pcap
+  kind: attack
+  category: sql-injection
+  name: SQL 注入
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: b949dd5672b58715a9d7b904883c394005ffaf5b1c0334709d58d64e08a029ee
+  size_bytes: 146
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/sql-injection/sample-03.pcap
+  kind: attack
+  category: sql-injection
+  name: SQL 注入
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: da36a7afcff22e6e0cc657bae28cd49fa5c8f5522d3658f55953169448605a59
+  size_bytes: 146
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/xss/sample-01.pcap
+  kind: attack
+  category: xss
+  name: 跨站脚本（XSS）
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 0def8d39fee92b6ec381e4280f764660098d514ad7b372d4943363ee49369034
+  size_bytes: 153
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/xss/sample-02.pcap
+  kind: attack
+  category: xss
+  name: 跨站脚本（XSS）
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: d4342110cc129d200125ef233ef3d3b82953af274bec6dc380e0daece6ac6e8e
+  size_bytes: 153
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/xss/sample-03.pcap
+  kind: attack
+  category: xss
+  name: 跨站脚本（XSS）
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 18b8c1e1309ae6a4763fc93f1622d698ae2ae53c09471fdd1e20100ecd626896
+  size_bytes: 153
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/command-injection/sample-01.pcap
+  kind: attack
+  category: command-injection
+  name: 命令注入
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f3e0832737b5f7a5bd7b101e3ff90de96d55eba35d185bee9a75510338c34af5
+  size_bytes: 139
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/command-injection/sample-02.pcap
+  kind: attack
+  category: command-injection
+  name: 命令注入
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 8213449cbca7920a299710df442c92fe91b75363ff92699d5664017d4d79b077
+  size_bytes: 139
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/command-injection/sample-03.pcap
+  kind: attack
+  category: command-injection
+  name: 命令注入
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 71042ff172a5f8990cbdc55906daf544b5becadc10d37035dedfbc927f73f357
+  size_bytes: 139
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/file-inclusion/sample-01.pcap
+  kind: attack
+  category: file-inclusion
+  name: 文件包含
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: fce2e3c0a656c00594add23114575647faca4df29977d1f0725144af33f96f67
+  size_bytes: 132
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/file-inclusion/sample-02.pcap
+  kind: attack
+  category: file-inclusion
+  name: 文件包含
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: cc6488249050bf41ae992f43514b0797711f27698bf4879285ff6f4e63b4d46e
+  size_bytes: 132
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/file-inclusion/sample-03.pcap
+  kind: attack
+  category: file-inclusion
+  name: 文件包含
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: fa23a226b38430dec7b31dd1c3de427efde61fff8bea5a9854b71c481bb5f33f
+  size_bytes: 132
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/webshell/sample-01.pcap
+  kind: attack
+  category: webshell
+  name: WebShell
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 0123a3c0515c0fad06271c896e8a0c0857bc51b9c44f23436e61b3a2c03a8455
+  size_bytes: 158
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/webshell/sample-02.pcap
+  kind: attack
+  category: webshell
+  name: WebShell
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 23eab3801eac04c466d9023fd81ae537122cea08b4bb9c532cee8e1e0e3ae713
+  size_bytes: 158
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/webshell/sample-03.pcap
+  kind: attack
+  category: webshell
+  name: WebShell
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: d4ce341d409697c4bcb147f4d5ffde936a61ee7a23445446d90a012d991c4c9b
+  size_bytes: 158
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/trojan-c2/sample-01.pcap
+  kind: attack
+  category: trojan-c2
+  name: 木马远控
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: a27488b1fadbb87f840024a8bf8df808c370f1183ba45a52dde17cfd770d41a2
+  size_bytes: 137
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/trojan-c2/sample-02.pcap
+  kind: attack
+  category: trojan-c2
+  name: 木马远控
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 5a8f6a1700e785ec6d774100689b80d6a8eb4ff71dd6c03cfb5166fc64695fdd
+  size_bytes: 137
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/trojan-c2/sample-03.pcap
+  kind: attack
+  category: trojan-c2
+  name: 木马远控
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 2c61e5c3ffb316d1361addafb2ac766311b06c38a0c6319ff422f47235cc1adc
+  size_bytes: 137
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/worm/sample-01.pcap
+  kind: attack
+  category: worm
+  name: 蠕虫
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 7a80ce75e65e9ca411cef03e87e2bacac721000183bd5edd38d3c21c195b3b34
+  size_bytes: 130
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/worm/sample-02.pcap
+  kind: attack
+  category: worm
+  name: 蠕虫
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 15245f473a278a168f03f20d3eff6dadcb7f089dff0cb841e4cba9f08c35c1aa
+  size_bytes: 130
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/worm/sample-03.pcap
+  kind: attack
+  category: worm
+  name: 蠕虫
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 1fda4f70f013f016566737002a0d7ecf97303c591f53b9ed3d6b03ac22370a30
+  size_bytes: 130
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/scanning/sample-01.pcap
+  kind: attack
+  category: scanning
+  name: 扫描探测
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 3d134de0293ac5b25dfdf20cca95d93752e8e8dca761cf936c881f7edec056ca
+  size_bytes: 94
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/scanning/sample-02.pcap
+  kind: attack
+  category: scanning
+  name: 扫描探测
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 25895544bb9902246d6c9b555eb459ae47be01d72a901bb0d4940f6e0cd9aa52
+  size_bytes: 94
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/scanning/sample-03.pcap
+  kind: attack
+  category: scanning
+  name: 扫描探测
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 0ddd1ee76845bb743227f44844d506cd236c9b63f070eb98a07bb76264834d1a
+  size_bytes: 94
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/scanning/sample-04.pcap
+  kind: attack
+  category: scanning
+  name: 扫描探测
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 37209508d76fb1d1683b05e2425bd1827ed226ac99eb738599192c963271d01a
+  size_bytes: 94
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/scanning/sample-05.pcap
+  kind: attack
+  category: scanning
+  name: 扫描探测
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 5b115e6d65a19bf53bfd763bb696510572f8e912c587c6af1a651a3666201c4c
+  size_bytes: 82
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/scanning/sample-06.pcap
+  kind: attack
+  category: scanning
+  name: 扫描探测
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: eaa7933accd4f3bfca02cf14f40deac38178892c262734bffb6669e1372f5d4d
+  size_bytes: 92
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/brute-force/sample-01.pcap
+  kind: attack
+  category: brute-force
+  name: 暴力破解
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 2f6f1eb1cfb601107c26d0005b57beb6168594cfa028ed9089ff99c8f6d375e4
+  size_bytes: 113
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/brute-force/sample-02.pcap
+  kind: attack
+  category: brute-force
+  name: 暴力破解
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 2c1a7cdf1cac4e1929d6ae5b394c01d5cdb231653a75d560437d4bbbb4c735a9
+  size_bytes: 111
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/brute-force/sample-03.pcap
+  kind: attack
+  category: brute-force
+  name: 暴力破解
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 989652fa2b5f413b7efd9239fb794bbb2b97079246be6f97137dc560e532f380
+  size_bytes: 118
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/cryptomining/sample-01.pcap
+  kind: attack
+  category: cryptomining
+  name: 挖矿
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 095bfe28d7e45d82d23efb54ac3d8b8d6b03572adc3dcee1b676c68ba179a71a
+  size_bytes: 120
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/cryptomining/sample-02.pcap
+  kind: attack
+  category: cryptomining
+  name: 挖矿
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 794697a2c8ccd51774d4794cee8485dcd2a8ee7c1b290dbe2c5aba79c7c88ab9
+  size_bytes: 120
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/cryptomining/sample-03.pcap
+  kind: attack
+  category: cryptomining
+  name: 挖矿
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: e1817a78af33d9765e3acce4fd850173b94eb172acfc322ebcb23464962d1ff7
+  size_bytes: 120
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/dos-ddos/sample-01.pcap
+  kind: attack
+  category: dos-ddos
+  name: DoS/DDoS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 19972dbe035ce8ccd75ac01a8961f22500a372fe882c5ea45ea2860d0d8f1aa7
+  size_bytes: 94
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/dos-ddos/sample-02.pcap
+  kind: attack
+  category: dos-ddos
+  name: DoS/DDoS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 197a3a0112cb33d2579df87717f1d626cf6fc2575ff4b1b59086867fffa45cfc
+  size_bytes: 98
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/dos-ddos/sample-03.pcap
+  kind: attack
+  category: dos-ddos
+  name: DoS/DDoS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 76a05454b5473dde0cf35ad21a88da0d92e34bd3dd869620dabfa8c8074f5962
+  size_bytes: 82
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/dos-ddos/sample-04.pcap
+  kind: attack
+  category: dos-ddos
+  name: DoS/DDoS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f218a4d6aec8058f934d2605a85682b1e2f776d3c611ec16f4a361ebc4089082
+  size_bytes: 112
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/dos-ddos/sample-05.pcap
+  kind: attack
+  category: dos-ddos
+  name: DoS/DDoS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 2cb4ba626946d1d448838169717277c7aee89e9b8a8237b3a71b0842d29cd313
+  size_bytes: 130
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/attacks/dos-ddos/sample-06.pcap
+  kind: attack
+  category: dos-ddos
+  name: DoS/DDoS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: f9ab0c31f41ae757d6431e3cdb700aed83cbab2f0ce42631c6240477f59ab846
+  size_bytes: 95
+  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+- file: tests/pcap/smoke/one-flow.pcap
+  kind: support
+  category: regression-smoke
+  name: PCAP 回归框架自测
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 0cca9a8561ee8a06f7b98df5f7dc84896721e5d29d4358f495a63afdb09b8e1d
+  size_bytes: 164
+  expected_points: 双向 TCP 五元组聚合与包数；用于测试回归工具
