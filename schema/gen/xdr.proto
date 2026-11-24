@@ -1,0 +1,1007 @@
+// 自动生成，勿手改。来源：schema/fields.yaml。
+syntax = "proto3";
+
+package probe.xdr;
+
+enum XdrCommonRecordType {
+  XDRCOMMONRECORDTYPE_UNSPECIFIED = 0;
+  XDRCOMMONRECORDTYPE_SESSION = 1;
+  XDRCOMMONRECORDTYPE_HTTP = 2;
+  XDRCOMMONRECORDTYPE_DNS = 3;
+  XDRCOMMONRECORDTYPE_TLS = 4;
+  XDRCOMMONRECORDTYPE_QUIC = 5;
+  XDRCOMMONRECORDTYPE_MAIL = 6;
+  XDRCOMMONRECORDTYPE_FTP = 7;
+  XDRCOMMONRECORDTYPE_SMB = 8;
+  XDRCOMMONRECORDTYPE_REMOTE = 9;
+  XDRCOMMONRECORDTYPE_DB = 10;
+  XDRCOMMONRECORDTYPE_AUTH = 11;
+  XDRCOMMONRECORDTYPE_DHCP = 12;
+  XDRCOMMONRECORDTYPE_BASIC = 13;
+  XDRCOMMONRECORDTYPE_FILE = 14;
+  XDRCOMMONRECORDTYPE_ALERT = 15;
+}
+
+enum XdrCommonDirection {
+  XDRCOMMONDIRECTION_UNSPECIFIED = 0;
+  XDRCOMMONDIRECTION_IN = 1;
+  XDRCOMMONDIRECTION_OUT = 2;
+  XDRCOMMONDIRECTION_LATERAL = 3;
+  XDRCOMMONDIRECTION_EXTERNAL = 4;
+}
+
+enum XdrSessionEndReason {
+  XDRSESSIONENDREASON_UNSPECIFIED = 0;
+  XDRSESSIONENDREASON_FIN = 1;
+  XDRSESSIONENDREASON_RST = 2;
+  XDRSESSIONENDREASON_TIMEOUT = 3;
+  XDRSESSIONENDREASON_FLOW_FULL = 4;
+  XDRSESSIONENDREASON_SHUTDOWN = 5;
+  XDRSESSIONENDREASON_INTERIM = 6;
+}
+
+enum XdrSessionCounterMode {
+  XDRSESSIONCOUNTERMODE_UNSPECIFIED = 0;
+  XDRSESSIONCOUNTERMODE_CUMULATIVE = 1;
+  XDRSESSIONCOUNTERMODE_DELTA = 2;
+}
+
+enum XdrSessionTCPState {
+  XDRSESSIONTCPSTATE_UNSPECIFIED = 0;
+  XDRSESSIONTCPSTATE_ESTABLISHED = 1;
+  XDRSESSIONTCPSTATE_HALF_OPEN = 2;
+  XDRSESSIONTCPSTATE_SYN_ONLY = 3;
+  XDRSESSIONTCPSTATE_CLOSED = 4;
+  XDRSESSIONTCPSTATE_MIDSTREAM = 5;
+}
+
+enum XdrHTTPTxnState {
+  XDRHTTPTXNSTATE_UNSPECIFIED = 0;
+  XDRHTTPTXNSTATE_COMPLETE = 1;
+  XDRHTTPTXNSTATE_INCOMPLETE = 2;
+  XDRHTTPTXNSTATE_GAP = 3;
+  XDRHTTPTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrDNSTxnState {
+  XDRDNSTXNSTATE_UNSPECIFIED = 0;
+  XDRDNSTXNSTATE_COMPLETE = 1;
+  XDRDNSTXNSTATE_INCOMPLETE = 2;
+  XDRDNSTXNSTATE_GAP = 3;
+  XDRDNSTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrDNSDNSTransport {
+  XDRDNSDNSTRANSPORT_UNSPECIFIED = 0;
+  XDRDNSDNSTRANSPORT_UDP = 1;
+  XDRDNSDNSTRANSPORT_TCP = 2;
+  XDRDNSDNSTRANSPORT_DOT = 3;
+  XDRDNSDNSTRANSPORT_DOH = 4;
+}
+
+enum XdrTLSTxnState {
+  XDRTLSTXNSTATE_UNSPECIFIED = 0;
+  XDRTLSTXNSTATE_COMPLETE = 1;
+  XDRTLSTXNSTATE_INCOMPLETE = 2;
+  XDRTLSTXNSTATE_GAP = 3;
+  XDRTLSTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrTLSTLSHandshakeResult {
+  XDRTLSTLSHANDSHAKERESULT_UNSPECIFIED = 0;
+  XDRTLSTLSHANDSHAKERESULT_OK = 1;
+  XDRTLSTLSHANDSHAKERESULT_ALERT = 2;
+  XDRTLSTLSHANDSHAKERESULT_INCOMPLETE = 3;
+}
+
+enum XdrQUICTxnState {
+  XDRQUICTXNSTATE_UNSPECIFIED = 0;
+  XDRQUICTXNSTATE_COMPLETE = 1;
+  XDRQUICTXNSTATE_INCOMPLETE = 2;
+  XDRQUICTXNSTATE_GAP = 3;
+  XDRQUICTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrMailTxnState {
+  XDRMAILTXNSTATE_UNSPECIFIED = 0;
+  XDRMAILTXNSTATE_COMPLETE = 1;
+  XDRMAILTXNSTATE_INCOMPLETE = 2;
+  XDRMAILTXNSTATE_GAP = 3;
+  XDRMAILTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrMailMailProto {
+  XDRMAILMAILPROTO_UNSPECIFIED = 0;
+  XDRMAILMAILPROTO_SMTP = 1;
+  XDRMAILMAILPROTO_POP3 = 2;
+  XDRMAILMAILPROTO_IMAP = 3;
+}
+
+enum XdrFTPTxnState {
+  XDRFTPTXNSTATE_UNSPECIFIED = 0;
+  XDRFTPTXNSTATE_COMPLETE = 1;
+  XDRFTPTXNSTATE_INCOMPLETE = 2;
+  XDRFTPTXNSTATE_GAP = 3;
+  XDRFTPTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrFTPFTPEvent {
+  XDRFTPFTPEVENT_UNSPECIFIED = 0;
+  XDRFTPFTPEVENT_LOGIN = 1;
+  XDRFTPFTPEVENT_TRANSFER = 2;
+  XDRFTPFTPEVENT_COMMAND = 3;
+}
+
+enum XdrFTPFTPTransferDir {
+  XDRFTPFTPTRANSFERDIR_UNSPECIFIED = 0;
+  XDRFTPFTPTRANSFERDIR_UPLOAD = 1;
+  XDRFTPFTPTRANSFERDIR_DOWNLOAD = 2;
+}
+
+enum XdrFTPFTPMode {
+  XDRFTPFTPMODE_UNSPECIFIED = 0;
+  XDRFTPFTPMODE_ACTIVE = 1;
+  XDRFTPFTPMODE_PASSIVE = 2;
+  XDRFTPFTPMODE_TFTP = 3;
+}
+
+enum XdrSMBTxnState {
+  XDRSMBTXNSTATE_UNSPECIFIED = 0;
+  XDRSMBTXNSTATE_COMPLETE = 1;
+  XDRSMBTXNSTATE_INCOMPLETE = 2;
+  XDRSMBTXNSTATE_GAP = 3;
+  XDRSMBTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrSMBSMBEvent {
+  XDRSMBSMBEVENT_UNSPECIFIED = 0;
+  XDRSMBSMBEVENT_LOGIN = 1;
+  XDRSMBSMBEVENT_TREE_CONNECT = 2;
+  XDRSMBSMBEVENT_FILE = 3;
+  XDRSMBSMBEVENT_DELETE = 4;
+  XDRSMBSMBEVENT_RENAME = 5;
+}
+
+enum XdrRemoteTxnState {
+  XDRREMOTETXNSTATE_UNSPECIFIED = 0;
+  XDRREMOTETXNSTATE_COMPLETE = 1;
+  XDRREMOTETXNSTATE_INCOMPLETE = 2;
+  XDRREMOTETXNSTATE_GAP = 3;
+  XDRREMOTETXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrRemoteRemoteProto {
+  XDRREMOTEREMOTEPROTO_UNSPECIFIED = 0;
+  XDRREMOTEREMOTEPROTO_SSH = 1;
+  XDRREMOTEREMOTEPROTO_TELNET = 2;
+  XDRREMOTEREMOTEPROTO_RDP = 3;
+  XDRREMOTEREMOTEPROTO_VNC = 4;
+}
+
+enum XdrRemoteRemoteAuthResult {
+  XDRREMOTEREMOTEAUTHRESULT_UNSPECIFIED = 0;
+  XDRREMOTEREMOTEAUTHRESULT_SUCCESS = 1;
+  XDRREMOTEREMOTEAUTHRESULT_FAILED = 2;
+  XDRREMOTEREMOTEAUTHRESULT_UNKNOWN = 3;
+}
+
+enum XdrDBTxnState {
+  XDRDBTXNSTATE_UNSPECIFIED = 0;
+  XDRDBTXNSTATE_COMPLETE = 1;
+  XDRDBTXNSTATE_INCOMPLETE = 2;
+  XDRDBTXNSTATE_GAP = 3;
+  XDRDBTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrDBDBType {
+  XDRDBDBTYPE_UNSPECIFIED = 0;
+  XDRDBDBTYPE_MYSQL = 1;
+  XDRDBDBTYPE_PGSQL = 2;
+  XDRDBDBTYPE_MSSQL = 3;
+  XDRDBDBTYPE_ORACLE = 4;
+  XDRDBDBTYPE_REDIS = 5;
+  XDRDBDBTYPE_MONGODB = 6;
+}
+
+enum XdrDBDBSQLType {
+  XDRDBDBSQLTYPE_UNSPECIFIED = 0;
+  XDRDBDBSQLTYPE_SELECT = 1;
+  XDRDBDBSQLTYPE_INSERT = 2;
+  XDRDBDBSQLTYPE_UPDATE = 3;
+  XDRDBDBSQLTYPE_DELETE = 4;
+  XDRDBDBSQLTYPE_DDL = 5;
+  XDRDBDBSQLTYPE_OTHER = 6;
+}
+
+enum XdrAuthTxnState {
+  XDRAUTHTXNSTATE_UNSPECIFIED = 0;
+  XDRAUTHTXNSTATE_COMPLETE = 1;
+  XDRAUTHTXNSTATE_INCOMPLETE = 2;
+  XDRAUTHTXNSTATE_GAP = 3;
+  XDRAUTHTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrAuthAuthProto {
+  XDRAUTHAUTHPROTO_UNSPECIFIED = 0;
+  XDRAUTHAUTHPROTO_LDAP = 1;
+  XDRAUTHAUTHPROTO_KERBEROS = 2;
+  XDRAUTHAUTHPROTO_NTLM = 3;
+  XDRAUTHAUTHPROTO_RADIUS = 4;
+}
+
+enum XdrAuthAuthResult {
+  XDRAUTHAUTHRESULT_UNSPECIFIED = 0;
+  XDRAUTHAUTHRESULT_SUCCESS = 1;
+  XDRAUTHAUTHRESULT_FAILED = 2;
+}
+
+enum XdrDHCPTxnState {
+  XDRDHCPTXNSTATE_UNSPECIFIED = 0;
+  XDRDHCPTXNSTATE_COMPLETE = 1;
+  XDRDHCPTXNSTATE_INCOMPLETE = 2;
+  XDRDHCPTXNSTATE_GAP = 3;
+  XDRDHCPTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrDHCPDHCPMsgType {
+  XDRDHCPDHCPMSGTYPE_UNSPECIFIED = 0;
+  XDRDHCPDHCPMSGTYPE_ACK = 1;
+  XDRDHCPDHCPMSGTYPE_NAK = 2;
+}
+
+enum XdrBasicTxnState {
+  XDRBASICTXNSTATE_UNSPECIFIED = 0;
+  XDRBASICTXNSTATE_COMPLETE = 1;
+  XDRBASICTXNSTATE_INCOMPLETE = 2;
+  XDRBASICTXNSTATE_GAP = 3;
+  XDRBASICTXNSTATE_TIMEOUT = 4;
+}
+
+enum XdrBasicBasicProto {
+  XDRBASICBASICPROTO_UNSPECIFIED = 0;
+  XDRBASICBASICPROTO_ARP = 1;
+  XDRBASICBASICPROTO_ICMP = 2;
+  XDRBASICBASICPROTO_NTP = 3;
+  XDRBASICBASICPROTO_SNMP = 4;
+}
+
+enum XdrFileFileSrcProto {
+  XDRFILEFILESRCPROTO_UNSPECIFIED = 0;
+  XDRFILEFILESRCPROTO_HTTP = 1;
+  XDRFILEFILESRCPROTO_MAIL = 2;
+  XDRFILEFILESRCPROTO_FTP = 3;
+  XDRFILEFILESRCPROTO_SMB = 4;
+}
+
+enum XdrFileFileDirection {
+  XDRFILEFILEDIRECTION_UNSPECIFIED = 0;
+  XDRFILEFILEDIRECTION_UPLOAD = 1;
+  XDRFILEFILEDIRECTION_DOWNLOAD = 2;
+}
+
+enum XdrFileFileVerdict {
+  XDRFILEFILEVERDICT_UNSPECIFIED = 0;
+  XDRFILEFILEVERDICT_CLEAN = 1;
+  XDRFILEFILEVERDICT_MALICIOUS = 2;
+  XDRFILEFILEVERDICT_SUSPICIOUS = 3;
+  XDRFILEFILEVERDICT_UNKNOWN = 4;
+}
+
+enum XdrAlertAttackResult {
+  XDRALERTATTACKRESULT_UNSPECIFIED = 0;
+  XDRALERTATTACKRESULT_SUCCESS = 1;
+  XDRALERTATTACKRESULT_FAILED = 2;
+  XDRALERTATTACKRESULT_ATTEMPT = 3;
+  XDRALERTATTACKRESULT_UNKNOWN = 4;
+}
+
+message SessionRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  int64 start_ts = 31;
+  int64 end_ts = 32;
+  uint64 duration_ms = 33;
+  uint64 up_pkts = 34;
+  uint64 down_pkts = 35;
+  uint64 up_bytes = 36;
+  uint64 down_bytes = 37;
+  uint64 up_payload = 38;
+  uint64 down_payload = 39;
+  uint32 tcp_flags = 40;
+  uint32 retrans_pkts = 41;
+  uint32 ooo_pkts = 42;
+  uint64 rtt_client_us = 43;
+  uint64 rtt_server_us = 44;
+  XdrSessionEndReason end_reason = 45;
+  uint32 interim_seq = 46;
+  bool is_final = 47;
+  XdrSessionCounterMode counter_mode = 48;
+  XdrSessionTCPState tcp_state = 49;
+  uint32 zero_win_cnt = 50;
+  uint64 first_resp_ms = 51;
+  string l7_proto = 52;
+  string community_id = 53;
+  string parent_session_id = 54;
+  uint32 txn_count = 55;
+  uint32 alert_count = 56;
+}
+
+message HTTPRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrHTTPTxnState txn_state = 57;
+  uint64 resp_time_ms = 58;
+  string http_method = 59;
+  string http_host = 60;
+  string http_uri = 61;
+  string http_uri_path = 62;
+  string http_version = 63;
+  uint32 http_status = 64;
+  string http_user_agent = 65;
+  string http_referer = 66;
+  string http_xff = 67;
+  string http_cookie = 68;
+  string http_req_content_type = 69;
+  string http_resp_content_type = 70;
+  uint64 http_req_body_len = 71;
+  uint64 http_resp_body_len = 72;
+  string http_location = 73;
+  string http_server = 74;
+  string http_auth_user = 75;
+  string http_req_headers = 76;
+  string http_resp_headers = 77;
+  bytes http_req_body = 78;
+  repeated string http_file_ids = 79;
+}
+
+message DNSRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrDNSTxnState txn_state = 80;
+  uint64 resp_time_ms = 81;
+  uint32 dns_trans_id = 82;
+  string dns_qname = 83;
+  string dns_qtype = 84;
+  string dns_qclass = 85;
+  string dns_rcode = 86;
+  repeated string dns_flags = 87;
+  repeated string dns_answers = 88;
+  repeated string dns_answer_ips = 89;
+  XdrDNSDNSTransport dns_transport = 90;
+  uint32 dns_retrans = 91;
+  bool dns_unanswered = 92;
+}
+
+message TLSRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrTLSTxnState txn_state = 93;
+  uint64 resp_time_ms = 94;
+  string tls_version = 95;
+  string tls_sni = 96;
+  repeated string tls_alpn = 97;
+  string tls_cipher = 98;
+  string tls_ja3 = 99;
+  string tls_ja3s = 100;
+  string tls_ja4 = 101;
+  bool tls_resumed = 102;
+  XdrTLSTLSHandshakeResult tls_handshake_result = 103;
+  uint32 tls_alert_code = 104;
+  string tls_cert_subject = 105;
+  string tls_cert_issuer = 106;
+  string tls_cert_serial = 107;
+  int64 tls_cert_not_before = 108;
+  int64 tls_cert_not_after = 109;
+  string tls_cert_sha1 = 110;
+  string tls_cert_sha256 = 111;
+  repeated string tls_cert_san = 112;
+  bool tls_cert_self_signed = 113;
+  bool tls_cert_expired = 114;
+  uint32 tls_cert_chain_len = 115;
+}
+
+message QUICRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrQUICTxnState txn_state = 116;
+  uint64 resp_time_ms = 117;
+  string quic_version = 118;
+  string quic_sni = 119;
+  repeated string quic_alpn = 120;
+}
+
+message MailRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrMailTxnState txn_state = 121;
+  uint64 resp_time_ms = 122;
+  XdrMailMailProto mail_proto = 123;
+  string mail_from = 124;
+  repeated string mail_to = 125;
+  repeated string mail_cc = 126;
+  string mail_subject = 127;
+  string mail_message_id = 128;
+  string mail_date = 129;
+  string mail_x_mailer = 130;
+  bool mail_starttls = 131;
+  uint64 mail_size = 132;
+  repeated string mail_attachments = 133;
+  string mail_status = 134;
+}
+
+message FTPRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrFTPTxnState txn_state = 135;
+  uint64 resp_time_ms = 136;
+  XdrFTPFTPEvent ftp_event = 137;
+  string ftp_user = 138;
+  string ftp_command = 139;
+  string ftp_arg = 140;
+  uint32 ftp_reply_code = 141;
+  string ftp_file_name = 142;
+  uint64 ftp_file_size = 143;
+  XdrFTPFTPTransferDir ftp_transfer_dir = 144;
+  XdrFTPFTPMode ftp_mode = 145;
+  string ftp_data_session_id = 146;
+}
+
+message SMBRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrSMBTxnState txn_state = 147;
+  uint64 resp_time_ms = 148;
+  string smb_version = 149;
+  XdrSMBSMBEvent smb_event = 150;
+  string smb_user = 151;
+  string smb_domain = 152;
+  string smb_host = 153;
+  string smb_share = 154;
+  string smb_file_name = 155;
+  repeated string smb_action = 156;
+  uint64 smb_read_bytes = 157;
+  uint64 smb_write_bytes = 158;
+  string smb_status = 159;
+  bool smb_encrypted = 160;
+}
+
+message RemoteRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrRemoteTxnState txn_state = 161;
+  uint64 resp_time_ms = 162;
+  XdrRemoteRemoteProto remote_proto = 163;
+  string remote_client_ver = 164;
+  string remote_server_ver = 165;
+  string remote_hassh = 166;
+  string remote_hassh_server = 167;
+  string remote_user = 168;
+  XdrRemoteRemoteAuthResult remote_auth_result = 169;
+  uint32 remote_auth_attempts = 170;
+  string remote_security = 171;
+}
+
+message DBRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrDBTxnState txn_state = 172;
+  uint64 resp_time_ms = 173;
+  XdrDBDBType db_type = 174;
+  string db_user = 175;
+  string db_name = 176;
+  string db_sql = 177;
+  XdrDBDBSQLType db_sql_type = 178;
+  int64 db_ret_code = 179;
+  string db_ret_msg = 180;
+  uint64 db_affected_rows = 181;
+  bool db_encrypted = 182;
+}
+
+message AuthRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrAuthTxnState txn_state = 183;
+  uint64 resp_time_ms = 184;
+  XdrAuthAuthProto auth_proto = 185;
+  string auth_user = 186;
+  string auth_domain = 187;
+  XdrAuthAuthResult auth_result = 188;
+  string auth_fail_reason = 189;
+  string auth_service = 190;
+  string auth_etype = 191;
+  string auth_framed_ip = 192;
+  string auth_calling_station = 193;
+}
+
+message DHCPRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrDHCPTxnState txn_state = 194;
+  uint64 resp_time_ms = 195;
+  XdrDHCPDHCPMsgType dhcp_msg_type = 196;
+  string dhcp_client_mac = 197;
+  string dhcp_assigned_ip = 198;
+  string dhcp_hostname = 199;
+  string dhcp_vendor_class = 200;
+  uint64 dhcp_lease_s = 201;
+}
+
+message BasicRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  XdrBasicTxnState txn_state = 202;
+  uint64 resp_time_ms = 203;
+  XdrBasicBasicProto basic_proto = 204;
+  string arp_ip = 205;
+  string arp_mac = 206;
+  string arp_prev_mac = 207;
+  uint32 icmp_type = 208;
+  uint32 icmp_code = 209;
+  uint32 ntp_version = 210;
+  uint32 ntp_mode = 211;
+  uint32 ntp_stratum = 212;
+  string snmp_version = 213;
+  string snmp_community = 214;
+  string snmp_pdu_type = 215;
+  repeated string snmp_oids = 216;
+}
+
+message FileRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  string file_id = 217;
+  string file_src_record_id = 218;
+  XdrFileFileSrcProto file_src_proto = 219;
+  string file_name = 220;
+  uint64 file_size = 221;
+  uint64 file_stored_size = 222;
+  string file_magic_type = 223;
+  string file_mime = 224;
+  string file_md5 = 225;
+  string file_sha1 = 226;
+  string file_sha256 = 227;
+  XdrFileFileDirection file_direction = 228;
+  bool file_complete = 229;
+  bool file_stored = 230;
+  string file_store_ref = 231;
+  XdrFileFileVerdict file_verdict = 232;
+}
+
+message AlertRecord {
+  string device_id = 1;
+  string link_tag = 2;
+  uint32 ingress_port = 3;
+  string session_id = 4;
+  string record_id = 5;
+  XdrCommonRecordType record_type = 6;
+  string schema_version = 7;
+  uint32 txn_seq = 8;
+  uint64 out_seq = 9;
+  string boot_id = 10;
+  XdrCommonDirection direction = 11;
+  string user_src = 12;
+  string user_dst = 13;
+  string asset_src = 14;
+  string asset_dst = 15;
+  int64 ts = 16;
+  repeated string vlan_id = 17;
+  string tunnel_type = 18;
+  uint32 tunnel_id = 19;
+  string src_ip = 20;
+  string dst_ip = 21;
+  uint32 src_port = 22;
+  uint32 dst_port = 23;
+  uint32 proto = 24;
+  string app = 25;
+  string app_category = 26;
+  string src_mac = 27;
+  string dst_mac = 28;
+  string geo_src = 29;
+  string geo_dst = 30;
+  string alert_id = 233;
+  uint32 rule_id = 234;
+  string rule_name = 235;
+  uint32 severity = 236;
+  string category = 237;
+  XdrAlertAttackResult attack_result = 238;
+  repeated string cve = 239;
+  string mitre_tactic = 240;
+  string mitre_technique = 241;
+  string ioc = 242;
+  string ioc_source = 243;
+  uint32 confidence = 244;
+  bytes payload = 245;
+  string pcap_ref = 246;
+}

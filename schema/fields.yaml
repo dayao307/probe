@@ -1,0 +1,2128 @@
+schema_version: 1.0.0
+common:
+- name: device_id
+  type: string
+  max_len: 128
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 探针设备唯一 ID
+  pb_id: 1
+- name: link_tag
+  type: string
+  max_len: 128
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 链路或区域标签
+  pb_id: 2
+- name: ingress_port
+  type: u16
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 入接口号
+  pb_id: 3
+- name: session_id
+  type: string
+  max_len: 256
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 会话全局唯一 ID，由设备 ID、时间和序号组成
+  pb_id: 4
+- name: record_id
+  type: string
+  max_len: 256
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 话单全局唯一 ID，由 session_id、记录类型和 txn_seq 组成
+  pb_id: 5
+- name: record_type
+  type: enum
+  values:
+  - session
+  - http
+  - dns
+  - tls
+  - quic
+  - mail
+  - ftp
+  - smb
+  - remote
+  - db
+  - auth
+  - dhcp
+  - basic
+  - file
+  - alert
+  max_len: 16
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 话单记录类型
+  pb_id: 6
+- name: schema_version
+  type: string
+  max_len: 16
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 话单格式版本
+  pb_id: 7
+- name: txn_seq
+  type: u32
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 会话内事务序号，会话话单为 0
+  pb_id: 8
+- name: out_seq
+  type: u64
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 按设备和输出通道单调递增的输出序号
+  pb_id: 9
+- name: boot_id
+  type: string
+  max_len: 128
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 设备启动纪元标识
+  pb_id: 10
+- name: direction
+  type: enum
+  values:
+  - in
+  - out
+  - lateral
+  - external
+  max_len: 16
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 流量方向：in、out、lateral 或 external
+  pb_id: 11
+- name: user_src
+  type: string
+  max_len: 256
+  default_output: true
+  sensitive: true
+  since: 1.0.0
+  desc: 源端补充的用户身份，无法确定时为空
+  pb_id: 12
+- name: user_dst
+  type: string
+  max_len: 256
+  default_output: true
+  sensitive: true
+  since: 1.0.0
+  desc: 目的端补充的用户身份，无法确定时为空
+  pb_id: 13
+- name: asset_src
+  type: string
+  max_len: 2048
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 源端资产对象的 JSON 文本，内容为资产名、资产组和负责人
+  pb_id: 14
+- name: asset_dst
+  type: string
+  max_len: 2048
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 目的端资产对象的 JSON 文本，内容为资产名、资产组和负责人
+  pb_id: 15
+- name: ts
+  type: ts_ns
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: UTC 时间戳，纳秒精度
+  pb_id: 16
+- name: vlan_id
+  type: list_string
+  max_len: 8
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: VLAN 标签列表，元素为十进制整数文本
+  pb_id: 17
+- name: tunnel_type
+  type: string
+  max_len: 64
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 隧道类型
+  pb_id: 18
+- name: tunnel_id
+  type: u32
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 隧道标识，例如 VXLAN VNI 或 GRE Key
+  pb_id: 19
+- name: src_ip
+  type: ip
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 源 IP 地址，支持 IPv4 和 IPv6
+  pb_id: 20
+- name: dst_ip
+  type: ip
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 目的 IP 地址，支持 IPv4 和 IPv6
+  pb_id: 21
+- name: src_port
+  type: u16
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 源端口
+  pb_id: 22
+- name: dst_port
+  type: u16
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 目的端口
+  pb_id: 23
+- name: proto
+  type: u8
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: L4 协议号
+  pb_id: 24
+- name: app
+  type: string
+  max_len: 128
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 应用名称
+  pb_id: 25
+- name: app_category
+  type: string
+  max_len: 128
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 应用分类
+  pb_id: 26
+- name: src_mac
+  type: mac
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 源 MAC 地址
+  pb_id: 27
+- name: dst_mac
+  type: mac
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 目的 MAC 地址
+  pb_id: 28
+- name: geo_src
+  type: string
+  max_len: 2048
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 源端地理信息对象的 JSON 文本，内容为国家、省、市和运营商
+  pb_id: 29
+- name: geo_dst
+  type: string
+  max_len: 2048
+  default_output: true
+  sensitive: false
+  since: 1.0.0
+  desc: 目的端地理信息对象的 JSON 文本，内容为国家、省、市和运营商
+  pb_id: 30
+records:
+  session:
+    desc: 会话日志
+    emit_rule: 每个会话结束时输出一条最终话单；长连接按可配置周期输出中间话单，默认 5 分钟
+    fields:
+    - name: start_ts
+      type: ts_ns
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 会话开始时间
+      pb_id: 31
+    - name: end_ts
+      type: ts_ns
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 会话结束时间
+      pb_id: 32
+    - name: duration_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 会话持续时间，单位毫秒
+      pb_id: 33
+    - name: up_pkts
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 上行包数
+      pb_id: 34
+    - name: down_pkts
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 下行包数
+      pb_id: 35
+    - name: up_bytes
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 上行字节数
+      pb_id: 36
+    - name: down_bytes
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 下行字节数
+      pb_id: 37
+    - name: up_payload
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 上行载荷字节数
+      pb_id: 38
+    - name: down_payload
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 下行载荷字节数
+      pb_id: 39
+    - name: tcp_flags
+      type: u16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: TCP 标志位集合
+      pb_id: 40
+    - name: retrans_pkts
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 重传包数
+      pb_id: 41
+    - name: ooo_pkts
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 乱序包数
+      pb_id: 42
+    - name: rtt_client_us
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 客户端侧 RTT，单位微秒
+      pb_id: 43
+    - name: rtt_server_us
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端侧 RTT，单位微秒
+      pb_id: 44
+    - name: end_reason
+      type: enum
+      values:
+      - fin
+      - rst
+      - timeout
+      - flow_full
+      - shutdown
+      - interim
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 结束原因；中间话单为 interim
+      pb_id: 45
+    - name: interim_seq
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 中间话单序号
+      pb_id: 46
+    - name: is_final
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 是否为最终话单
+      pb_id: 47
+    - name: counter_mode
+      type: enum
+      values:
+      - cumulative
+      - delta
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 计数字段口径：累计值或本周期增量
+      pb_id: 48
+    - name: tcp_state
+      type: enum
+      values:
+      - established
+      - half_open
+      - syn_only
+      - closed
+      - midstream
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 会话结束时的 TCP 状态
+      pb_id: 49
+    - name: zero_win_cnt
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 零窗口次数
+      pb_id: 50
+    - name: first_resp_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 客户端首个载荷到服务端首个载荷的间隔，单位毫秒
+      pb_id: 51
+    - name: l7_proto
+      type: string
+      max_len: 128
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 解析器识别的应用层协议
+      pb_id: 52
+    - name: community_id
+      type: string
+      max_len: 128
+      default_output: false
+      sensitive: false
+      since: 1.0.0
+      desc: Community ID v1，可选输出
+      pb_id: 53
+    - name: parent_session_id
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 派生会话的父会话 ID，例如 FTP 数据通道
+      pb_id: 54
+    - name: txn_count
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 本会话已输出的协议话单数
+      pb_id: 55
+    - name: alert_count
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 本会话关联告警数
+      pb_id: 56
+  http:
+    desc: HTTP/1.x 与 HTTP/2 请求响应事务话单
+    emit_rule: 每个请求响应事务一条；响应结束时输出，若会话结束时尚无响应则标记 txn_state=incomplete
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 57
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 58
+    - name: http_method
+      type: string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: HTTP 请求方法
+      pb_id: 59
+    - name: http_host
+      type: string
+      max_len: 512
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: Host 头
+      pb_id: 60
+    - name: http_uri
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 原始 URI，默认截断长度 2 KB
+      pb_id: 61
+    - name: http_uri_path
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 解码并归一化后的路径
+      pb_id: 62
+    - name: http_version
+      type: string
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: HTTP 版本，HTTP/2 记为 2
+      pb_id: 63
+    - name: http_status
+      type: u16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: HTTP 响应状态码
+      pb_id: 64
+    - name: http_user_agent
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: User-Agent 头
+      pb_id: 65
+    - name: http_referer
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: Referer 头
+      pb_id: 66
+    - name: http_xff
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: X-Forwarded-For 头
+      pb_id: 67
+    - name: http_cookie
+      type: string
+      max_len: 4096
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: Cookie，可按安全策略掩码
+      pb_id: 68
+    - name: http_req_content_type
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求 Content-Type
+      pb_id: 69
+    - name: http_resp_content_type
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 响应 Content-Type
+      pb_id: 70
+    - name: http_req_body_len
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求体长度，解码前
+      pb_id: 71
+    - name: http_resp_body_len
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 响应体长度，解码前
+      pb_id: 72
+    - name: http_location
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: Location 头
+      pb_id: 73
+    - name: http_server
+      type: string
+      max_len: 512
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: Server 头
+      pb_id: 74
+    - name: http_auth_user
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: Basic 或 Digest 认证用户名，不含口令
+      pb_id: 75
+    - name: http_req_headers
+      type: string
+      max_len: 8192
+      default_output: false
+      sensitive: true
+      since: 1.0.0
+      desc: 其它请求头的 JSON 文本，可选且默认关闭
+      pb_id: 76
+    - name: http_resp_headers
+      type: string
+      max_len: 8192
+      default_output: false
+      sensitive: true
+      since: 1.0.0
+      desc: 其它响应头的 JSON 文本，可选且默认关闭
+      pb_id: 77
+    - name: http_req_body
+      type: bytes
+      max_len: 4096
+      default_output: false
+      sensitive: true
+      since: 1.0.0
+      desc: 可选输出的请求体前 N 字节，默认关闭
+      pb_id: 78
+    - name: http_file_ids
+      type: list_string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 本事务还原出的文件 ID 列表
+      pb_id: 79
+  dns:
+    desc: DNS 查询事务话单
+    emit_rule: 每个查询事务一条；收到应答时输出，等待超时（默认 3 秒）后输出 unanswered；同一事务重传只输出一条并记录重传次数
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 80
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 81
+    - name: dns_trans_id
+      type: u16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: DNS 事务 ID
+      pb_id: 82
+    - name: dns_qname
+      type: string
+      max_len: 253
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 查询域名
+      pb_id: 83
+    - name: dns_qtype
+      type: string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 查询类型
+      pb_id: 84
+    - name: dns_qclass
+      type: string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 查询类别
+      pb_id: 85
+    - name: dns_rcode
+      type: string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 响应码，未应答时为空
+      pb_id: 86
+    - name: dns_flags
+      type: list_string
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: DNS 标志列表，例如 aa、tc、rd、ra、ad、cd
+      pb_id: 87
+    - name: dns_answers
+      type: list_string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: DNS 应答记录列表，每项以 JSON 文本表示 type、data 和 ttl
+      pb_id: 88
+    - name: dns_answer_ips
+      type: list_string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: A 或 AAAA 应答中的 IP 地址列表
+      pb_id: 89
+    - name: dns_transport
+      type: enum
+      values:
+      - udp
+      - tcp
+      - dot
+      - doh
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: DNS 传输方式，dot 和 doh 仅标识
+      pb_id: 90
+    - name: dns_retrans
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 查询重传次数
+      pb_id: 91
+    - name: dns_unanswered
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 是否超时未应答
+      pb_id: 92
+  tls:
+    desc: TLS 握手话单
+    emit_rule: 每次握手一条；握手完成、失败或会话结束时输出，会话恢复单独输出一条
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 93
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 94
+    - name: tls_version
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 协商的 TLS 版本
+      pb_id: 95
+    - name: tls_sni
+      type: string
+      max_len: 253
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: TLS Server Name Indication
+      pb_id: 96
+    - name: tls_alpn
+      type: list_string
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: TLS ALPN 列表
+      pb_id: 97
+    - name: tls_cipher
+      type: string
+      max_len: 128
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 协商的加密套件
+      pb_id: 98
+    - name: tls_ja3
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 客户端 JA3 指纹
+      pb_id: 99
+    - name: tls_ja3s
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端 JA3S 指纹
+      pb_id: 100
+    - name: tls_ja4
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: JA4 指纹
+      pb_id: 101
+    - name: tls_resumed
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 是否为会话恢复
+      pb_id: 102
+    - name: tls_handshake_result
+      type: enum
+      values:
+      - ok
+      - alert
+      - incomplete
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 握手结果
+      pb_id: 103
+    - name: tls_alert_code
+      type: u16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: TLS Alert 代码
+      pb_id: 104
+    - name: tls_cert_subject
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端证书主题
+      pb_id: 105
+    - name: tls_cert_issuer
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端证书颁发者
+      pb_id: 106
+    - name: tls_cert_serial
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端证书序列号
+      pb_id: 107
+    - name: tls_cert_not_before
+      type: ts_ns
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端证书有效期起始时间
+      pb_id: 108
+    - name: tls_cert_not_after
+      type: ts_ns
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端证书有效期截止时间
+      pb_id: 109
+    - name: tls_cert_sha1
+      type: string
+      max_len: 40
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端证书 SHA-1 指纹
+      pb_id: 110
+    - name: tls_cert_sha256
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端证书 SHA-256 指纹
+      pb_id: 111
+    - name: tls_cert_san
+      type: list_string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 证书主题备用名称列表
+      pb_id: 112
+    - name: tls_cert_self_signed
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 证书是否自签名
+      pb_id: 113
+    - name: tls_cert_expired
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 证书是否已过期
+      pb_id: 114
+    - name: tls_cert_chain_len
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 证书链长度
+      pb_id: 115
+  quic:
+    desc: QUIC 握手话单
+    emit_rule: 每次握手一条；握手完成、失败或会话结束时输出，会话恢复单独输出一条
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 116
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 117
+    - name: quic_version
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: QUIC 版本
+      pb_id: 118
+    - name: quic_sni
+      type: string
+      max_len: 253
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: QUIC SNI
+      pb_id: 119
+    - name: quic_alpn
+      type: list_string
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: QUIC ALPN 列表
+      pb_id: 120
+  mail:
+    desc: SMTP、POP3 或 IMAP 邮件话单
+    emit_rule: 每封邮件一条；SMTP DATA 结束、POP3 RETR 完成或 IMAP FETCH 完成时输出
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 121
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 122
+    - name: mail_proto
+      type: enum
+      values:
+      - smtp
+      - pop3
+      - imap
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 邮件协议
+      pb_id: 123
+    - name: mail_from
+      type: string
+      max_len: 320
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 信封或信头中的发件人地址
+      pb_id: 124
+    - name: mail_to
+      type: list_string
+      max_len: 64
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 信封或信头中的收件人地址列表
+      pb_id: 125
+    - name: mail_cc
+      type: list_string
+      max_len: 64
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 信头中的抄送地址列表
+      pb_id: 126
+    - name: mail_subject
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 邮件主题
+      pb_id: 127
+    - name: mail_message_id
+      type: string
+      max_len: 512
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 邮件 Message-ID
+      pb_id: 128
+    - name: mail_date
+      type: string
+      max_len: 128
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 邮件 Date 头
+      pb_id: 129
+    - name: mail_x_mailer
+      type: string
+      max_len: 512
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 邮件客户端
+      pb_id: 130
+    - name: mail_starttls
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 是否升级为 TLS
+      pb_id: 131
+    - name: mail_size
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 邮件大小
+      pb_id: 132
+    - name: mail_attachments
+      type: list_string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 附件对象列表，每项以 JSON 文本表示 name、size、mime、md5、sha256 和 file_id
+      pb_id: 133
+    - name: mail_status
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 投递或读取结果，例如 250 或 -ERR
+      pb_id: 134
+  ftp:
+    desc: FTP 或 TFTP 登录与文件传输话单
+    emit_rule: 每次登录和文件传输各一条；登录响应返回或数据通道传输结束时输出；控制命令逐条输出默认关闭
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 135
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 136
+    - name: ftp_event
+      type: enum
+      values:
+      - login
+      - transfer
+      - command
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: FTP 事件类型
+      pb_id: 137
+    - name: ftp_user
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: FTP 用户名，不含口令
+      pb_id: 138
+    - name: ftp_command
+      type: string
+      max_len: 32
+      default_output: false
+      sensitive: true
+      since: 1.0.0
+      desc: FTP 命令，控制命令话单默认关闭
+      pb_id: 139
+    - name: ftp_arg
+      type: string
+      max_len: 2048
+      default_output: false
+      sensitive: true
+      since: 1.0.0
+      desc: FTP 命令参数，控制命令话单默认关闭
+      pb_id: 140
+    - name: ftp_reply_code
+      type: u16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: FTP 响应码
+      pb_id: 141
+    - name: ftp_file_name
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 传输文件名
+      pb_id: 142
+    - name: ftp_file_size
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 传输文件大小
+      pb_id: 143
+    - name: ftp_transfer_dir
+      type: enum
+      values:
+      - upload
+      - download
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件传输方向
+      pb_id: 144
+    - name: ftp_mode
+      type: enum
+      values:
+      - active
+      - passive
+      - tftp
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: FTP 传输模式
+      pb_id: 145
+    - name: ftp_data_session_id
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 数据通道会话 ID
+      pb_id: 146
+  smb:
+    desc: SMB 登录、文件访问与操作话单
+    emit_rule: 登录在 Session Setup 响应时输出；文件访问在 Close 或会话结束时输出；删除和改名等操作单独输出
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 147
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 148
+    - name: smb_version
+      type: string
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SMB 版本
+      pb_id: 149
+    - name: smb_event
+      type: enum
+      values:
+      - login
+      - tree_connect
+      - file
+      - delete
+      - rename
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SMB 事件类型
+      pb_id: 150
+    - name: smb_user
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: NTLMSSP 中的用户名
+      pb_id: 151
+    - name: smb_domain
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: NTLMSSP 中的域
+      pb_id: 152
+    - name: smb_host
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: NTLMSSP 中的主机名
+      pb_id: 153
+    - name: smb_share
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 共享路径
+      pb_id: 154
+    - name: smb_file_name
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件名
+      pb_id: 155
+    - name: smb_action
+      type: list_string
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件操作列表，例如 read、write、create、delete、rename
+      pb_id: 156
+    - name: smb_read_bytes
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 按文件汇总的读取字节数
+      pb_id: 157
+    - name: smb_write_bytes
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 按文件汇总的写入字节数
+      pb_id: 158
+    - name: smb_status
+      type: string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: NT 状态码
+      pb_id: 159
+    - name: smb_encrypted
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SMB3 是否加密
+      pb_id: 160
+  remote:
+    desc: SSH、Telnet、RDP 或 VNC 远程访问话单
+    emit_rule: 认证结果可判定后输出；会话结束时补一条最终统计；加密协议只输出握手与可推断的认证结果
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 161
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 162
+    - name: remote_proto
+      type: enum
+      values:
+      - ssh
+      - telnet
+      - rdp
+      - vnc
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 远程访问协议
+      pb_id: 163
+    - name: remote_client_ver
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 客户端版本标识
+      pb_id: 164
+    - name: remote_server_ver
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 服务端版本标识
+      pb_id: 165
+    - name: remote_hassh
+      type: string
+      max_len: 128
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SSH 客户端 HASSH 指纹
+      pb_id: 166
+    - name: remote_hassh_server
+      type: string
+      max_len: 128
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SSH 服务端 HASSH 指纹
+      pb_id: 167
+    - name: remote_user
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 用户名，包括 Telnet 明文提取或 RDP Cookie 中的用户名
+      pb_id: 168
+    - name: remote_auth_result
+      type: enum
+      values:
+      - success
+      - failed
+      - unknown
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 认证结果
+      pb_id: 169
+    - name: remote_auth_attempts
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 认证尝试次数
+      pb_id: 170
+    - name: remote_security
+      type: string
+      max_len: 128
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: RDP 安全协议或 VNC 认证类型
+      pb_id: 171
+  db:
+    desc: 数据库语句请求响应话单
+    emit_rule: 每条语句一条；响应返回或会话结束时输出，语句默认截断 4 KB
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 172
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 173
+    - name: db_type
+      type: enum
+      values:
+      - mysql
+      - pgsql
+      - mssql
+      - oracle
+      - redis
+      - mongodb
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 数据库类型
+      pb_id: 174
+    - name: db_user
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 数据库用户名
+      pb_id: 175
+    - name: db_name
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 数据库名
+      pb_id: 176
+    - name: db_sql
+      type: string
+      max_len: 4096
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: SQL 语句，默认截断 4 KB
+      pb_id: 177
+    - name: db_sql_type
+      type: enum
+      values:
+      - select
+      - insert
+      - update
+      - delete
+      - ddl
+      - other
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SQL 语句类型
+      pb_id: 178
+    - name: db_ret_code
+      type: i64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 数据库返回码
+      pb_id: 179
+    - name: db_ret_msg
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 数据库错误或返回信息
+      pb_id: 180
+    - name: db_affected_rows
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 影响行数
+      pb_id: 181
+    - name: db_encrypted
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 数据库连接是否加密
+      pb_id: 182
+  auth:
+    desc: LDAP、Kerberos、NTLM 或 RADIUS 认证话单
+    emit_rule: 每次认证一条；认证结果返回时输出，用于建立 IP 到账号的对应关系
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 183
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 184
+    - name: auth_proto
+      type: enum
+      values:
+      - ldap
+      - kerberos
+      - ntlm
+      - radius
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 认证协议
+      pb_id: 185
+    - name: auth_user
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 认证用户名
+      pb_id: 186
+    - name: auth_domain
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 认证域
+      pb_id: 187
+    - name: auth_result
+      type: enum
+      values:
+      - success
+      - failed
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 认证结果
+      pb_id: 188
+    - name: auth_fail_reason
+      type: string
+      max_len: 512
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 由协议错误码映射的认证失败原因
+      pb_id: 189
+    - name: auth_service
+      type: string
+      max_len: 512
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: Kerberos 服务主体或 LDAP Bind DN
+      pb_id: 190
+    - name: auth_etype
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: Kerberos 加密类型
+      pb_id: 191
+    - name: auth_framed_ip
+      type: ip
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: RADIUS 分配的 IP 地址
+      pb_id: 192
+    - name: auth_calling_station
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: RADIUS 主叫标识
+      pb_id: 193
+  dhcp:
+    desc: DHCP 租约事务话单
+    emit_rule: 每次租约事务一条；收到 ACK 或 NAK 时输出，用于建立 IP、MAC 与主机名对应关系
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 194
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 195
+    - name: dhcp_msg_type
+      type: enum
+      values:
+      - ACK
+      - NAK
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: DHCP 消息类型
+      pb_id: 196
+    - name: dhcp_client_mac
+      type: mac
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: DHCP 客户端 MAC 地址
+      pb_id: 197
+    - name: dhcp_assigned_ip
+      type: ip
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 分配的 IP 地址
+      pb_id: 198
+    - name: dhcp_hostname
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 主机名
+      pb_id: 199
+    - name: dhcp_vendor_class
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 厂商标识，例如 DHCP Option 60
+      pb_id: 200
+    - name: dhcp_lease_s
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 租期，单位秒
+      pb_id: 201
+  basic:
+    desc: ARP、ICMP、NTP 或 SNMP 基础协议话单
+    emit_rule: ARP 在每个新 IP-MAC 对应或发生变化时输出；其它协议按请求响应，在应答返回时输出
+    fields:
+    - name: txn_state
+      type: enum
+      values:
+      - complete
+      - incomplete
+      - gap
+      - timeout
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 事务状态
+      pb_id: 202
+    - name: resp_time_ms
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 请求到响应的时延，单位毫秒
+      pb_id: 203
+    - name: basic_proto
+      type: enum
+      values:
+      - arp
+      - icmp
+      - ntp
+      - snmp
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 基础协议类型
+      pb_id: 204
+    - name: arp_ip
+      type: ip
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: ARP 地址
+      pb_id: 205
+    - name: arp_mac
+      type: mac
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: ARP 当前 MAC 地址
+      pb_id: 206
+    - name: arp_prev_mac
+      type: mac
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: ARP 变化前的 MAC 地址
+      pb_id: 207
+    - name: icmp_type
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: ICMP 类型
+      pb_id: 208
+    - name: icmp_code
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: ICMP 代码
+      pb_id: 209
+    - name: ntp_version
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: NTP 版本
+      pb_id: 210
+    - name: ntp_mode
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: NTP 模式
+      pb_id: 211
+    - name: ntp_stratum
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: NTP 层级
+      pb_id: 212
+    - name: snmp_version
+      type: string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SNMP 版本
+      pb_id: 213
+    - name: snmp_community
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: SNMP 团体名，默认掩码
+      pb_id: 214
+    - name: snmp_pdu_type
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SNMP PDU 类型
+      pb_id: 215
+    - name: snmp_oids
+      type: list_string
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: SNMP OID 列表，最多 16 项
+      pb_id: 216
+  file:
+    desc: 网络文件还原话单
+    emit_rule: 每个还原文件一条；文件还原完成、被截断或会话结束时输出，并关联来源协议话单的 record_id
+    fields:
+    - name: file_id
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件唯一 ID
+      pb_id: 217
+    - name: file_src_record_id
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 来源协议话单的 record_id
+      pb_id: 218
+    - name: file_src_proto
+      type: enum
+      values:
+      - http
+      - mail
+      - ftp
+      - smb
+      max_len: 8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件来源协议
+      pb_id: 219
+    - name: file_name
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 来自协议字段的文件名，可能为空
+      pb_id: 220
+    - name: file_size
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 声明的文件大小
+      pb_id: 221
+    - name: file_stored_size
+      type: u64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 实际还原的文件大小
+      pb_id: 222
+    - name: file_magic_type
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 魔数识别类型
+      pb_id: 223
+    - name: file_mime
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 协议声明的 MIME 类型
+      pb_id: 224
+    - name: file_md5
+      type: string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件 MD5
+      pb_id: 225
+    - name: file_sha1
+      type: string
+      max_len: 40
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件 SHA-1
+      pb_id: 226
+    - name: file_sha256
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件 SHA-256
+      pb_id: 227
+    - name: file_direction
+      type: enum
+      values:
+      - upload
+      - download
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件传输方向
+      pb_id: 228
+    - name: file_complete
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件是否完整还原
+      pb_id: 229
+    - name: file_stored
+      type: bool
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件是否落盘
+      pb_id: 230
+    - name: file_store_ref
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件仓库引用
+      pb_id: 231
+    - name: file_verdict
+      type: enum
+      values:
+      - clean
+      - malicious
+      - suspicious
+      - unknown
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 文件检测结论，YARA 或沙箱结果可异步更新
+      pb_id: 232
+  alert:
+    desc: 安全告警话单
+    emit_rule: 沿用原有告警定义；需求文档未在 3.16 生成规则表中规定告警生成时机
+    fields:
+    - name: alert_id
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 告警唯一 ID
+      pb_id: 233
+    - name: rule_id
+      type: u32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 规则 ID
+      pb_id: 234
+    - name: rule_name
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 规则名称
+      pb_id: 235
+    - name: severity
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 告警级别：1 高、2 中、3 低、4 信息
+      pb_id: 236
+    - name: category
+      type: string
+      max_len: 128
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 告警类型
+      pb_id: 237
+    - name: attack_result
+      type: enum
+      values:
+      - success
+      - failed
+      - attempt
+      - unknown
+      max_len: 16
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 攻击结果
+      pb_id: 238
+    - name: cve
+      type: list_string
+      max_len: 32
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 关联 CVE 列表
+      pb_id: 239
+    - name: mitre_tactic
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: ATT&CK 战术 ID
+      pb_id: 240
+    - name: mitre_technique
+      type: string
+      max_len: 64
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: ATT&CK 技术 ID
+      pb_id: 241
+    - name: ioc
+      type: string
+      max_len: 2048
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 命中的威胁情报指标
+      pb_id: 242
+    - name: ioc_source
+      type: string
+      max_len: 256
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 威胁情报来源
+      pb_id: 243
+    - name: confidence
+      type: u8
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 命中置信度
+      pb_id: 244
+    - name: payload
+      type: bytes
+      max_len: 4096
+      default_output: true
+      sensitive: true
+      since: 1.0.0
+      desc: 触发载荷片段，源文档标记为 base64
+      pb_id: 245
+    - name: pcap_ref
+      type: string
+      max_len: 1024
+      default_output: true
+      sensitive: false
+      since: 1.0.0
+      desc: 关联报文存储引用
+      pb_id: 246

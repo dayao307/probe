@@ -39,6 +39,7 @@ interface_sources = files(
   'core/proto_parser.c',
   'core/rcu.c',
   'core/stats.c',
+  'core/gen/xdr_fields.c',
 )
 interface_dependencies = [dpdk_dep]
 interface_c_args = []

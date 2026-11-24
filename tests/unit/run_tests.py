@@ -45,7 +45,12 @@ def main():
     if not sources:
         parser.error(f"没有发现 cmocka 测试源文件: {source_dir}")
 
-    core_sources = sorted((repository_dir / "dp" / "core").glob("*.c"))
+    core_sources = sorted(
+        [
+            *(repository_dir / "dp" / "core").glob("*.c"),
+            *(repository_dir / "dp" / "core" / "gen").glob("*.c"),
+        ]
+    )
     packages = ["libdpdk", "libpcap", "cmocka"]
     have_libhs = libhs_available()
     if have_libhs:
