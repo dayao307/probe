@@ -13,7 +13,7 @@
 | 2 | T13 | 已合并 | #2 | 未记录 | 阶段 1 收口第 2 项 |
 | 3 | T11 | 已合并 | #3 | 未记录 | 阶段 1 收口第 3 项；用户确认合并，接口按此版本冻结 |
 | 4 | T12 | 已合并 | #4 | 未记录 | 阶段 1 收口第 4 项；用户确认合并，schema 按此版本冻结 |
-| 5 | T20 | 未开始 | — | 0 | 阶段 1 已合入，T11/T12 已冻结，可启动 |
+| 5 | T20 | 进行中 | 第 1 部分：待评审 | 1 | 第 1 部分（EAL/端口/RTC/net_pcap）已提交 PR；第 2~4 部分未开始 |
 | 6 | T21 | 未开始 | — | 0 | |
 | 7 | T22 | 未开始 | — | 0 | |
 | 8 | T23 | 未开始 | — | 0 | |
@@ -62,6 +62,20 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-11-24｜T20 第 1 部分交接
+
+- **任务/分片**：T20 第 1 部分（分支 `feature/T20-part1`）：EAL 初始化与按 NUMA 实例化、端口配置、lcore 角色分配、net_pcap 虚拟口、RTC 调度。
+- **PR**：见状态表（目标 main，待评审）。
+- **完成内容**：
+  - `dp/core`：扁平配置解析与校验（`dp_conf`，含 `dataplane.sched_mode`）；EAL 参数组装（`--file-prefix probe-dp<实例>`、`--socket-mem/--socket-limit` 只在实例 NUMA、net_pcap vdev、PCI 白名单）；lcore 角色规划（RTC / pipeline2 / pipeline3 按实现方案 3.2）；RTC Worker（批量 ≤ 32、软件时间戳、`pkt_meta` 初始化、计数阶段与 CRC32C 顺序无关摘要、离线空闲退出）；`dp_stage_run_rtc` 线性快速路径；`probe-dp` 主程序与退出汇总 JSON。
+  - `dp/io`：能力探测 + 纯计算规划 + 配置；对称 RSS key（`0x6d5a`）、两口相同 RETA 并读回校验；MTU 9600 + SCATTER；RSS/时间戳/MTU/描述符/对称 flow 缺失的软件后备标志。
+  - 测试：5 个 cmocka 单测文件；`fuzz-conf`；`tests/netpcap/run.py`（全部 PCAP 样本 + 双口同源 + 9600 B 多段）；`bench-rtc`（交替执行取中位数，实测约 1%，门限 3%）；均已接入 `tools/ci_local.sh`。
+  - 鲲鹏 DPDK 24.11.3 重建以启用 net_pcap（版本不变）。
+- **未完成和已知问题**：pipeline2/3 启动时报错退出（第 2 部分）；RCU 配置切换、管理线程、心跳（第 3 部分）；过载状态机与 probe-cli（第 4 部分）；hns3 实卡 RSS/RETA 配置路径只在规划层单测，待接线后上线验证。
+- **接口变更申请**：无；现有 `dp_stage`/`pkt_meta`/`stats` 接口满足本部分。
+- **下一会话注意事项**：pipeline 软件对称哈希在 `DP_PORT_FB_SW_RSS` 场景接入；三模式一致性直接比对 `probe-dp` 汇总 JSON 的 `packets/bytes/segments/digest`（摘要与报文顺序、核划分无关）；`dp_lcore_plan_build` 已给出 pipeline 角色划分。
+- **下一步**：T20 第 2 部分（pipeline 调度）；提示词位置：`docs/AI开发提示词.md` 的 T20 小节（第 2 部分，分支 `feature/T20-part2`）。
 
 ### 2026-11-24｜阶段 0/1 收口交接
 
