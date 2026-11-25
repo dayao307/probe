@@ -313,6 +313,10 @@ rtc_bench_check() {
     build/native/tests/bench/bench-rtc 3.0
 }
 
+pipeline_bench_check() {
+    build/native/tests/bench/bench-pipeline 20
+}
+
 sanitizer_check() {
     meson_setup build/asan -Db_sanitize=address,undefined || return 1
     meson compile -C build/asan || return 1
@@ -379,8 +383,9 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
             "缺少 aarch64-linux-gnu-gcc；安装方式: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu；设置 PROBE_REQUIRE_CROSS=1 可将其设为必需项"
     fi
     run_gate "PCAP JSONL 回归" regression_check
-    run_gate "net_pcap 收包→计数→退出（probe-dp RTC）" netpcap_check
+    run_gate "net_pcap 收包→计数→退出与三模式一致性（rtc/pipeline2/pipeline3）" netpcap_check
     run_gate "RTC 调度开销微基准（< 3%）" rtc_bench_check
+    run_gate "pipeline 级间调度开销微基准（每跳 < 20 ns/包）" pipeline_bench_check
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else

@@ -64,7 +64,8 @@ uint16_t dp_count_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
         count > DP_MAX_BURST) {
         return 0U;
     }
-    state = &((struct dp_rtc_worker *)ctx->user_data)->count;
+    /* user_data 指向调用核的 dp_count_state（RTC Worker 与 pipeline 末级共用本阶段）。 */
+    state = ctx->user_data;
     /* 局部累加、批末一次写回：避免逐包对 state 的读改写与 next[] 写入互相别名。 */
     for (i = 0U; i < count; i++) {
         const struct rte_mbuf *mbuf = packets[i];
@@ -104,7 +105,7 @@ int dp_rtc_worker_init(struct dp_rtc_worker *worker, const struct dp_stage *stag
     memset(worker, 0, sizeof(*worker));
     worker->ctx.lcore_id = lcore_id;
     worker->ctx.numa_id = numa_id;
-    worker->ctx.user_data = worker;
+    worker->ctx.user_data = &worker->count;
     worker->stages = stages;
     worker->stage_count = stage_count;
     worker->burst = burst;

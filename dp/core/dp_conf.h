@@ -31,6 +31,16 @@ enum dp_sched_mode {
     DP_SCHED_PIPELINE3,
 };
 
+/*
+ * ring 满处理：auto = net_pcap 离线回放等待（保证输出与 RTC 一致）、PCI 在线口丢弃。
+ * Ring-full policy: auto waits for net_pcap offline replay (output matches RTC), drops on PCI.
+ */
+enum dp_ring_full_policy {
+    DP_RING_FULL_AUTO = 0,
+    DP_RING_FULL_DROP,
+    DP_RING_FULL_WAIT,
+};
+
 enum dp_port_kind {
     DP_PORT_NONE = 0,
     DP_PORT_PCI,
@@ -54,6 +64,10 @@ struct dp_conf {
     uint16_t pipeline3_detect_lcores;
     uint32_t ring_size;
     uint8_t ring_high_watermark_pct;
+    enum dp_ring_full_policy ring_full_policy;
+    /* WAIT 策略单次入队的最长等待，超时仍丢包计 ring_full。
+     * Max wait per enqueue under WAIT; on timeout packets are dropped as ring_full. */
+    uint32_t ring_wait_us;
     uint16_t main_lcore;
     uint16_t lcore_count;
     uint16_t lcores[DP_CONF_MAX_LCORES];
@@ -90,6 +104,8 @@ int dp_conf_load_file(struct dp_conf *conf, const char *path, struct dp_conf_err
 int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err);
 const char *dp_sched_mode_name(enum dp_sched_mode mode);
 int dp_sched_mode_parse(const char *text, enum dp_sched_mode *mode);
+/* 策略名 / Policy name. */
+const char *dp_ring_full_policy_name(enum dp_ring_full_policy policy);
 /* 解析 "17-47,65" 形式的 lcore 列表，按出现顺序去重写入 out。 */
 int dp_conf_parse_lcore_list(const char *text, uint16_t *out, uint16_t capacity, uint16_t *count);
 

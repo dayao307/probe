@@ -13,7 +13,7 @@
 | 2 | T13 | 已合并 | #2 | 未记录 | 阶段 1 收口第 2 项 |
 | 3 | T11 | 已合并 | #3 | 未记录 | 阶段 1 收口第 3 项；用户确认合并，接口按此版本冻结 |
 | 4 | T12 | 已合并 | #4 | 未记录 | 阶段 1 收口第 4 项；用户确认合并，schema 按此版本冻结 |
-| 5 | T20 | 进行中 | 第 1 部分：#5 已合并 | 1 | 第 1 部分（EAL/端口/RTC/net_pcap）已合入 main；第 2~4 部分未开始 |
+| 5 | T20 | 进行中 | 第 1 部分：#5 已合并；第 2 部分：待评审 | 2 | 第 2 部分（pipeline2/3、ring 反压、在途计数与 QSBR、三模式一致性）待评审；第 3~4 部分未开始 |
 | 6 | T21 | 未开始 | — | 0 | |
 | 7 | T22 | 未开始 | — | 0 | |
 | 8 | T23 | 未开始 | — | 0 | |
@@ -62,6 +62,22 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-11-25｜T20 第 2 部分交接
+
+- **任务/分片**：T20 第 2 部分（分支 `feature/T20-part2`，基于 `origin/main` `381b2cc`）：pipeline 调度两级（RX 软件对称哈希分发 → Worker）、三级（RX → 会话核 → 检测核池）；级间 `rte_ring`、水位与反压、在途报文计数与 QSBR 延迟回收；三模式输出一致性测试与调度开销微基准。
+- **PR**：待创建后补链接（目标 `main`，未合入）。
+- **完成内容**：
+  - `dp/core/dp_pipeline.{h,c}`：相邻级“生产核 × 消费核”SPSC `rte_ring` 矩阵（EXACT_SZ）；级 1 乘法映射、级 2 CRC32C 混洗后映射，批内按目标分组保序；高水位事件（滞回）与 `dp_pipeline_pressure()`；ring 满 `drop`/`wait`（限时自旋）策略并计 `DP_STAT_RING_FULL`；在途计数“下一跳先加、本跳后减”；全部核注册 `rte_rcu_qsbr`，每轮报告静默点；上游 finished 后下游排空再退出；`dp_pipeline_free` 清空残留。
+  - `dp/core/dp_symhash.{h,c}`：软件对称哈希（VLAN ≤ 2 层、IPv4 分片只取地址、IPv6、非 IP 退化 MAC 哈希）。
+  - `dp/core/dp_reclaim.{h,c}`：固定容量 QSBR 回收 FIFO、`dp_flow_retire`（先保证队列空位 → CAS 0→CLOSED → 取令牌入队）。
+  - `dp_conf`：新增 `dataplane.ring_full_policy`（`auto`/`drop`/`wait`，auto = net_pcap 等待、PCI 丢弃）与 `dataplane.ring_wait_us`；`probe-dp` 支持三种模式，启动时核算 mbuf 是否足以填满全部 ring，汇总 JSON 增加 `pipeline` 对象；计数阶段 `user_data` 改为指向 `dp_count_state`（RTC 与 pipeline 末级共用）。
+  - 按用户要求：本分片新增/修改的 API、结构体注释为中英双语，代码中的打印与错误提示为英文（含 `probe-dp` 全部提示，netpcap 回归匹配串同步）。
+  - 测试：cmocka `test_dp_symhash`、`test_dp_reclaim`、`test_dp_pipeline`（含 4 lcore QSBR 多核压力，去掉宽限期的变异版本会被检出）；`tests/netpcap/run.py` 三模式一致性（生成的 257 会话样本、Jumbo、前 8 个 PCAP；64 项 ring 制造背压）；`bench-pipeline`（每跳门限 20 ns/包，x86 VM 实测约 4~5 ns/包）；fuzz 种子 `pipeline3.seed`；均接入 `tools/ci_local.sh`。
+- **未完成和已知问题**：阶段 `timer` 尚未调度（会话老化随 T22）；高水位只记事件，降级动作属第 4 部分过载状态机；跨核阶段跳转不支持（计 `stage_errors`）；`bench-pipeline` 为单核测量，跨核吞吐需鲲鹏多核实测；鲲鹏门禁待在鲲鹏上运行 `tools/ci_local.sh` 并把汇总补进 PR。
+- **接口变更申请**：无；`dp/include` 与 `schema/` 未改动，新增接口均在 `dp/core` 内部。
+- **下一会话注意事项**：pipeline 改动未触及 RTC 热路径（`bench-rtc` 仍 < 3%）；net_pcap 三模式一致性需要 ≥ 6 个 CPU（pipeline3 用 lcore 1-5），不足时 SKIP；`dp_pipe_core_from_ctx` 依赖 `ctx` 为 `dp_pipe_core` 首成员；会话核关闭会话应走 `dp_flow_retire`，且只在批首/定时器中调用，避免关闭本批已绑定但尚未入队的会话（会被计为 `flow_closed` 丢包）。
+- **下一步**：T20 第 3 部分（RCU 配置热切换、管理线程与 Unix Socket、统计汇总、心跳）；提示词位置：`docs/AI开发提示词.md` 的 T20 小节（第 3 部分，分支 `feature/T20-part3`）。
 
 ### 2026-11-24｜T20 第 1 部分交接
 
