@@ -3,6 +3,8 @@
 
 比对项：包数、字节数、CRC32C 摘要（与 dp_rtc_packet_digest 同算法）、端口 ipackets/ibytes、
 无丢包与阶段错误；另覆盖双口（同 RSS key/RETA 校验路径）与 9000 B Jumbo 多段 mbuf。
+三模式一致性：同一 PCAP 分别以 rtc/pipeline2/pipeline3 运行，packets/bytes/segments/digest
+必须完全一致（摘要与顺序、核划分无关），pipeline 模式还检查多核分发与 ring 计数。
 """
 
 import argparse
@@ -82,12 +84,55 @@ def jumbo_frames():
     return frames
 
 
-def run_probe(binary, pcaps, workdir, instance):
-    conf = workdir / f"probe-{instance}.conf"
+# 各调度模式的 lcore 布局：pipeline 用小 ring 制造背压，验证 WAIT 策略下输出不变。
+MODE_LINES = {
+    "rtc": ["eal.lcores = 1"],
+    "pipeline2": [
+        "dataplane.sched_mode = pipeline2",
+        "eal.lcores = 1-3",
+        "dataplane.pipeline2.rx_lcores = 1",
+        "dataplane.ring_size = 64",
+    ],
+    "pipeline3": [
+        "dataplane.sched_mode = pipeline3",
+        "eal.lcores = 1-5",
+        "dataplane.pipeline3.rx_lcores = 1",
+        "dataplane.pipeline3.session_lcores = 2",
+        "dataplane.pipeline3.detect_lcores = 2",
+        "dataplane.ring_size = 64",
+    ],
+}
+MODE_CPUS = {"rtc": 2, "pipeline2": 4, "pipeline3": 6}
+
+
+def flow_frames(count=6000, flows=257):
+    """多会话双向 TCP/UDP 帧：用于验证 pipeline 分发与三模式一致性。"""
+    frames = []
+    for index in range(count):
+        flow = index % flows
+        proto = 6 if flow % 2 else 17
+        src = bytes([10, 0, flow >> 8, flow & 0xFF])
+        dst = bytes([192, 168, 1, (flow * 7) & 0xFF])
+        sport, dport = 1024 + flow, 80 if proto == 6 else 53
+        if index % 3 == 0:
+            src, dst, sport, dport = dst, src, dport, sport
+        payload = bytes([(index * 13) & 0xFF]) * ((index * 31) % 900)
+        if proto == 6:
+            l4 = struct.pack(">HHIIBBHHH", sport, dport, index, 0, 0x50, 0x10, 0, 0, 0)
+        else:
+            l4 = struct.pack(">HHHH", sport, dport, 8 + len(payload), 0)
+        ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(l4) + len(payload), 0, 0, 64,
+                         proto, 0, src, dst)
+        frames.append(bytes.fromhex("020000000002020000000001") + b"\x08\x00" + ip + l4 + payload)
+    return frames
+
+
+def run_probe(binary, pcaps, workdir, instance, mode="rtc"):
+    conf = workdir / f"probe-{instance}-{mode}.conf"
     lines = [
         f"instance.id = {instance}",
         "eal.main_lcore = 0",
-        "eal.lcores = 1",
+        *MODE_LINES[mode],
         "eal.no_huge = 1",
         "eal.in_memory = 1",
         "eal.memory_mb = 256",
@@ -113,7 +158,7 @@ def run_probe(binary, pcaps, workdir, instance):
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def check(summary, want, port_count, name):
+def check(summary, want, port_count, name, mode="rtc"):
     errors = []
     for key in ("packets", "bytes", "digest"):
         if summary[key] != want[key]:
@@ -121,7 +166,7 @@ def check(summary, want, port_count, name):
     for key in ("drops", "stage_errors", "truncated"):
         if summary[key] != 0:
             errors.append(f"{key} 非 0: {summary[key]}")
-    if summary["mode"] != "rtc" or len(summary["ports"]) != port_count:
+    if summary["mode"] != mode or len(summary["ports"]) != port_count:
         errors.append("调度模式或端口数不符")
     if not summary["reta_equal"]:
         errors.append("双口 RETA 不一致")
@@ -129,6 +174,12 @@ def check(summary, want, port_count, name):
     port_bytes = sum(p["ibytes"] for p in summary["ports"])
     if port_packets != want["packets"] or port_bytes != want["bytes"]:
         errors.append(f"端口计数 {port_packets}/{port_bytes} 与期望不符")
+    if mode != "rtc":
+        pipe = summary.get("pipeline", {})
+        if pipe.get("rx_packets") != want["packets"] or pipe.get("ring_full") != 0:
+            errors.append(f"pipeline 计数异常: {pipe}")
+        if sum(pipe.get("dispatch", [])) != want["packets"]:
+            errors.append("末级分发计数之和与包数不符")
     if errors:
         print(f"FAIL: {name}: " + "；".join(errors), flush=True)
         return False
@@ -136,11 +187,48 @@ def check(summary, want, port_count, name):
     return True
 
 
+def consistency(binary, pcaps, workdir, modes):
+    """同一 PCAP 在各模式下的 packets/bytes/segments/digest 必须一致。"""
+    failures = 0
+    cpus = os.cpu_count() or 1
+    runnable = [m for m in modes if MODE_CPUS[m] <= cpus]
+    for mode in modes:
+        if mode not in runnable:
+            print(f"SKIP: {mode} 需要 {MODE_CPUS[mode]} 个 CPU（当前 {cpus}）", flush=True)
+    for index, pcap in enumerate(pcaps):
+        want = expected(read_pcap(pcap))
+        results = {}
+        for mode in runnable:
+            name = f"[{mode}] {pcap.name}"
+            try:
+                summary = run_probe(binary, [pcap], workdir, index % 4, mode)
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                print(f"FAIL: {name}: {error}", flush=True)
+                failures += 1
+                continue
+            if not check(summary, want, 1, name, mode):
+                failures += 1
+                continue
+            results[mode] = tuple(summary[k] for k in ("packets", "bytes", "segments", "digest"))
+            if mode != "rtc" and len(summary["pipeline"]["dispatch"]) > 1 and want["packets"] > 1000:
+                if min(summary["pipeline"]["dispatch"]) == 0:
+                    print(f"FAIL: {name}: 多会话样本未分发到全部末级核", flush=True)
+                    failures += 1
+        if len(set(results.values())) > 1:
+            print(f"FAIL: {pcap.name} 三模式输出不一致: {results}", flush=True)
+            failures += 1
+        elif results:
+            print(f"PASS: 一致性 {pcap.name} {sorted(results)}", flush=True)
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--pcap-dir", default=Path("tests/pcap"), type=Path)
     parser.add_argument("--limit", default=0, type=int, help="最多运行的样本数，0 表示全部")
+    parser.add_argument("--modes", default="rtc,pipeline2,pipeline3", help="一致性比对的调度模式")
+    parser.add_argument("--consistency-limit", default=8, type=int, help="参与三模式比对的样本数")
     args = parser.parse_args()
     pcaps = sorted(p for p in args.pcap_dir.rglob("*.pcap") if p.stat().st_size > 24)
     if args.limit > 0:
@@ -195,7 +283,7 @@ def main():
             print("FAIL: 截断 PCAP 未报告读取错误", flush=True)
             failures += 1
         except RuntimeError as error:
-            if "回放不完整" in str(error):
+            if "replay incomplete" in str(error):
                 print("PASS: 截断 PCAP 读取错误导致非零退出", flush=True)
             else:
                 print(f"FAIL: 截断 PCAP: {error}", flush=True)
@@ -203,7 +291,13 @@ def main():
         except (ValueError, subprocess.TimeoutExpired) as error:
             print(f"FAIL: 截断 PCAP: {error}", flush=True)
             failures += 1
-    print(f"net_pcap 回归汇总: {len(pcaps) + 3} 项，{failures} 个失败")
+        flows = workdir / "flows.pcap"
+        write_pcap(flows, flow_frames())
+        modes = [m for m in args.modes.split(",") if m]
+        failures += consistency(
+            args.binary, [flows, jumbo, *[p.resolve() for p in pcaps[: args.consistency_limit]]],
+            workdir, modes)
+    print(f"net_pcap 回归汇总: {len(pcaps) + 3} 项 + 三模式一致性，{failures} 个失败")
     return 1 if failures else 0
 
 

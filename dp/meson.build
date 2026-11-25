@@ -32,6 +32,8 @@ interface_sources = files(
   'core/dp_conf.c',
   'core/dp_eal.c',
   'core/dp_lcore.c',
+  'core/dp_pipeline.c',
+  'core/dp_reclaim.c',
   'core/dp_rtc.c',
   'core/dp_stage.c',
   'core/event.c',
@@ -43,6 +45,7 @@ interface_sources = files(
   'core/proto_parser.c',
   'core/rcu.c',
   'core/stats.c',
+  'core/dp_symhash.c',
   'core/gen/xdr_fields.c',
   'io/dp_port.c',
 )

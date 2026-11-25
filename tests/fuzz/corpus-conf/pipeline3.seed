@@ -1,0 +1,10 @@
+dataplane.sched_mode = pipeline3
+dataplane.pipeline3.rx_lcores = 1
+dataplane.pipeline3.session_lcores = 2
+dataplane.pipeline3.detect_lcores = 2
+dataplane.ring_size = 64
+dataplane.ring_high_watermark = 75%
+dataplane.ring_full_policy = wait
+dataplane.ring_wait_us = 500
+eal.lcores = 1-5
+port.0.pcap = a

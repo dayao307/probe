@@ -125,6 +125,34 @@ const char *dp_sched_mode_name(enum dp_sched_mode mode)
     }
 }
 
+const char *dp_ring_full_policy_name(enum dp_ring_full_policy policy)
+{
+    switch (policy) {
+    case DP_RING_FULL_AUTO:
+        return "auto";
+    case DP_RING_FULL_DROP:
+        return "drop";
+    case DP_RING_FULL_WAIT:
+        return "wait";
+    default:
+        return "unknown";
+    }
+}
+
+static int ring_full_policy_parse(const char *text, enum dp_ring_full_policy *policy)
+{
+    if (strcmp(text, "auto") == 0) {
+        *policy = DP_RING_FULL_AUTO;
+    } else if (strcmp(text, "drop") == 0) {
+        *policy = DP_RING_FULL_DROP;
+    } else if (strcmp(text, "wait") == 0) {
+        *policy = DP_RING_FULL_WAIT;
+    } else {
+        return -1;
+    }
+    return 0;
+}
+
 int dp_sched_mode_parse(const char *text, enum dp_sched_mode *mode)
 {
     if (text == NULL || mode == NULL) {
@@ -222,6 +250,8 @@ void dp_conf_defaults(struct dp_conf *conf)
     conf->pipeline3_detect_lcores = 13U;
     conf->ring_size = 4096U;
     conf->ring_high_watermark_pct = 80U;
+    conf->ring_full_policy = DP_RING_FULL_AUTO;
+    conf->ring_wait_us = 100000U;
     /* 默认值对应实现方案 3.2 节鲲鹏 NUMA0：管理核 10，Worker 17-47。 */
     conf->main_lcore = 10U;
     conf->lcore_count = 31U;
@@ -301,6 +331,10 @@ static int apply_key(struct dp_conf *conf, const char *key, const char *value,
         rc = parse_u16(value, DP_CONF_MAX_LCORES, &conf->pipeline3_detect_lcores);
     } else if (strcmp(key, "dataplane.ring_size") == 0) {
         rc = parse_u32(value, 65536U, &conf->ring_size);
+    } else if (strcmp(key, "dataplane.ring_full_policy") == 0) {
+        rc = ring_full_policy_parse(value, &conf->ring_full_policy);
+    } else if (strcmp(key, "dataplane.ring_wait_us") == 0) {
+        rc = parse_u32(value, 10U * 1000U * 1000U, &conf->ring_wait_us);
     } else if (strcmp(key, "dataplane.ring_high_watermark") == 0) {
         char number[8];
         size_t length = strlen(value);
@@ -429,6 +463,9 @@ int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err)
     }
     if (conf->ring_high_watermark_pct == 0U || conf->ring_high_watermark_pct >= 100U) {
         return conf_fail(err, "dataplane.ring_high_watermark 必须在 1%%~99%%");
+    }
+    if (conf->ring_wait_us == 0U) {
+        return conf_fail(err, "dataplane.ring_wait_us must be in 1~10000000");
     }
     if (conf->lcore_count == 0U) {
         return conf_fail(err, "eal.lcores 不能为空");
