@@ -186,11 +186,10 @@ static inline void dp_cfgsw_reader_round(struct dp_cfgsw_reader *reader)
     if (reader->qsbr != NULL) {
         rte_rcu_qsbr_quiescent(reader->qsbr, reader->qsbr_id);
     }
+    /* 槽可能被复用为新版本，版本号每轮都写，不能只按指针变化判断。 */
     config = dp_cfgsw_current(reader->sw);
-    if (config != reader->config) {
-        reader->config = config;
-        atomic_store_explicit(&reader->version_seen, config->version, memory_order_relaxed);
-    }
+    reader->config = config;
+    atomic_store_explicit(&reader->version_seen, config->version, memory_order_relaxed);
 }
 
 const char *dp_cfgsw_status_name(enum dp_cfgsw_status status);
