@@ -530,7 +530,12 @@ int dp_pipe_core_main(void *arg)
     dp_cfgsw_reader_online(&core->rt);
     last_activity = rte_rdtsc();
     for (;;) {
-        uint32_t received = dp_pipe_core_poll_once(core);
+        uint32_t received;
+
+        if (core->tier == 0U) {
+            dp_port_rx_monitor_poll(&core->rx_monitor, core->port_count, core->queue_id);
+        }
+        received = dp_pipe_core_poll_once(core);
 
         rte_rcu_qsbr_quiescent(pipeline->qsbr, core->qsbr_id);
         dp_cfgsw_reader_round(&core->rt);
@@ -538,7 +543,6 @@ int dp_pipe_core_main(void *arg)
             (void)dp_reclaim_poll(&core->reclaim, DP_PIPE_RECLAIM_POLL_MAX);
         }
         if (core->tier == 0U) {
-            dp_port_rx_monitor_poll(&core->rx_monitor, core->port_count, core->queue_id);
             if (atomic_load_explicit(pipeline->stop, memory_order_acquire)) {
                 break;
             }

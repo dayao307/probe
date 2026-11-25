@@ -7,6 +7,7 @@
 
 #include <cmocka.h>
 #include <rte_eal.h>
+#include <rte_ethdev.h>
 #include <rte_mbuf.h>
 
 #include "dp_rtc.h"
@@ -217,6 +218,46 @@ static void test_rtc_worker_init_rejects(void **state)
     dp_rtc_process_burst(&g_worker, NULL, 0U, 0U, 0U);
 }
 
+static uint32_t mock_rx_queue_count(void *queue) { return *(const uint32_t *)queue; }
+
+static uint16_t mock_rx_burst(void *queue, struct rte_mbuf **packets, uint16_t count)
+{
+    uint32_t *used = queue;
+
+    *used -= count;
+    fill_burst(packets, count, 64U);
+    atomic_store_explicit(&g_stop, true, memory_order_release);
+    return count;
+}
+
+static void test_rtc_samples_before_burst(void **state)
+{
+    const struct dp_port_info port = {.port_id = 3U, .plan.rx_desc = 512U};
+    _Atomic uint64_t request = 2U;
+    uint32_t used = 384U;
+    void *queues[] = {NULL, NULL, &used};
+    RTE_ATOMIC(void *) callbacks[3] = {NULL, NULL, NULL};
+    struct rte_eth_fp_ops saved = rte_eth_fp_ops[port.port_id];
+    int rc;
+
+    (void)state;
+    init_worker(&dp_count_stage, 1U);
+    g_worker.rx_monitor.request = &request;
+    g_worker.rx_monitor.ports = &port;
+    atomic_init(&g_worker.rx_monitor.result, 0U);
+    rte_eth_fp_ops[port.port_id].rxq.data = queues;
+    rte_eth_fp_ops[port.port_id].rxq.clbk = callbacks;
+    rte_eth_fp_ops[port.port_id].rx_queue_count = mock_rx_queue_count;
+    rte_eth_fp_ops[port.port_id].rx_pkt_burst = mock_rx_burst;
+    rc = dp_rtc_worker_main(&g_worker);
+    rte_eth_fp_ops[port.port_id] = saved;
+
+    assert_int_equal(rc, 0);
+    assert_int_equal(g_worker.count.packets, 32U);
+    assert_int_equal(used, 352U);
+    assert_int_equal(atomic_load(&g_worker.rx_monitor.result), 3U);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -225,6 +266,7 @@ int main(void)
         cmocka_unit_test(test_rtc_multiseg_digest),
         cmocka_unit_test(test_rtc_drop_and_error_paths),
         cmocka_unit_test(test_rtc_worker_init_rejects),
+        cmocka_unit_test(test_rtc_samples_before_burst),
     };
 
     return cmocka_run_group_tests(tests, setup, teardown);
