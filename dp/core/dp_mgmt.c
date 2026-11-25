@@ -372,7 +372,11 @@ void dp_mgmt_snapshot(struct dp_mgmt *mgmt, struct dp_mgmt_snapshot *snap)
             }
             min_version = core->config_version < min_version ? core->config_version : min_version;
         }
-        snap->packets += core->packets;
+        /* pipeline 每级都计包，总包数只取末级（RTC Worker / pipeline2 Worker / 检测核）。 */
+        if (src->role == DP_LCORE_ROLE_RTC_WORKER || src->role == DP_LCORE_ROLE_WORKER ||
+            src->role == DP_LCORE_ROLE_DETECT) {
+            snap->packets += core->packets;
+        }
         snap->drops += core->drops;
         snap->ring_full += core->ring_full;
         snap->mempool_exhausted += dp_stats_read(src->stats, DP_STAT_MEMPOOL_EXHAUSTED);
