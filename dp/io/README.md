@@ -1,4 +1,4 @@
-# dp/io — 端口接入（T20 第 1 部分）
+# dp/io — 端口接入（T20）
 
 ## 设计说明
 
@@ -37,6 +37,7 @@
 | DP-IN-05 | 时间戳能力探测与软件后备标志 |
 | DP-IN-07 | 双口相同对称 key 与 RETA，`dp_port_reta_equal` 启动校验 |
 | DP-REL-04 | `dp_port_read_counters`：`ipackets/ibytes/imissed/ierrors/rx_nombuf` |
+| DP-REL-01 | 管理核发出过载采样请求，RX 核用 `rte_eth_rx_queue_count` 检测队列占用是否达到 75% 并发布结果 |
 
 ## 测试
 
@@ -47,6 +48,7 @@
 
 - hns3 实卡配置路径（RETA 写入、对称 flow 校验）只在规划层单测，需在鲲鹏网卡上线验证。
 - 未实现端口链路状态/光功率监测（DP-IN-08，后续管理线程任务）。
+- 不支持队列深度查询的 PMD 不产生 RX 队列压力信号，管理核仍观察端口 `imissed` 和 pipeline 水位。
 
 ## 进度
 
@@ -54,7 +56,8 @@
 - 未完成：链路监测、运行时 RETA 调整。
 - 已完成（T20 第 2 部分）：`SW_RSS` 场景由 pipeline RX 级 `dp_symhash_stage`（`dp/core/dp_symhash.c`）计算软件对称哈希并分发到 Worker/会话核。
 - 已完成（T20 第 3 部分）：管理线程按 `run.stats_interval_ms` 调用 `dp_port_read_counters()` 汇总各端口 `ipackets/ibytes/imissed/ierrors/rx_nombuf`，经 `stats` 命令与 mmap 快照对外提供。
-- 下一步：T20 第 4 部分（过载检测按 `imissed`/ring 水位触发降级）。
+- 已完成（T20 第 4 部分）：由 RX 核采样本核队列、管理核聚合积压与 `imissed`。
+- 下一步：T21 第 1 部分（`dp/decode`）；接线后再验证 hns3 在真实过载下的行为。
 
 ## 新增依赖
 

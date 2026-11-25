@@ -19,6 +19,7 @@ from pathlib import Path
 
 CRC32C_POLY = 0x82F63B78
 MAX_FRAME = 9600
+PROBE_CLI = Path(__file__).resolve().parents[2] / "tools" / "probe-cli" / "probe-cli"
 CRC_TABLE = []
 for _i in range(256):
     _c = _i
@@ -211,6 +212,15 @@ def ctl_request(path, data, deadline):
             time.sleep(0.05)
 
 
+def cli_request(path, *args, success=True):
+    result = subprocess.run([str(PROBE_CLI), "--socket", str(path), *args],
+                            capture_output=True, text=True, timeout=20)
+    if result.returncode != (0 if success else 1):
+        raise ValueError(f"probe-cli {args} exited {result.returncode}: "
+                         f"{result.stdout} {result.stderr}")
+    return json.loads(result.stdout)
+
+
 def control_plane(binary, pcap, workdir, mode, instance):
     """运行中热切换配置：失败保留旧版本、成功后所有核心切到新版本、stop 命令优雅退出。"""
     sock = workdir / f"ctl-{mode}.sock"
@@ -250,10 +260,14 @@ def control_plane(binary, pcap, workdir, mode, instance):
             raise ValueError("ping 无响应")
         good = b"runtime.flow_timeout_s = 900\nruntime.max_event_tlvs = 32\n"
         bad = b"runtime.flow_timeout_s = 0\n"
-        rejected = ctl_request(sock, b"config load %d\n" % len(bad) + bad, deadline)
+        bad_config = workdir / "bad-runtime.conf"
+        bad_config.write_bytes(bad)
+        rejected = cli_request(sock, "config", "load", str(bad_config), success=False)
         if rejected.get("ok") or rejected.get("version") != 1:
             raise ValueError(f"非法配置未被拒绝: {rejected}")
-        applied = ctl_request(sock, b"config load %d\n" % len(good) + good, deadline)
+        good_config = workdir / "good-runtime.conf"
+        good_config.write_bytes(good)
+        applied = cli_request(sock, "config", "load", str(good_config))
         if not applied.get("ok") or applied.get("version") != 2:
             raise ValueError(f"合法配置未生效: {applied}")
         while True:
@@ -265,6 +279,13 @@ def control_plane(binary, pcap, workdir, mode, instance):
             time.sleep(0.05)
         if status.get("stalled_cores") != 0 or status.get("mode") != mode:
             raise ValueError(f"状态异常: {status}")
+        cli_status = cli_request(sock, "status")
+        roles = {core["role"] for core in cli_status["core_status"]}
+        want_roles = {"rtc_worker"} if mode == "rtc" else {"rx", "worker"}
+        if (cli_status["mode"] != mode or cli_status["config_version"] != 2
+                or cli_status["overload_level"] not in range(5) or roles != want_roles
+                or any(core["heartbeat"] < 1 for core in cli_status["core_status"])):
+            raise ValueError(f"probe-cli 状态异常: {cli_status}")
         if ctl_request(sock, b"bogus\n", deadline).get("ok") is not False:
             raise ValueError("未知命令未返回错误")
         # stop 前等末级核处理完整个 PCAP（stats 只计末级，pipeline 不会重复计数）。
@@ -278,6 +299,13 @@ def control_plane(binary, pcap, workdir, mode, instance):
             time.sleep(0.05)
         if stats.get("packets") != total:
             raise ValueError(f"统计包数 {stats.get('packets')} 与 PCAP {total} 不符")
+        cli_stats = cli_request(sock, "stats")
+        per_core = cli_request(sock, "stats", "--per-core")
+        if ("cores" in cli_stats or len(per_core["cores"]) != cli_status["cores"]
+                or cli_stats["packets"] != total or cli_stats["ports"][0]["ipackets"] != total
+                or cli_stats["ports"][0]["ibytes"] != sum(map(len, read_pcap(pcap)))
+                or cli_stats["processing_drops"] != 0):
+            raise ValueError(f"probe-cli 统计异常: {cli_stats}, {per_core}")
         ctl_request(sock, b"stop\n", deadline)
         out, err = proc.communicate(timeout=60)
     except BaseException:

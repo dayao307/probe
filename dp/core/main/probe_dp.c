@@ -49,7 +49,6 @@ static struct dp_rtc_worker g_workers[DP_CONF_MAX_LCORES];
 static struct dp_port_info g_ports[DP_CONF_MAX_PORTS];
 static struct dp_pipeline g_pipeline;
 static bool g_pipeline_ready;
-static uint16_t g_port_ids[DP_CONF_MAX_PORTS];
 static struct dp_cfgsw g_cfgsw;
 static struct dp_mgmt g_mgmt;
 static bool g_mgmt_ready;
@@ -262,9 +261,12 @@ static uint64_t print_summary(const char *prefix, bool reta_equal)
     dp_mgmt_snapshot(&g_mgmt, &g_mgmt.snap);
     printf(",\"config_version\":%u,\"config_switches\":%" PRIu64 ",\"config_failures\":%" PRIu64
            ",\"core_config_version_min\":%u,\"core_config_version_max\":%u"
-           ",\"mgmt\":{\"heartbeat\":%" PRIu64 ",\"requests\":%" PRIu64 "}",
+           ",\"mgmt\":{\"heartbeat\":%" PRIu64 ",\"requests\":%" PRIu64
+           ",\"overload_level\":%u,\"overload_signals\":%u,\"overload_transitions\":%" PRIu64 "}",
            g_mgmt.snap.config_version, g_mgmt.snap.cfg_switches, g_mgmt.snap.cfg_failures,
-           core_version(false), core_version(true), g_mgmt.heartbeat, g_mgmt.requests);
+           core_version(false), core_version(true), g_mgmt.heartbeat, g_mgmt.requests,
+           g_mgmt.snap.overload_level, g_mgmt.snap.overload_signals,
+           g_mgmt.snap.overload_transitions);
     if (is_pipeline()) {
         print_pipeline(&totals);
     }
@@ -322,9 +324,10 @@ static int setup_mgmt(struct rte_rcu_qsbr *qsbr)
     params.stats_shm = g_conf.stats_shm;
     params.stats_interval_ms = g_conf.stats_interval_ms;
     params.cfg_wait_ms = g_conf.cfg_wait_ms;
-    params.port_ids = g_port_ids;
     params.port_count = g_conf.port_count;
     params.cfgsw = &g_cfgsw;
+    params.ports = g_ports;
+    params.pipeline = is_pipeline() ? &g_pipeline : NULL;
     if (dp_mgmt_init(&g_mgmt, &params, error, sizeof(error)) != 0) {
         fprintf(stderr, "management init failed: %s\n", error);
         return -1;
@@ -339,13 +342,14 @@ static int setup_mgmt(struct rte_rcu_qsbr *qsbr)
 
             dp_cfgsw_reader_attach(&core->rt, &g_cfgsw, NULL, 0U);
             rc = dp_mgmt_add_core(&g_mgmt, slot->lcore_id, (uint8_t)slot->role, &core->stats,
-                                  &core->rt, &core->finished);
+                                  &core->rt, &core->finished,
+                                  slot->role == DP_LCORE_ROLE_RX ? &core->rx_monitor : NULL);
         } else {
             struct dp_rtc_worker *worker = &g_workers[i];
 
             dp_cfgsw_reader_attach(&worker->rt, &g_cfgsw, qsbr, i);
             rc = dp_mgmt_add_core(&g_mgmt, slot->lcore_id, (uint8_t)slot->role, &worker->stats,
-                                  &worker->rt, &worker->finished);
+                                  &worker->rt, &worker->finished, &worker->rx_monitor);
         }
         if (rc != 0) {
             fprintf(stderr, "management core registration failed\n");
@@ -558,7 +562,6 @@ static int run(void)
     if (g_conf.ports[0].kind == DP_PORT_PCAP) {
         idle_exit_tsc = rte_get_tsc_hz() / 1000U * g_conf.offline_idle_ms;
     }
-    memcpy(g_port_ids, port_ids, sizeof(g_port_ids));
     atomic_init(&g_stop, false);
     if (is_pipeline()) {
         if (start_pipeline(port_ids, idle_exit_tsc) != 0) {

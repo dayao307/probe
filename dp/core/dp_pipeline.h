@@ -125,6 +125,7 @@ struct dp_pipe_core {
     /* T20 第 3 部分：配置读者与心跳（静默点已由 pipeline QSBR 报告）。
      * Part 3: config reader and heartbeat (quiescent states go to the pipeline QSBR). */
     struct dp_cfgsw_reader rt;
+    struct dp_port_rx_monitor rx_monitor;
 } __rte_cache_aligned;
 
 /* dp_pipeline_init 参数 / Parameters of dp_pipeline_init. */
@@ -248,10 +249,10 @@ int dp_pipe_core_main(void *arg);
 /* 全部核已退出 / True when every core has exited. */
 bool dp_pipeline_finished(const struct dp_pipeline *pipeline);
 /*
- * 管理线程可随时调用：当前占用 ≥ 高水位的 ring 数。
- * Callable from the management thread at any time: rings at or above the high watermark.
+ * 统计占用 ≥ 高水位的有效样本；complete 表示所有 ring 样本有效。
+ * Count valid samples at or above high water; complete means every ring sample was valid.
  */
-uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline);
+uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline, bool *complete);
 /* 汇总全部核与 ring 的计数 / Sum counters over every core and ring. */
 void dp_pipeline_totals(const struct dp_pipeline *pipeline, struct dp_pipeline_totals *totals);
 

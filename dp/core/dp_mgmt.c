@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "dp_lcore.h"
+#include "dp_pipeline.h"
 #include "dp_port.h"
 
 _Static_assert(sizeof(struct dp_mgmt_snapshot) % sizeof(uint64_t) == 0U,
@@ -185,19 +186,24 @@ static int open_socket(struct dp_mgmt *mgmt, char *error, size_t capacity)
 static bool stale_snapshot(const char *path)
 {
     struct stat st;
-    uint32_t magic = 0U;
-    bool ok;
+    uint32_t header[2];
+    bool ok = false;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 
     if (fd < 0) {
         return false;
     }
     /* 首次发布前退出会留下空文件或全零文件，也视为遗留快照。 */
-    ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-         (st.st_size == 0 ||
-          (st.st_size == (off_t)sizeof(struct dp_mgmt_shm) &&
-           pread(fd, &magic, sizeof(magic), (off_t)sizeof(uint64_t)) == (ssize_t)sizeof(magic) &&
-           (magic == DP_MGMT_SNAP_MAGIC || magic == 0U)));
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        off_t v1_size =
+            (off_t)(sizeof(uint64_t) + offsetof(struct dp_mgmt_snapshot, overload_level));
+
+        ok = st.st_size == 0;
+        if ((st.st_size == (off_t)sizeof(struct dp_mgmt_shm) || st.st_size == v1_size) &&
+            pread(fd, header, sizeof(header), (off_t)sizeof(uint64_t)) == (ssize_t)sizeof(header)) {
+            ok = header[0] == DP_MGMT_SNAP_MAGIC || (header[0] == 0U && header[1] == 0U);
+        }
+    }
     (void)close(fd);
     return ok;
 }
@@ -250,7 +256,7 @@ int dp_mgmt_init(struct dp_mgmt *mgmt, const struct dp_mgmt_params *params, char
 
     if (mgmt == NULL || params == NULL || params->cfgsw == NULL ||
         params->port_count > DP_CONF_MAX_PORTS ||
-        (params->port_count > 0U && params->port_ids == NULL) || params->stats_interval_ms == 0U) {
+        (params->port_count > 0U && params->ports == NULL) || params->stats_interval_ms == 0U) {
         if (error != NULL && capacity > 0U) {
             (void)snprintf(error, capacity, "invalid management parameters");
         }
@@ -273,6 +279,9 @@ int dp_mgmt_init(struct dp_mgmt *mgmt, const struct dp_mgmt_params *params, char
     mgmt->state = DP_MGMT_STATE_RUNNING;
     mgmt->start_ms = clock_ms(CLOCK_MONOTONIC);
     mgmt->next_publish_ms = mgmt->start_ms;
+    mgmt->next_overload_ms = mgmt->start_ms;
+    dp_overload_init(&mgmt->overload);
+    atomic_init(&mgmt->rx_sample_request, 2U);
     if (mgmt->ctl_socket[0] != '\0') {
         for (i = 0U; i < DP_MGMT_MAX_CLIENTS; i++) {
             mgmt->clients[i].in = malloc(DP_MGMT_MAX_REQUEST);
@@ -301,7 +310,7 @@ int dp_mgmt_init(struct dp_mgmt *mgmt, const struct dp_mgmt_params *params, char
 
 int dp_mgmt_add_core(struct dp_mgmt *mgmt, uint16_t lcore, uint8_t role,
                      const struct dp_stats *stats, const struct dp_cfgsw_reader *rt,
-                     const _Atomic bool *finished)
+                     const _Atomic bool *finished, struct dp_port_rx_monitor *rx_monitor)
 {
     struct dp_mgmt_core_src *core;
 
@@ -316,6 +325,13 @@ int dp_mgmt_add_core(struct dp_mgmt *mgmt, uint16_t lcore, uint8_t role,
     core->stats = stats;
     core->rt = rt;
     core->finished = finished;
+    core->rx_monitor = rx_monitor;
+    if (rx_monitor != NULL) {
+        rx_monitor->request = &mgmt->rx_sample_request;
+        rx_monitor->ports = mgmt->params.ports;
+        rx_monitor->seen = 0U;
+        atomic_init(&rx_monitor->result, 0U);
+    }
     core->last_change_ms = clock_ms(CLOCK_MONOTONIC);
     return 0;
 }
@@ -349,6 +365,9 @@ void dp_mgmt_snapshot(struct dp_mgmt *mgmt, struct dp_mgmt_snapshot *snap)
     snap->cfg_failures = sw->failures;
     snap->cfg_pending = dp_cfgsw_pending(sw);
     snap->requests = mgmt->requests;
+    snap->overload_level = dp_overload_level(&mgmt->overload);
+    snap->overload_signals = mgmt->overload_signals;
+    snap->overload_transitions = mgmt->overload.transitions;
     for (i = 0U; i < mgmt->core_count; i++) {
         struct dp_mgmt_core_src *src = &mgmt->cores[i];
         struct dp_mgmt_core_snap *core = &snap->cores[i];
@@ -390,7 +409,7 @@ void dp_mgmt_snapshot(struct dp_mgmt *mgmt, struct dp_mgmt_snapshot *snap)
         struct dp_port_counters counters;
 
         memset(&counters, 0, sizeof(counters));
-        (void)dp_port_read_counters(mgmt->params.port_ids[i], &counters);
+        (void)dp_port_read_counters(mgmt->params.ports[i].port_id, &counters);
         snap->ports[i].ipackets = counters.ipackets;
         snap->ports[i].ibytes = counters.ibytes;
         snap->ports[i].imissed = counters.imissed;
@@ -404,47 +423,18 @@ static const char *state_name(uint32_t state)
     return state == DP_MGMT_STATE_STOPPING ? "stopping" : "running";
 }
 
-static void handle_status(struct dp_mgmt *mgmt, struct dp_mgmt_out *out)
+static void print_overload(const struct dp_mgmt_snapshot *snap, struct dp_mgmt_out *out)
 {
-    struct dp_mgmt_snapshot *snap = &mgmt->snap;
-
-    dp_mgmt_snapshot(mgmt, snap);
-    dp_mgmt_out_printf(out, "{\"ok\":true,\"state\":\"%s\",\"instance\":%u,\"pid\":%u,\"mode\":",
-                       state_name(snap->state), snap->instance_id, snap->pid);
-    dp_mgmt_out_json_string(out, mgmt->params.sched_name);
-    dp_mgmt_out_printf(
-        out,
-        ",\"uptime_ms\":%" PRIu64 ",\"heartbeat\":%" PRIu64
-        ",\"config_version\":%u,\"min_config_version\":%u,\"cores\":%u"
-        ",\"finished_cores\":%u,\"stalled_cores\":%u,\"config_pending\":%" PRIu64 "}",
-        snap->uptime_ms, snap->heartbeat, snap->config_version, snap->min_config_version,
-        snap->core_count, snap->finished_cores, snap->stalled_cores, snap->cfg_pending);
+    dp_mgmt_out_printf(out,
+                       ",\"overload_level\":%u,\"overload_signals\":%u"
+                       ",\"overload_transitions\":%" PRIu64,
+                       snap->overload_level, snap->overload_signals, snap->overload_transitions);
 }
 
-static void handle_stats(struct dp_mgmt *mgmt, struct dp_mgmt_out *out)
+static void print_cores(const struct dp_mgmt_snapshot *snap, struct dp_mgmt_out *out)
 {
-    struct dp_mgmt_snapshot *snap = &mgmt->snap;
     uint16_t i;
 
-    dp_mgmt_snapshot(mgmt, snap);
-    dp_mgmt_out_printf(out,
-                       "{\"ok\":true,\"heartbeat\":%" PRIu64 ",\"uptime_ms\":%" PRIu64
-                       ",\"packets\":%" PRIu64 ",\"drops\":%" PRIu64 ",\"ring_full\":%" PRIu64
-                       ",\"mempool_exhausted\":%" PRIu64 ",\"events\":%" PRIu64
-                       ",\"requests\":%" PRIu64 ",\"ports\":[",
-                       snap->heartbeat, snap->uptime_ms, snap->packets, snap->drops,
-                       snap->ring_full, snap->mempool_exhausted, snap->events, snap->requests);
-    for (i = 0U; i < snap->port_count; i++) {
-        const struct dp_mgmt_port_snap *port = &snap->ports[i];
-
-        dp_mgmt_out_printf(out,
-                           "%s{\"index\":%u,\"ipackets\":%" PRIu64 ",\"ibytes\":%" PRIu64
-                           ",\"imissed\":%" PRIu64 ",\"ierrors\":%" PRIu64 ",\"rx_nombuf\":%" PRIu64
-                           "}",
-                           i == 0U ? "" : ",", i, port->ipackets, port->ibytes, port->imissed,
-                           port->ierrors, port->rx_nombuf);
-    }
-    dp_mgmt_out_printf(out, "],\"cores\":[");
     for (i = 0U; i < snap->core_count; i++) {
         const struct dp_mgmt_core_snap *core = &snap->cores[i];
 
@@ -458,6 +448,57 @@ static void handle_stats(struct dp_mgmt *mgmt, struct dp_mgmt_out *out)
                            (core->flags & DP_MGMT_CORE_FINISHED) != 0U ? "true" : "false",
                            (core->flags & DP_MGMT_CORE_STALLED) != 0U ? "true" : "false");
     }
+}
+
+static void handle_status(struct dp_mgmt *mgmt, struct dp_mgmt_out *out)
+{
+    struct dp_mgmt_snapshot *snap = &mgmt->snap;
+
+    dp_mgmt_snapshot(mgmt, snap);
+    dp_mgmt_out_printf(out, "{\"ok\":true,\"state\":\"%s\",\"instance\":%u,\"pid\":%u,\"mode\":",
+                       state_name(snap->state), snap->instance_id, snap->pid);
+    dp_mgmt_out_json_string(out, mgmt->params.sched_name);
+    dp_mgmt_out_printf(out,
+                       ",\"uptime_ms\":%" PRIu64 ",\"heartbeat\":%" PRIu64
+                       ",\"config_version\":%u,\"min_config_version\":%u,\"cores\":%u"
+                       ",\"finished_cores\":%u,\"stalled_cores\":%u,\"config_pending\":%" PRIu64,
+                       snap->uptime_ms, snap->heartbeat, snap->config_version,
+                       snap->min_config_version, snap->core_count, snap->finished_cores,
+                       snap->stalled_cores, snap->cfg_pending);
+    print_overload(snap, out);
+    dp_mgmt_out_printf(out, ",\"core_status\":[");
+    print_cores(snap, out);
+    dp_mgmt_out_printf(out, "]}");
+}
+
+static void handle_stats(struct dp_mgmt *mgmt, struct dp_mgmt_out *out)
+{
+    struct dp_mgmt_snapshot *snap = &mgmt->snap;
+    uint16_t i;
+
+    dp_mgmt_snapshot(mgmt, snap);
+    dp_mgmt_out_printf(out,
+                       "{\"ok\":true,\"heartbeat\":%" PRIu64 ",\"uptime_ms\":%" PRIu64
+                       ",\"packets\":%" PRIu64 ",\"drops\":%" PRIu64 ",\"ring_full\":%" PRIu64
+                       ",\"mempool_exhausted\":%" PRIu64 ",\"events\":%" PRIu64
+                       ",\"requests\":%" PRIu64 ",\"processing_drops\":%" PRIu64,
+                       snap->heartbeat, snap->uptime_ms, snap->packets, snap->drops,
+                       snap->ring_full, snap->mempool_exhausted, snap->events, snap->requests,
+                       snap->drops >= snap->ring_full ? snap->drops - snap->ring_full : 0U);
+    print_overload(snap, out);
+    dp_mgmt_out_printf(out, ",\"ports\":[");
+    for (i = 0U; i < snap->port_count; i++) {
+        const struct dp_mgmt_port_snap *port = &snap->ports[i];
+
+        dp_mgmt_out_printf(out,
+                           "%s{\"index\":%u,\"ipackets\":%" PRIu64 ",\"ibytes\":%" PRIu64
+                           ",\"imissed\":%" PRIu64 ",\"ierrors\":%" PRIu64 ",\"rx_nombuf\":%" PRIu64
+                           "}",
+                           i == 0U ? "" : ",", i, port->ipackets, port->ibytes, port->imissed,
+                           port->ierrors, port->rx_nombuf);
+    }
+    dp_mgmt_out_printf(out, "],\"cores\":[");
+    print_cores(snap, out);
     dp_mgmt_out_printf(out, "]}");
 }
 
@@ -732,6 +773,50 @@ static void publish(struct dp_mgmt *mgmt)
     }
 }
 
+static void sample_overload(struct dp_mgmt *mgmt, uint64_t now)
+{
+    uint64_t request = atomic_load_explicit(&mgmt->rx_sample_request, memory_order_relaxed);
+    uint32_t signals = 0U;
+    bool complete = true;
+    bool rings_complete = true;
+    uint16_t i;
+
+    for (i = 0U; i < mgmt->params.port_count; i++) {
+        struct dp_port_counters counters = {0};
+        bool valid = dp_port_read_counters(mgmt->params.ports[i].port_id, &counters) == 0;
+
+        if (dp_overload_rx_missed(&mgmt->overload_rx[i], valid, counters.imissed)) {
+            signals |= DP_OVERLOAD_RX_MISSED;
+        }
+        complete = complete && valid;
+    }
+    for (i = 0U; i < mgmt->core_count; i++) {
+        const struct dp_mgmt_core_src *core = &mgmt->cores[i];
+
+        if (core->rx_monitor != NULL &&
+            !atomic_load_explicit(core->finished, memory_order_acquire)) {
+            uint64_t result = atomic_load_explicit(&core->rx_monitor->result, memory_order_acquire);
+
+            if ((result & ~UINT64_C(1)) != request) {
+                complete = false;
+            } else if ((result & 1U) != 0U) {
+                signals |= DP_OVERLOAD_RX_BACKLOG;
+            }
+        }
+    }
+    atomic_store_explicit(&mgmt->rx_sample_request, request + 2U, memory_order_release);
+    if (mgmt->params.pipeline != NULL &&
+        dp_pipeline_pressure(mgmt->params.pipeline, &rings_complete) != 0U) {
+        signals |= DP_OVERLOAD_RING_BACKLOG;
+    }
+    if (!rings_complete && complete && signals == 0U) {
+        dp_overload_pause(&mgmt->overload);
+    } else {
+        dp_overload_update(&mgmt->overload, now, signals, complete);
+    }
+    mgmt->overload_signals = signals;
+}
+
 void dp_mgmt_tick(struct dp_mgmt *mgmt, int timeout_ms)
 {
     uint64_t now;
@@ -742,6 +827,10 @@ void dp_mgmt_tick(struct dp_mgmt *mgmt, int timeout_ms)
     serve(mgmt, timeout_ms);
     (void)dp_cfgsw_poll(mgmt->params.cfgsw);
     now = clock_ms(CLOCK_MONOTONIC);
+    if (now >= mgmt->next_overload_ms) {
+        sample_overload(mgmt, now);
+        mgmt->next_overload_ms = now + DP_OVERLOAD_SAMPLE_MS;
+    }
     if (now >= mgmt->next_publish_ms) {
         publish(mgmt);
         mgmt->next_publish_ms = now + mgmt->params.stats_interval_ms;

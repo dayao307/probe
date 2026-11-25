@@ -6,7 +6,9 @@
  * 规划函数 dp_port_plan_build 为纯计算，便于在没有网卡的 CI 中单测。
  */
 
+#include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct rte_mempool;
@@ -82,6 +84,30 @@ struct dp_port_counters {
     uint64_t ierrors;
     uint64_t rx_nombuf;
 };
+
+/* RX 核采样，管理核读结果 / RX owner samples; management reads the result. */
+struct dp_port_rx_monitor {
+    const _Atomic uint64_t *request;
+    const struct dp_port_info *ports;
+    uint64_t seen;
+    _Atomic uint64_t result;
+};
+
+void dp_port_rx_monitor_sample(struct dp_port_rx_monitor *monitor, uint64_t request,
+                               uint16_t port_count, uint16_t queue_id);
+
+/* 每轮只读请求序号，设备查询按请求执行 / Poll the request each round; query only on change. */
+static inline void dp_port_rx_monitor_poll(struct dp_port_rx_monitor *monitor, uint16_t port_count,
+                                           uint16_t queue_id)
+{
+    if (monitor->request != NULL) {
+        uint64_t request = atomic_load_explicit(monitor->request, memory_order_acquire);
+
+        if (request != monitor->seen) {
+            dp_port_rx_monitor_sample(monitor, request, port_count, queue_id);
+        }
+    }
+}
 
 /* 对称 Toeplitz 密钥：0x6d5a 重复，使 (src,dst) 与 (dst,src) 得到相同哈希。 */
 void dp_port_rss_key_fill(uint8_t *key, uint8_t length);

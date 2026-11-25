@@ -35,6 +35,7 @@ interface_sources = files(
   'core/dp_conf.c',
   'core/dp_eal.c',
   'core/dp_lcore.c',
+  'core/dp_overload.c',
   'core/dp_pipeline.c',
   'core/dp_reclaim.c',
   'core/dp_rtc.c',

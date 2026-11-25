@@ -530,7 +530,12 @@ int dp_pipe_core_main(void *arg)
     dp_cfgsw_reader_online(&core->rt);
     last_activity = rte_rdtsc();
     for (;;) {
-        uint32_t received = dp_pipe_core_poll_once(core);
+        uint32_t received;
+
+        if (core->tier == 0U) {
+            dp_port_rx_monitor_poll(&core->rx_monitor, core->port_count, core->queue_id);
+        }
+        received = dp_pipe_core_poll_once(core);
 
         rte_rcu_qsbr_quiescent(pipeline->qsbr, core->qsbr_id);
         dp_cfgsw_reader_round(&core->rt);
@@ -572,18 +577,43 @@ bool dp_pipeline_finished(const struct dp_pipeline *pipeline)
     return true;
 }
 
-uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline)
+static bool ring_sample(const struct dp_pipe_ring *link, bool *pressured)
+{
+    const struct rte_ring *ring = link->ring;
+    unsigned int attempt;
+
+    for (attempt = 0U; attempt < 3U; attempt++) {
+        uint32_t cons = rte_atomic_load_explicit(&ring->cons.tail, rte_memory_order_acquire);
+        uint32_t prod = rte_atomic_load_explicit(&ring->prod.tail, rte_memory_order_acquire);
+        uint32_t used = prod - cons;
+
+        /* 确认生产者读数两侧的消费位置一致 / Bracket the producer sample with consumer reads. */
+        rte_atomic_thread_fence(rte_memory_order_acquire);
+        if (cons == rte_atomic_load_explicit(&ring->cons.tail, rte_memory_order_relaxed) &&
+            used <= link->capacity) {
+            *pressured = used >= link->high;
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline, bool *complete)
 {
     uint32_t pressured = 0U;
     uint8_t t;
 
+    *complete = true;
     for (t = 0U; t < DP_PIPE_MAX_LINKS; t++) {
         uint32_t r;
 
         for (r = 0U; r < pipeline->link_rings[t]; r++) {
             const struct dp_pipe_ring *ring = &pipeline->links[t][r];
+            bool high;
 
-            if (rte_ring_count(ring->ring) >= ring->high) {
+            if (!ring_sample(ring, &high)) {
+                *complete = false;
+            } else if (high) {
                 pressured++;
             }
         }

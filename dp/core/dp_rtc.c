@@ -156,8 +156,10 @@ int dp_rtc_worker_main(void *arg)
     dp_cfgsw_reader_online(&worker->rt);
     last_activity = rte_rdtsc();
     while (!atomic_load_explicit(worker->stop, memory_order_acquire)) {
-        uint32_t received = dp_rtc_poll_once(worker);
+        uint32_t received;
 
+        dp_port_rx_monitor_poll(&worker->rx_monitor, worker->port_count, worker->queue_id);
+        received = dp_rtc_poll_once(worker);
         dp_cfgsw_reader_round(&worker->rt);
         if (received > 0U) {
             last_activity = rte_rdtsc();
