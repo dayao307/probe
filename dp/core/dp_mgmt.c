@@ -96,6 +96,7 @@ static void client_reset(struct dp_mgmt_client *client)
     }
     client->fd = -1;
     client->closing = false;
+    client->eof = false;
     client->in_len = 0U;
     client->out_len = 0U;
     client->out_off = 0U;
@@ -597,12 +598,16 @@ static void client_read(struct dp_mgmt *mgmt, struct dp_mgmt_client *client, uin
 {
     ssize_t got;
 
-    if (client->closing || client->in_len >= DP_MGMT_MAX_REQUEST) {
+    if (client->closing || client->eof || client->in_len >= DP_MGMT_MAX_REQUEST) {
         return;
     }
     got = recv(client->fd, client->in + client->in_len, DP_MGMT_MAX_REQUEST - client->in_len,
                MSG_DONTWAIT);
-    if (got == 0 || (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+    if (got == 0) {
+        client->eof = true;
+        return;
+    }
+    if (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
         client_reset(client);
         return;
     }
@@ -672,7 +677,7 @@ static void serve(struct dp_mgmt *mgmt, int timeout_ms)
             continue;
         }
         fds[count].fd = client->fd;
-        fds[count].events = (short)(client->out_len > 0U ? POLLOUT : POLLIN);
+        fds[count].events = (short)(client->out_len > 0U ? POLLOUT : client->eof ? 0 : POLLIN);
         fds[count].revents = 0;
         map[count] = i;
         count++;
@@ -695,15 +700,19 @@ static void serve(struct dp_mgmt *mgmt, int timeout_ms)
         if (client->fd < 0) {
             continue;
         }
-        client_process(mgmt, client);
-        if (client_flush(client) != 0 || (client->closing && client->out_len == 0U)) {
-            client_reset(client);
-            continue;
+        /* 流水线请求：响应发完就继续处理缓冲中的下一条；发送阻塞或无完整请求时停止。 */
+        for (;;) {
+            size_t before = client->in_len;
+
+            client_process(mgmt, client);
+            if (client_flush(client) != 0 || client->out_len > 0U || client->closing ||
+                client->in_len == before) {
+                break;
+            }
         }
-        /* 已发完时再处理缓冲中的下一个请求（流水线请求）。 */
-        client_process(mgmt, client);
-        if (client_flush(client) != 0 || (client->closing && client->out_len == 0U) ||
-            now - client->last_ms > DP_MGMT_CLIENT_IDLE_MS) {
+        if (client->fd >= 0 &&
+            (client_flush(client) != 0 || (client->out_len == 0U && (client->closing || client->eof)) ||
+             now - client->last_ms > DP_MGMT_CLIENT_IDLE_MS)) {
             client_reset(client);
         }
     }

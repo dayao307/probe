@@ -335,6 +335,27 @@ static void test_socket_commands(void **state)
     assert_true(dp_mgmt_stop_requested(&g_fx->mgmt));
     (void)close(fd);
 
+    /* 半关闭：一次发出多条请求后关闭写端，全部请求仍得到响应。 */
+    fd = connect_client(g_fx->sock);
+    assert_true(fd >= 0);
+    assert_int_equal(send(fd, "ping\nversion\nconfig show\nping\n", 30U, MSG_NOSIGNAL), 30);
+    assert_int_equal(shutdown(fd, SHUT_WR), 0);
+    (void)pump(fd, buf, sizeof(buf), 5U);
+    assert_non_null(strstr(buf, "\"pong\":true"));
+    assert_non_null(strstr(buf, "\"config_slots\""));
+    assert_non_null(strstr(buf, "\"switches\""));
+    assert_ptr_not_equal(strstr(buf, "\"pong\""), strrchr(buf, '{') + 7);
+    {
+        uint32_t lines = 0U;
+        const char *p;
+
+        for (p = buf; *p != '\0'; p++) {
+            lines += *p == '\n' ? 1U : 0U;
+        }
+        assert_int_equal(lines, 4U);
+    }
+    (void)close(fd);
+
     /* 无法定界的请求：回错误后关闭连接。 */
     fd = connect_client(g_fx->sock);
     assert_true(fd >= 0);

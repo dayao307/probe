@@ -154,6 +154,8 @@ struct dp_mgmt_params {
 struct dp_mgmt_client {
     int fd;
     bool closing;
+    /* 对端已半关闭写端：处理完缓冲中的请求后关闭 / Peer shut down writing; close after draining. */
+    bool eof;
     char *in;
     size_t in_len;
     char *out;
