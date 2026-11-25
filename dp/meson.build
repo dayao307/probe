@@ -28,6 +28,9 @@ executable(
 
 interface_sources = files(
   'core/config.c',
+  'core/dp_cfgsw.c',
+  'core/dp_mgmt.c',
+  'core/dp_mgmt_proto.c',
   'core/detect_buf.c',
   'core/dp_conf.c',
   'core/dp_eal.c',

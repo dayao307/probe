@@ -1,0 +1,4 @@
+config load 58
+runtime.flow_timeout_s = 600
+runtime.max_event_tlvs = 128
+ping

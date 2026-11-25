@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "dp_cfgsw.h"
 #include "dp_stage.h"
 
 #define DP_CONF_MAX_FILE_BYTES (DP_CONF_MAX_LINES * DP_CONF_MAX_LINE)
@@ -94,6 +95,19 @@ static int copy_text(char *out, size_t capacity, const char *text)
     }
     memcpy(out, text, length + 1U);
     return 0;
+}
+
+/* 可选绝对路径：空串表示关闭该功能。 */
+static int copy_optional_path(char *out, size_t capacity, const char *text)
+{
+    if (*text == '\0') {
+        out[0] = '\0';
+        return 0;
+    }
+    if (text[0] != '/') {
+        return -1;
+    }
+    return copy_text(out, capacity, text);
 }
 
 static bool valid_prefix(const char *text)
@@ -263,6 +277,9 @@ void dp_conf_defaults(struct dp_conf *conf)
     conf->mbufs = 2U * 1024U * 1024U - 1U;
     conf->mbuf_cache = 256U;
     conf->offline_idle_ms = 200U;
+    conf->stats_interval_ms = 1000U;
+    conf->cfg_wait_ms = 1000U;
+    dp_cfgsw_defaults(&conf->runtime);
 }
 
 static int apply_port_key(struct dp_conf *conf, const char *key, const char *value,
@@ -382,6 +399,19 @@ static int apply_key(struct dp_conf *conf, const char *key, const char *value,
         rc = parse_u32(value, 3600U * 1000U, &conf->offline_idle_ms);
     } else if (strcmp(key, "run.duration_s") == 0) {
         rc = parse_u32(value, 365U * 24U * 3600U, &conf->duration_s);
+    } else if (strcmp(key, "run.ctl_socket") == 0) {
+        rc = copy_optional_path(conf->ctl_socket, sizeof(conf->ctl_socket), value);
+    } else if (strcmp(key, "run.stats_shm") == 0) {
+        rc = copy_optional_path(conf->stats_shm, sizeof(conf->stats_shm), value);
+    } else if (strcmp(key, "run.stats_interval_ms") == 0) {
+        rc = parse_u32(value, 60000U, &conf->stats_interval_ms);
+    } else if (strcmp(key, "run.cfg_wait_ms") == 0) {
+        rc = parse_u32(value, 10000U, &conf->cfg_wait_ms);
+    } else if (strncmp(key, "runtime.", 8U) == 0) {
+        rc = dp_cfgsw_apply_kv(&conf->runtime, key, value);
+        if (rc == -2) {
+            return conf_fail(err, "未知配置项 %s", key);
+        }
     } else {
         return conf_fail(err, "未知配置项 %s", key);
     }
@@ -498,6 +528,12 @@ int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err)
     }
     if (conf->no_huge && conf->memory_mb == 0U) {
         return conf_fail(err, "eal.no_huge=1 时必须设置 eal.memory_mb");
+    }
+    if (conf->stats_interval_ms < 100U) {
+        return conf_fail(err, "run.stats_interval_ms 必须在 100~60000");
+    }
+    if (!dp_config_valid(&conf->runtime)) {
+        return conf_fail(err, "runtime.* 配置无效");
     }
     return 0;
 }

@@ -527,11 +527,13 @@ int dp_pipe_core_main(void *arg)
     }
     pipeline = core->pipeline;
     rte_rcu_qsbr_thread_online(pipeline->qsbr, core->qsbr_id);
+    dp_cfgsw_reader_online(&core->rt);
     last_activity = rte_rdtsc();
     for (;;) {
         uint32_t received = dp_pipe_core_poll_once(core);
 
         rte_rcu_qsbr_quiescent(pipeline->qsbr, core->qsbr_id);
+        dp_cfgsw_reader_round(&core->rt);
         if (core->has_reclaim && dp_reclaim_pending(&core->reclaim) > 0U) {
             (void)dp_reclaim_poll(&core->reclaim, DP_PIPE_RECLAIM_POLL_MAX);
         }
@@ -552,6 +554,7 @@ int dp_pipe_core_main(void *arg)
             }
         }
     }
+    dp_cfgsw_reader_offline(&core->rt);
     rte_rcu_qsbr_thread_offline(pipeline->qsbr, core->qsbr_id);
     atomic_store_explicit(&core->finished, true, memory_order_release);
     return 0;

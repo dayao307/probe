@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "config.h"
+
 #define DP_CONF_MIN_BURST 4U
 #define DP_CONF_MAX_LINE 512U
 #define DP_CONF_MAX_LINES 1024U
@@ -19,6 +21,8 @@
 #define DP_CONF_MAX_INSTANCES 4U
 #define DP_CONF_MAX_NUMA 8U
 #define DP_CONF_PATH_MAX 256U
+/* sockaddr_un.sun_path 为 108 字节 / sockaddr_un.sun_path is 108 bytes. */
+#define DP_CONF_SOCK_PATH_MAX 108U
 #define DP_CONF_NAME_MAX 64U
 #define DP_CONF_ERR_MAX 160U
 #define DP_CONF_MAX_FRAME_LEN 9600U
@@ -83,6 +87,17 @@ struct dp_conf {
     uint16_t mbuf_cache;
     uint32_t offline_idle_ms;
     uint32_t duration_s;
+    /* T20 第 3 部分：管理线程 / Part 3: management thread. */
+    /* Unix Socket 控制协议路径，空表示关闭 / Control socket path; empty disables it. */
+    char ctl_socket[DP_CONF_SOCK_PATH_MAX];
+    /* 统计共享内存文件路径，空表示关闭 / Stats shared-memory file; empty disables it. */
+    char stats_shm[DP_CONF_PATH_MAX];
+    /* 统计汇总与心跳周期 / Stats aggregation and heartbeat period. */
+    uint32_t stats_interval_ms;
+    /* 配置切换等待宽限期的上限 / Max wait for the grace period of a config switch. */
+    uint32_t cfg_wait_ms;
+    /* 可热切换的运行期配置（runtime.* 键）/ Hot-swappable runtime config (runtime.* keys). */
+    struct dp_config runtime;
 };
 
 struct dp_conf_error {

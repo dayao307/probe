@@ -345,6 +345,11 @@ fuzzer_check() {
     cp tests/fuzz/corpus-conf/* "$conf_corpus_dir/" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-conf-libfuzzer" \
         build/fuzz/tests/fuzz/fuzz-conf -runs=1000 "$conf_corpus_dir" || fuzz_status=1
+    local mgmt_corpus_dir="build/fuzz/corpus-mgmt-ci-$(date +%s)"
+    mkdir -p "$mgmt_corpus_dir"
+    cp tests/fuzz/corpus-mgmt/* "$mgmt_corpus_dir/" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-mgmt-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-mgmt -runs=1000 "$mgmt_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
