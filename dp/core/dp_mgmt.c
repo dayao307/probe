@@ -119,6 +119,7 @@ static int prepare_socket_path(const char *path, char *error, size_t capacity)
     }
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
+    int saved;
         mgmt_error(error, capacity, "socket", path);
         return -1;
     }
@@ -126,9 +127,11 @@ static int prepare_socket_path(const char *path, char *error, size_t capacity)
     addr.sun_family = AF_UNIX;
     memcpy(addr.sun_path, path, strlen(path) + 1U);
     rc = connect(fd, (const struct sockaddr *)&addr, sizeof(addr));
+    saved = errno;
     (void)close(fd);
-    if (rc == 0) {
-        errno = EADDRINUSE;
+    /* 只有 ECONNREFUSED 表示无人监听；其他错误（如数据报套接字 EPROTOTYPE）视为占用。 */
+    if (rc == 0 || saved != ECONNREFUSED) {
+        errno = rc == 0 ? EADDRINUSE : saved;
         mgmt_error(error, capacity, "control socket in use by a live instance", path);
         return -1;
     }
