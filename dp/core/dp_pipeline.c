@@ -573,6 +573,26 @@ bool dp_pipeline_finished(const struct dp_pipeline *pipeline)
     return true;
 }
 
+static bool ring_pressured(const struct dp_pipe_ring *link)
+{
+    const struct rte_ring *ring = link->ring;
+    unsigned int attempt;
+
+    for (attempt = 0U; attempt < 3U; attempt++) {
+        uint32_t cons = rte_atomic_load_explicit(&ring->cons.tail, rte_memory_order_acquire);
+        uint32_t prod = rte_atomic_load_explicit(&ring->prod.tail, rte_memory_order_acquire);
+        uint32_t used = prod - cons;
+
+        /* 确认生产者读数两侧的消费位置一致 / Bracket the producer sample with consumer reads. */
+        rte_atomic_thread_fence(rte_memory_order_acquire);
+        if (cons == rte_atomic_load_explicit(&ring->cons.tail, rte_memory_order_relaxed) &&
+            used <= link->capacity) {
+            return used >= link->high;
+        }
+    }
+    return false;
+}
+
 uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline)
 {
     uint32_t pressured = 0U;
@@ -584,7 +604,7 @@ uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline)
         for (r = 0U; r < pipeline->link_rings[t]; r++) {
             const struct dp_pipe_ring *ring = &pipeline->links[t][r];
 
-            if (rte_ring_count(ring->ring) >= ring->high) {
+            if (ring_pressured(ring)) {
                 pressured++;
             }
         }

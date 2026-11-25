@@ -290,6 +290,30 @@ static void test_ring_full_drop(void **state)
     assert_int_equal(rte_mempool_avail_count(g_pool), TEST_POOL_SIZE);
 }
 
+static void test_pressure_tail_samples(void **state)
+{
+    struct rte_ring ring = {.mask = 127U, .capacity = 64U};
+    struct dp_pipe_ring link = {.ring = &ring, .capacity = 64U, .high = 48U};
+
+    (void)state;
+    memset(&g_pipeline, 0, sizeof(g_pipeline));
+    g_pipeline.links[0] = &link;
+    g_pipeline.link_rings[0] = 1U;
+
+    /* 旧生产位置 + 新消费位置 / Stale producer paired with a newer consumer. */
+    rte_atomic_store_explicit(&ring.prod.tail, 100U, rte_memory_order_relaxed);
+    rte_atomic_store_explicit(&ring.cons.tail, 101U, rte_memory_order_relaxed);
+    assert_int_equal(dp_pipeline_pressure(&g_pipeline), 0U);
+
+    /* 32 位序号回绕时，合法的差值仍然触发高水位 / A valid count survives index wrap. */
+    rte_atomic_store_explicit(&ring.prod.tail, 32U, rte_memory_order_relaxed);
+    rte_atomic_store_explicit(&ring.cons.tail, UINT32_MAX - 15U, rte_memory_order_relaxed);
+    assert_int_equal(dp_pipeline_pressure(&g_pipeline), 1U);
+    rte_atomic_store_explicit(&ring.prod.tail, 31U, rte_memory_order_relaxed);
+    assert_int_equal(dp_pipeline_pressure(&g_pipeline), 0U);
+    memset(&g_pipeline, 0, sizeof(g_pipeline));
+}
+
 /* WAIT 策略：消费者不动时等待 wait_tsc 后仍丢弃，不会无限阻塞。 */
 static void test_ring_full_wait_timeout(void **state)
 {
@@ -573,9 +597,10 @@ static void test_pipeline3_qsbr_stress(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_init_rejects),       cmocka_unit_test(test_pipeline2_dispatch),
-        cmocka_unit_test(test_ring_full_drop),     cmocka_unit_test(test_ring_full_wait_timeout),
-        cmocka_unit_test(test_pipeline3_inflight), cmocka_unit_test(test_pipeline3_qsbr_stress),
+        cmocka_unit_test(test_init_rejects),          cmocka_unit_test(test_pipeline2_dispatch),
+        cmocka_unit_test(test_ring_full_drop),        cmocka_unit_test(test_ring_full_wait_timeout),
+        cmocka_unit_test(test_pressure_tail_samples), cmocka_unit_test(test_pipeline3_inflight),
+        cmocka_unit_test(test_pipeline3_qsbr_stress),
     };
 
     return cmocka_run_group_tests(tests, setup, teardown);

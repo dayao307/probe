@@ -249,8 +249,8 @@ int dp_pipe_core_main(void *arg);
 /* 全部核已退出 / True when every core has exited. */
 bool dp_pipeline_finished(const struct dp_pipeline *pipeline);
 /*
- * 管理线程可随时调用：当前占用 ≥ 高水位的 ring 数。
- * Callable from the management thread at any time: rings at or above the high watermark.
+ * 管理线程可随时调用：仅统计采样有效且占用 ≥ 高水位的 ring。
+ * Callable from management at any time: count rings with a valid sample at or above high water.
  */
 uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline);
 /* 汇总全部核与 ring 的计数 / Sum counters over every core and ring. */
