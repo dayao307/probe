@@ -107,6 +107,7 @@ static int prepare_socket_path(const char *path, char *error, size_t capacity)
 {
     struct sockaddr_un addr;
     struct stat st;
+    int saved;
     int fd;
     int rc;
 
@@ -120,7 +121,6 @@ static int prepare_socket_path(const char *path, char *error, size_t capacity)
     }
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
-    int saved;
         mgmt_error(error, capacity, "socket", path);
         return -1;
     }
@@ -710,9 +710,9 @@ static void serve(struct dp_mgmt *mgmt, int timeout_ms)
                 break;
             }
         }
-        if (client->fd >= 0 &&
-            (client_flush(client) != 0 || (client->out_len == 0U && (client->closing || client->eof)) ||
-             now - client->last_ms > DP_MGMT_CLIENT_IDLE_MS)) {
+        if (client->fd >= 0 && (client_flush(client) != 0 ||
+                                (client->out_len == 0U && (client->closing || client->eof)) ||
+                                now - client->last_ms > DP_MGMT_CLIENT_IDLE_MS)) {
             client_reset(client);
         }
     }
