@@ -472,6 +472,15 @@ static void test_shm_file_and_cleanup(void **state)
     assert_int_equal(stat(g_fx->shm, &st), 0);
     assert_int_equal(st.st_size, 4);
     (void)unlink(g_fx->shm);
+    /* 首次发布前退出遗留的空文件可被替换；FIFO 被拒绝且不阻塞。 */
+    fd = open(g_fx->shm, O_CREAT | O_WRONLY, 0600);
+    (void)close(fd);
+    assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), 0);
+    dp_mgmt_close(second);
+    assert_int_equal(mkfifo(g_fx->shm, 0600), 0);
+    assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), -1);
+    assert_non_null(strstr(error, "non-snapshot"));
+    (void)unlink(g_fx->shm);
     assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), 0);
     second->stats_shm[0] = '\0';
     dp_mgmt_close(second);

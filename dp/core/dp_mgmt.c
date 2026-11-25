@@ -192,10 +192,12 @@ static bool stale_snapshot(const char *path)
     if (fd < 0) {
         return false;
     }
+    /* 首次发布前退出会留下空文件或全零文件，也视为遗留快照。 */
     ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-         st.st_size == (off_t)sizeof(struct dp_mgmt_shm) &&
-         pread(fd, &magic, sizeof(magic), (off_t)sizeof(uint64_t)) == (ssize_t)sizeof(magic) &&
-         magic == DP_MGMT_SNAP_MAGIC;
+         (st.st_size == 0 ||
+          (st.st_size == (off_t)sizeof(struct dp_mgmt_shm) &&
+           pread(fd, &magic, sizeof(magic), (off_t)sizeof(uint64_t)) == (ssize_t)sizeof(magic) &&
+           (magic == DP_MGMT_SNAP_MAGIC || magic == 0U)));
     (void)close(fd);
     return ok;
 }
