@@ -142,6 +142,14 @@ static void test_conf_read_file_defers_validation(void **state)
     assert_int_equal(conf.burst, 16);
     assert_int_not_equal(dp_conf_read_file(&conf, "/nonexistent/probe.conf", &err), 0);
     (void)unlink(path);
+
+    /* 可选路径键空值表示关闭；其他键空值仍报错。 */
+    snprintf(conf.ctl_socket, sizeof(conf.ctl_socket), "/run/x.sock");
+    assert_int_equal(dp_conf_apply_line(&conf, "run.ctl_socket =", 16U, &err), 0);
+    assert_int_equal(dp_conf_apply_line(&conf, "run.stats_shm=", 14U, &err), 0);
+    assert_int_equal(conf.ctl_socket[0], '\0');
+    assert_int_equal(conf.stats_shm[0], '\0');
+    assert_int_not_equal(dp_conf_apply_line(&conf, "dataplane.burst =", 17U, &err), 0);
 }
 
 static void test_lcore_list_capacity(void **state)

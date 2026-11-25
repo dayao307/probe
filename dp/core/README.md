@@ -1,4 +1,4 @@
-# dp/core — 数据面核心（T20 第 1~2 部分）
+# dp/core — 数据面核心（T20 第 1~3 部分）
 
 本目录同时包含 T11 的公共接口最小实现（`config.c`、`flow.c`、`stats.c` 等）与 T20 新增的
 数据面骨架。本 README 只描述 T20 部分。
@@ -55,6 +55,54 @@
 - **mbuf 核算**：启动时要求 `port.mbufs ≥ ring 总槽位 + RX 描述符 + 各核缓存与批量`，否则拒绝启动，避免 ring 填满后 mbuf 池耗尽导致静默丢包。按最大帧多段 mbuf（9600 B MTU 约 5 段）计算的预算不足时只打印 warning 不拒绝（否则默认 pipeline3 配置无法启动）；持续 Jumbo 流量填满 ring 时的 mbuf 耗尽体现在端口 `rx_nombuf`。
 - **汇总 JSON**：pipeline 模式额外输出 `pipeline` 对象：`tiers`、`rings`、`ring_size`、`high_watermark`、`policy`、`rx_packets`、`enqueued`、`ring_full`、`high_events`、`max_used`、`wait_spins`、`flow_closed`、`reclaim_deferred`、`reclaim_done`、`dispatch`（末级每核包数）。
 
+### RCU 配置切换（第 3 部分）
+
+`dp_cfgsw.{h,c}`：运行期可热切换的参数复用 T11 公共 `struct dp_config`（`flow_timeout_seconds`、
+`max_parse_bytes`、`max_event_tlvs`、`flags`），通过 `struct dp_config_store` 的原子指针发布。
+
+- 固定 `DP_CFGSW_SLOTS = 4` 个缓存行对齐槽，切换不做动态分配；管理线程把候选解析到栈上副本 →
+  `dp_config_valid()` 校验 → 复制进空闲槽并分配版本号（回绕跳过 0）→ `dp_config_publish()`（acq_rel）。
+- 旧槽进入 RETIRED 并记录 `rte_rcu_qsbr_start()` 令牌；`cfg_wait_ms` 内等待宽限期，超时返回
+  `ok_pending`，之后每个管理 tick `dp_cfgsw_poll()` 非阻塞回收。槽全部处于宽限期时返回 `busy`，当前配置不变。
+- 任何失败（语法、非热切换键、校验、`busy`）都不发布，旧版本继续生效并计入 `failures`。
+- 读者 `struct dp_cfgsw_reader`：Worker 每轮轮询末尾 `dp_cfgsw_reader_round()`：心跳 +1（relaxed 原子）→
+  报告静默点 → acquire 读当前配置 → 记录 `version_seen`。本轮处理期间持有的配置指针在下一个静默点之前不会被回收。
+  RTC 使用独立 QSBR（`probe_rtc_qsbr`，每 Worker 一个 id）；pipeline 复用 `dp_pipeline` 的 QSBR，
+  pipeline 核已在每轮报告静默点，读者只读配置与记心跳。该路径每轮（≤ 1 个 burst）一次，不进入逐包快速路径。
+- 热切换文本格式：`key = value` 行，只接受 `runtime.*` 键；同样的键可写在启动配置中作为初始值。
+
+### 管理线程（第 3 部分）
+
+主 lcore 的管理循环每 `PROBE_DP_MGMT_TICK_MS`（10 ms）调用一次 `dp_mgmt_tick()`（`dp_mgmt.{h,c}`）：
+
+1. 非阻塞 `accept`/`recv`/`send` 服务 Unix Socket 客户端（`AF_UNIX` + `SOCK_STREAM`，权限 0600，最多
+   `DP_MGMT_MAX_CLIENTS = 8` 个，超出回错误后关闭）。启动时若路径上有活实例监听则拒绝启动；残留的套接字文件被替换；
+   非套接字文件拒绝覆盖。
+2. `dp_cfgsw_poll()` 回收宽限期已过的配置槽。
+3. 每 `run.stats_interval_ms` 汇总一次：逐核读取 `struct dp_stats` 原子计数与读者心跳/版本，读端口
+   `rte_eth_stats`，写入 `struct dp_mgmt_snapshot`；若配置了 `run.stats_shm`，以 seqlock（奇数 = 写入中，
+   release/acquire 栅栏）写入 mmap 文件（`O_NOFOLLOW`、0600），供 CLI/采集器无锁读取（`dp_mgmt_shm_read`）。
+4. 管理心跳 `heartbeat` 每次汇总 +1；Worker 心跳超过 `DP_MGMT_STALL_MS = 2000` 未变化且未退出判为 `stalled`。
+5. `stop` 命令置位后主循环与 SIGINT/SIGTERM、`run.duration_s`、Worker 全部完成同样走优雅退出；
+   退出时写最终快照（`state = stopping`）并删除套接字与快照文件。
+
+协议（`dp_mgmt_proto.{h,c}`，版本 1）：请求为一行命令（≤ `DP_MGMT_MAX_LINE = 256` B，`\n` 结尾，容忍 `\r\n`），
+响应为一行 JSON（≤ `DP_MGMT_MAX_RESPONSE = 32 KiB`，超出改为 `response too large` 错误）。
+每个连接固定 64 KiB+256 B 接收缓冲，同一连接可流水线发送多条请求。
+
+| 命令 | 响应要点 |
+|------|---------|
+| `ping` | `pong`、管理心跳 |
+| `version` | 程序/协议/快照布局版本、各类上限 |
+| `status` | `state`、实例、PID、模式、uptime、`config_version`、`min_config_version`（各核已生效版本的最小值）、核数、已退出核、卡死核、待回收配置数 |
+| `stats` | 汇总计数与 `ports[]`、`cores[]`（lcore、角色、配置版本、心跳、包/丢包/ring 满、finished/stalled） |
+| `config show` | 当前热切换参数与切换/失败次数 |
+| `config load <N>` | 其后紧跟恰好 N 字节（≤ 64 KiB）配置文本；`status` 为 `ok`/`ok_pending`/`invalid`/`busy`，失败带 `error` 且 `version` 为仍在生效的旧版本 |
+| `stop` | 请求优雅退出 |
+
+错误处理：未知命令、空行 → `{"ok":false,"error":...}`，连接保持；行超长、含 NUL、`config load` 长度非法或超限
+→ 返回错误后关闭连接（无法再定界）。
+
 ### dp_stage_run_rtc 快速路径
 
 原实现每一轮都扫描整批并按目标阶段重新分组，线性流水线下也付出逐包状态开销。现在分三层：
@@ -76,6 +124,11 @@
 - 网卡不支持 RSS（如 `net_pcap`）时只允许单队列，多核分发交给 pipeline2 软件对称哈希（第 2 部分）。
 - 软件时间戳按 burst 取一次 TSC（hns3 无硬件 RX 时间戳，T02 记录），纳秒换算由 `pkt_tsc_to_ns` 完成。
 - 主 lcore 只做管理，不承担 Worker；`eal.lcores` 中不得包含 `eal.main_lcore`。
+- 管理协议采用有界文本行 + JSON 响应，而非实现方案草图中的 protobuf：本地套接字只服务同机 CLI/Agent，
+  避免为数据面引入 protobuf-c 依赖；`version` 命令带协议版本号，后续如需二进制编码可按版本协商。
+- 统计快照走 mmap 文件 + seqlock：读者不加锁、不阻塞管理线程；快照每字为 `_Atomic uint64_t`，
+  不依赖 x86 强内存序（鲲鹏原生测试覆盖）。
+- 配置旧版本延迟到所有读者经过静默点才清零复用；RTC 用独立 QSBR，避免与 pipeline 的会话回收互相阻塞。
 
 ## 配置项
 
@@ -92,6 +145,10 @@
 | `port.N.pci` / `port.N.pcap` | — | N ∈ {0,1}，同一实例不得混用；PCI 短地址 `bb:dd.f` 自动补全为 `0000:bb:dd.f` |
 | `port.mtu` / `port.rx_desc` / `port.mbufs` / `port.mbuf_cache` | 9600 / 4096 / 2097151 / 256 | 端口与 mbuf 池 |
 | `run.offline_idle_ms` / `run.duration_s` | 200 / 0 | 离线空闲退出、最长运行时间（0 不限） |
+| `run.ctl_socket` | 空（不开） | 管理 Unix Socket 路径（≤ 107 B） |
+| `run.stats_shm` | 空（不开） | 统计快照 mmap 文件路径 |
+| `run.stats_interval_ms` / `run.cfg_wait_ms` | 1000 / 1000 | 统计汇总周期（≥ 100）、配置切换同步等待宽限期上限 |
+| `runtime.flow_timeout_s` / `runtime.max_parse_bytes` / `runtime.max_event_tlvs` / `runtime.flags` | 300 / 65536 / 64 / 0 | 可热切换参数（`config load` 只接受这些键），范围同 `dp_config_valid()` |
 
 ## 需求对照
 
@@ -107,13 +164,22 @@
 | DP-IN-07 / 实现方案 3.1 会话同核 | 软件对称哈希 + 级间固定映射，同一会话双向同会话核、同检测核 |
 | DP-REL-04 背压可观测 | `ring_full`、`high_events`、`max_used`、`dp_pipeline_pressure()`；ring 满不阻塞上游 |
 | 实现方案 3.1 会话生命周期 | 在途计数 + QSBR 延迟回收（`dp_flow_retire`），多核压力单测验证无释放后使用 |
-| DP-IF-01~04 | 第 3 部分（RCU 切换、管理线程）与第 4 部分（probe-cli） |
+| DP-IF-01 配置下发 / DP-REL-06 热更新 | `config load` → 校验 → RCU 发布；失败保持旧版本并返回错误；`min_config_version` 可确认全部核已切换 |
+| DP-IF-02 状态与统计上报 | `status`/`stats` 命令与 mmap seqlock 快照（每核、每端口），周期 `run.stats_interval_ms` |
+| 实现方案 管理线程（心跳） | 管理心跳 + 每 Worker 心跳，2 s 无变化判 `stalled` |
+| DP-IF-03/04 | 第 4 部分（probe-cli、过载状态机） |
 
 ## 测试
 
 - cmocka：`test_dp_conf`、`test_dp_eal_lcore`、`test_dp_rtc`、`test_dp_stage_fastpath`（及 T11 的 `test_stage`）；第 2 部分新增 `test_dp_symhash`（IPv4/IPv6/VLAN/分片/非 IP 对称性与截断）、`test_dp_reclaim`（宽限期、队列满、`dp_flow_retire`）、`test_dp_pipeline`（参数校验、pipeline2 分发同核保序、DROP/WAIT ring 满、pipeline3 在途计数与关闭会话丢包、4 lcore 多核 QSBR 压力：会话核持续创建/关闭会话，检测核经 `pkt_meta.flow` 与共享会话表读取，回收回调写 DEAD 魔数，要求 0 次释放后使用；去掉宽限期检查的变异版本会被该用例检出）。
-- libFuzzer：`fuzz-conf`（配置文本 → 校验 → EAL 参数 / lcore 规划），种子 `tests/fuzz/corpus-conf/`。
-- net_pcap 端到端：`tests/netpcap/run.py`，对 `tests/pcap` 全部样本比对包数、字节、CRC32C 摘要与端口计数，另含双口同源、Jumbo 多段两项；三模式一致性：生成的 257 会话双向样本、Jumbo 样本与前 8 个 PCAP 分别以 rtc / pipeline2（1 RX + 2 Worker）/ pipeline3（1 RX + 2 会话 + 2 检测）运行，ring 只有 64 项以制造背压，要求 `packets/bytes/segments/digest` 完全一致、`ring_full=0`、多会话样本分发到全部末级核。pipeline2/3 分别需要 4/6 个 CPU，不足时 SKIP。
+- 第 3 部分新增 `test_dp_cfgsw`（热切换文本解析与边界、失败回滚、版本回绕、宽限期内旧版本保持可读、槽耗尽 `busy`、离线读者、
+  3 读者 lcore × 2000 次切换并发：读者在静默点之间反复校验同一快照各字段一致与版本单调，要求 0 次撕裂/释放后使用）、
+  `test_dp_mgmt`（协议帧：分片、流水线、CRLF、超长行、NUL、`config load` 截断/超限；有界 JSON 转义与溢出；
+  seqlock 写线程 × 读线程一致性；真实 Unix Socket 端到端：全部命令、跨核统计聚合、`min_config_version`、卡死判定、
+  客户端上限、0600 权限、活实例冲突、残留套接字替换、非套接字拒绝、关闭清理）。
+- libFuzzer：`fuzz-conf`（配置文本 → 校验 → EAL 参数 / lcore 规划），种子 `tests/fuzz/corpus-conf/`；
+  `fuzz-mgmt`（管理协议帧 → `config load` 载荷解析 → 有界 JSON 响应），种子 `tests/fuzz/corpus-mgmt/`。
+- net_pcap 端到端：`tests/netpcap/run.py`，对 `tests/pcap` 全部样本比对包数、字节、CRC32C 摘要与端口计数，另含双口同源、Jumbo 多段两项；三模式一致性：生成的 257 会话双向样本、Jumbo 样本与前 8 个 PCAP 分别以 rtc / pipeline2（1 RX + 2 Worker）/ pipeline3（1 RX + 2 会话 + 2 检测）运行，ring 只有 64 项以制造背压，要求 `packets/bytes/segments/digest` 完全一致、`ring_full=0`、多会话样本分发到全部末级核。pipeline2/3 分别需要 4/6 个 CPU，不足时 SKIP。第 3 部分新增“管理协议热切换”（rtc、pipeline2）：运行中先发非法配置确认被拒且版本不变，再发合法配置，轮询 `status` 直到 `min_config_version = 2`，最后 `stop` 退出并核对摘要包数/摘要值、`config_version`、`config_failures` 与套接字/快照文件已删除。
 - 微基准：`build/native/tests/bench/bench-rtc`，基线与 RTC 按 burst 交替执行、只计处理段周期，9 轮取开销中位数，输出 ns/包，> 3% 判失败（x86 VM 实测约 0%~1.2%，鲲鹏 64 B 约 1.9%~2.9%，距门限余量较小）。计时用 `rte_rdtsc_precise`；环境变量 `PROBE_BENCH_LCORE` 可指定运行核（默认 lcore 0）。
 - pipeline 微基准：`build/native/tests/bench/bench-pipeline [门限 ns]`，单核内交替执行 RTC、pipeline2（RX 分发 + 一跳 ring）、pipeline3（再加一跳会话级），输出各模式 ns/包与每跳开销中位数，每跳 ≥ 20 ns/包判失败。x86 VM 实测每跳约 4~5 ns/包（64 B 时约为 RTC 的 20%~25%，1500 B 时约 2%）；鲲鹏 920 实测每跳约 11~15 ns/包（64 B 约 28%~36%，1500 B 约 5%~7%），距 20 ns 门限余量约 25%。该基准不含跨核缓存迁移，跨核吞吐需在鲲鹏多核实测。
 
@@ -123,15 +189,20 @@
 - 高水位只记事件与实时压力，降级动作（采样、跳过检测）属第 4 部分过载状态机。
 - 回收队列容量固定 1024 项/会话核，满时 `dp_flow_retire` 返回 `QUEUE_FULL`，会话保持打开待下次老化重试。
 - `pipeline` 汇总的 `dispatch` 只统计末级计数阶段；会话级暂无业务阶段。
-- 无管理线程/Unix Socket/心跳、无 RCU 配置热切换、无过载状态机（第 3、4 部分）。
+- 无过载状态机与 probe-cli（第 4 部分）；`stalled` 只上报不自动处置。
+- 热切换参数目前只有 `struct dp_config` 的 4 个字段，尚无业务阶段读取它们（T21/T22 解析与会话老化接入时使用 `dp_cfgsw_reader.config`）；
+  规则/特征库热更新不在本任务。
+- 管理套接字仅靠文件权限 0600 做访问控制，未校验对端 uid（`SO_PEERCRED`）。
+- 统计快照只覆盖 `dp_stats` 的 5 个计数与端口 5 个计数；pipeline 级间水位等细项仍只在退出摘要中。
 - 计数阶段是占位业务阶段，后续由 T21 起的会话/解析阶段替换或串接。
 - 真实 hns3 双口 RSS/RETA 只在 T02 记录的能力上做了规划单测，需在鲲鹏网卡上做一次上线验证。
 
 ## 进度
 
 - 已完成：配置、EAL/NUMA 实例、lcore 角色、端口配置、net_pcap、RTC 调度与快速路径（第 1 部分）；pipeline2/3、级间 ring、水位与 ring 满策略、软件对称哈希、在途计数、QSBR 延迟回收、三模式一致性回归、pipeline 微基准（第 2 部分）。
-- 未完成：RCU 配置热切换、管理线程/Unix Socket、统计汇总、心跳（第 3 部分）；过载状态机、probe-cli（第 4 部分）。
-- 下一步：T20 第 3 部分（RCU 配置切换与管理线程）。
+- 已完成（第 3 部分）：RCU 配置热切换（固定槽 + QSBR 宽限期，失败回滚）、管理线程与 Unix Socket 协议、统计汇总与 mmap seqlock 快照、管理/Worker 心跳与卡死检测。
+- 未完成：过载状态机、probe-cli（第 4 部分）。
+- 下一步：T20 第 4 部分（过载检测与降级、probe-cli）。
 
 ## 新增依赖
 

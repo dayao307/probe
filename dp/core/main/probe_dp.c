@@ -3,7 +3,8 @@
 #endif
 
 /*
- * probe-dp：T20 数据面主程序（EAL/NUMA 实例、端口接入、lcore 角色、RTC 与 pipeline2/3 调度）。
+ * probe-dp：T20 数据面主程序（EAL/NUMA 实例、端口接入、lcore 角色、RTC 与 pipeline2/3 调度、
+ * 管理线程：Unix Socket 控制协议、RCU 配置切换、统计汇总与心跳）。
  * 用法：probe-dp -c <配置文件> [-s key=value]...
  * 退出时在标准输出打印一行 JSON 汇总，供 CI 与 PCAP 回归比对。
  */
@@ -20,11 +21,15 @@
 #include <rte_ethdev.h>
 #include <rte_launch.h>
 #include <rte_lcore.h>
+#include <rte_malloc.h>
 #include <rte_mbuf.h>
+#include <rte_rcu_qsbr.h>
 
+#include "dp_cfgsw.h"
 #include "dp_conf.h"
 #include "dp_eal.h"
 #include "dp_lcore.h"
+#include "dp_mgmt.h"
 #include "dp_pipeline.h"
 #include "dp_port.h"
 #include "dp_rtc.h"
@@ -32,7 +37,7 @@
 #include "pkt_meta.h"
 
 #define PROBE_DP_MAX_OVERRIDES 32
-#define PROBE_DP_MGMT_TICK_US 10000U
+#define PROBE_DP_MGMT_TICK_MS 10
 /* 以太网头 + FCS + 两层 VLAN / Ethernet header + FCS + two VLAN tags. */
 #define PROBE_DP_L2_OVERHEAD 26U
 
@@ -44,6 +49,11 @@ static struct dp_rtc_worker g_workers[DP_CONF_MAX_LCORES];
 static struct dp_port_info g_ports[DP_CONF_MAX_PORTS];
 static struct dp_pipeline g_pipeline;
 static bool g_pipeline_ready;
+static uint16_t g_port_ids[DP_CONF_MAX_PORTS];
+static struct dp_cfgsw g_cfgsw;
+static struct dp_mgmt g_mgmt;
+static bool g_mgmt_ready;
+static struct rte_rcu_qsbr *g_rtc_qsbr;
 
 static const struct dp_stage g_rtc_stages[] = {
     {.name = "count", .process = dp_count_stage_process, .flags = 0U},
@@ -161,6 +171,21 @@ static void print_pipeline(const struct dp_pipeline_totals *totals)
     printf("]}");
 }
 
+/* 各核退出前最后采用的配置版本的最小/最大值。 */
+static uint32_t core_version(bool want_max)
+{
+    uint32_t result = want_max ? 0U : UINT32_MAX;
+    uint16_t i;
+
+    for (i = 0U; i < g_mgmt.snap.core_count; i++) {
+        uint32_t version = g_mgmt.snap.cores[i].config_version;
+
+        result = want_max ? (version > result ? version : result)
+                          : (version < result ? version : result);
+    }
+    return g_mgmt.snap.core_count == 0U ? 0U : result;
+}
+
 /* 返回 net_pcap 口的读错误总数：非零表示回放不完整。 */
 static uint64_t print_summary(const char *prefix, bool reta_equal)
 {
@@ -234,6 +259,12 @@ static uint64_t print_summary(const char *prefix, bool reta_equal)
            ",\"stage_errors\":%" PRIu64 ",\"bursts\":%" PRIu64,
            reta_equal ? "true" : "false", packets, bytes, segments, digest, truncated, drops,
            errors, bursts);
+    dp_mgmt_snapshot(&g_mgmt, &g_mgmt.snap);
+    printf(",\"config_version\":%u,\"config_switches\":%" PRIu64 ",\"config_failures\":%" PRIu64
+           ",\"core_config_version_min\":%u,\"core_config_version_max\":%u"
+           ",\"mgmt\":{\"heartbeat\":%" PRIu64 ",\"requests\":%" PRIu64 "}",
+           g_mgmt.snap.config_version, g_mgmt.snap.cfg_switches, g_mgmt.snap.cfg_failures,
+           core_version(false), core_version(true), g_mgmt.heartbeat, g_mgmt.requests);
     if (is_pipeline()) {
         print_pipeline(&totals);
     }
@@ -263,13 +294,85 @@ static void manage_until_stop(void)
     uint64_t deadline = g_conf.duration_s == 0U ? 0U : rte_rdtsc() + hz * g_conf.duration_s;
 
     for (;;) {
-        rte_delay_us_sleep(PROBE_DP_MGMT_TICK_US);
-        if (g_signal != 0 || all_workers_finished() ||
+        dp_mgmt_tick(&g_mgmt, PROBE_DP_MGMT_TICK_MS);
+        if (g_signal != 0 || all_workers_finished() || dp_mgmt_stop_requested(&g_mgmt) ||
             (deadline != 0U && rte_rdtsc() >= deadline)) {
             break;
         }
     }
     atomic_store_explicit(&g_stop, true, memory_order_release);
+}
+
+/* 配置切换与管理线程：在数据面核启动前完成，失败则不启动。 */
+static int setup_mgmt(struct rte_rcu_qsbr *qsbr)
+{
+    struct dp_mgmt_params params;
+    char error[DP_MGMT_ERR_MAX];
+    uint16_t i;
+
+    if (dp_cfgsw_init(&g_cfgsw, qsbr, &g_conf.runtime, error, sizeof(error)) != 0) {
+        fprintf(stderr, "runtime config init failed: %s\n", error);
+        return -1;
+    }
+    memset(&params, 0, sizeof(params));
+    params.instance_id = g_conf.instance_id;
+    params.sched_mode = (uint16_t)g_conf.sched_mode;
+    params.sched_name = dp_sched_mode_name(g_conf.sched_mode);
+    params.ctl_socket = g_conf.ctl_socket;
+    params.stats_shm = g_conf.stats_shm;
+    params.stats_interval_ms = g_conf.stats_interval_ms;
+    params.cfg_wait_ms = g_conf.cfg_wait_ms;
+    params.port_ids = g_port_ids;
+    params.port_count = g_conf.port_count;
+    params.cfgsw = &g_cfgsw;
+    if (dp_mgmt_init(&g_mgmt, &params, error, sizeof(error)) != 0) {
+        fprintf(stderr, "management init failed: %s\n", error);
+        return -1;
+    }
+    g_mgmt_ready = true;
+    for (i = 0U; i < g_plan.slot_count; i++) {
+        const struct dp_lcore_slot *slot = &g_plan.slots[i];
+        int rc;
+
+        if (is_pipeline()) {
+            struct dp_pipe_core *core = &g_pipeline.cores[i];
+
+            dp_cfgsw_reader_attach(&core->rt, &g_cfgsw, NULL, 0U);
+            rc = dp_mgmt_add_core(&g_mgmt, slot->lcore_id, (uint8_t)slot->role, &core->stats,
+                                  &core->rt, &core->finished);
+        } else {
+            struct dp_rtc_worker *worker = &g_workers[i];
+
+            dp_cfgsw_reader_attach(&worker->rt, &g_cfgsw, qsbr, i);
+            rc = dp_mgmt_add_core(&g_mgmt, slot->lcore_id, (uint8_t)slot->role, &worker->stats,
+                                  &worker->rt, &worker->finished);
+        }
+        if (rc != 0) {
+            fprintf(stderr, "management core registration failed\n");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int create_rtc_qsbr(void)
+{
+    size_t size = rte_rcu_qsbr_get_memsize(g_plan.slot_count);
+    uint16_t i;
+
+    g_rtc_qsbr =
+        rte_zmalloc_socket("probe_rtc_qsbr", size, RTE_CACHE_LINE_SIZE, (int)rte_socket_id());
+    if (g_rtc_qsbr == NULL || rte_rcu_qsbr_init(g_rtc_qsbr, g_plan.slot_count) != 0) {
+        fprintf(stderr, "RTC QSBR init failed\n");
+        return -1;
+    }
+    for (i = 0U; i < g_plan.slot_count; i++) {
+        if (rte_rcu_qsbr_thread_register(g_rtc_qsbr, i) != 0) {
+            fprintf(stderr, "RTC QSBR register failed\n");
+            return -1;
+        }
+    }
+    return 0;
 }
 
 static int start_rtc(const uint16_t *port_ids, uint64_t idle_exit_tsc)
@@ -285,6 +388,9 @@ static int start_rtc(const uint16_t *port_ids, uint64_t idle_exit_tsc)
             fprintf(stderr, "worker %u init failed\n", slot->lcore_id);
             return -1;
         }
+    }
+    if (create_rtc_qsbr() != 0 || setup_mgmt(g_rtc_qsbr) != 0) {
+        return -1;
     }
     for (i = 0U; i < g_plan.slot_count; i++) {
         if (rte_eal_remote_launch(dp_rtc_worker_main, &g_workers[i], g_plan.slots[i].lcore_id) !=
@@ -377,6 +483,9 @@ static int start_pipeline(const uint16_t *port_ids, uint64_t idle_exit_tsc)
         return -1;
     }
     g_pipeline_ready = true;
+    if (setup_mgmt(g_pipeline.qsbr) != 0) {
+        return -1;
+    }
     for (i = 0U; i < g_pipeline.core_count; i++) {
         if (rte_eal_remote_launch(dp_pipe_core_main, &g_pipeline.cores[i], lcore_ids[i]) != 0) {
             fprintf(stderr, "lcore %u launch failed\n", lcore_ids[i]);
@@ -449,6 +558,7 @@ static int run(void)
     if (g_conf.ports[0].kind == DP_PORT_PCAP) {
         idle_exit_tsc = rte_get_tsc_hz() / 1000U * g_conf.offline_idle_ms;
     }
+    memcpy(g_port_ids, port_ids, sizeof(g_port_ids));
     atomic_init(&g_stop, false);
     if (is_pipeline()) {
         if (start_pipeline(port_ids, idle_exit_tsc) != 0) {
@@ -460,6 +570,12 @@ static int run(void)
     manage_until_stop();
     rte_eal_mp_wait_lcore();
     pcap_errors = print_summary(prefix, reta_equal);
+    if (g_mgmt_ready) {
+        dp_mgmt_close(&g_mgmt);
+        g_mgmt_ready = false;
+    }
+    rte_free(g_rtc_qsbr);
+    g_rtc_qsbr = NULL;
     if (g_pipeline_ready) {
         dp_pipeline_free(&g_pipeline);
         g_pipeline_ready = false;

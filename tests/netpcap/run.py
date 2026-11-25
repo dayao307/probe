@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CRC32C_POLY = 0x82F63B78
@@ -187,6 +188,115 @@ def check(summary, want, port_count, name, mode="rtc"):
     return True
 
 
+def ctl_request(path, data, deadline):
+    """向管理 Unix Socket 发一条请求并读取一行 JSON 响应。"""
+    import socket
+
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(5)
+                sock.connect(str(path))
+                sock.sendall(data)
+                buf = b""
+                while not buf.endswith(b"\n"):
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                return json.loads(buf.decode())
+        except (FileNotFoundError, ConnectionRefusedError):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
+def control_plane(binary, pcap, workdir, mode, instance):
+    """运行中热切换配置：失败保留旧版本、成功后所有核心切到新版本、stop 命令优雅退出。"""
+    sock = workdir / f"ctl-{mode}.sock"
+    shm = workdir / f"stats-{mode}.shm"
+    conf = workdir / f"probe-ctl-{mode}.conf"
+    lines = [
+        f"instance.id = {instance}",
+        "eal.main_lcore = 0",
+        *MODE_LINES[mode],
+        "eal.no_huge = 1",
+        "eal.in_memory = 1",
+        "eal.memory_mb = 256",
+        "port.mbufs = 8191",
+        "port.rx_desc = 512",
+        "run.offline_idle_ms = 600000",
+        "run.duration_s = 60",
+        f"run.ctl_socket = {sock}",
+        f"run.stats_shm = {shm}",
+        "run.stats_interval_ms = 100",
+        f"port.0.pcap = {pcap}",
+    ]
+    conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    env = dict(os.environ)
+    env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+    proc = subprocess.Popen([str(binary), "-c", str(conf)], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, env=env)
+    name = f"管理协议热切换 ({mode})"
+    try:
+        deadline = time.monotonic() + 30
+        while not sock.exists():
+            if proc.poll() is not None:
+                raise RuntimeError(f"管理套接字未创建: {proc.communicate()[1].strip()[-800:]}")
+            if time.monotonic() > deadline:
+                raise RuntimeError("管理套接字创建超时")
+            time.sleep(0.05)
+        if not ctl_request(sock, b"ping\n", deadline).get("pong"):
+            raise ValueError("ping 无响应")
+        good = b"runtime.flow_timeout_s = 900\nruntime.max_event_tlvs = 32\n"
+        bad = b"runtime.flow_timeout_s = 0\n"
+        rejected = ctl_request(sock, b"config load %d\n" % len(bad) + bad, deadline)
+        if rejected.get("ok") or rejected.get("version") != 1:
+            raise ValueError(f"非法配置未被拒绝: {rejected}")
+        applied = ctl_request(sock, b"config load %d\n" % len(good) + good, deadline)
+        if not applied.get("ok") or applied.get("version") != 2:
+            raise ValueError(f"合法配置未生效: {applied}")
+        while True:
+            status = ctl_request(sock, b"status\n", deadline)
+            if status.get("min_config_version") == 2 and status.get("config_pending") == 0:
+                break
+            if time.monotonic() > deadline:
+                raise ValueError(f"核心未切换到新配置: {status}")
+            time.sleep(0.05)
+        if status.get("stalled_cores") != 0 or status.get("mode") != mode:
+            raise ValueError(f"状态异常: {status}")
+        if ctl_request(sock, b"bogus\n", deadline).get("ok") is not False:
+            raise ValueError("未知命令未返回错误")
+        # stop 前等末级核处理完整个 PCAP（stats 只计末级，pipeline 不会重复计数）。
+        total = len(read_pcap(pcap))
+        while True:
+            stats = ctl_request(sock, b"stats\n", deadline)
+            if stats.get("packets", 0) >= total:
+                break
+            if time.monotonic() > deadline:
+                raise ValueError(f"统计包数未达到 {total}: {stats}")
+            time.sleep(0.05)
+        if stats.get("packets") != total:
+            raise ValueError(f"统计包数 {stats.get('packets')} 与 PCAP {total} 不符")
+        ctl_request(sock, b"stop\n", deadline)
+        out, err = proc.communicate(timeout=60)
+    except BaseException:
+        proc.kill()
+        proc.communicate()
+        raise
+    if proc.returncode != 0:
+        raise RuntimeError(f"probe-dp 退出码 {proc.returncode}: {err.strip()[-800:]}")
+    summary = json.loads(out.strip().splitlines()[-1])
+    want = expected(read_pcap(pcap))
+    if not check(summary, want, 1, name, mode):
+        return 1
+    if (summary.get("config_version") != 2 or summary.get("config_failures") != 1
+            or summary.get("core_config_version_min") != 2 or sock.exists() or shm.exists()):
+        print(f"FAIL: {name}: 摘要/清理不符: {summary}", flush=True)
+        return 1
+    return 0
+
+
 def consistency(binary, pcaps, workdir, modes):
     """同一 PCAP 在各模式下的 packets/bytes/segments/digest 必须一致。"""
     failures = 0
@@ -297,6 +407,17 @@ def main():
         failures += consistency(
             args.binary, [flows, jumbo, *[p.resolve() for p in pcaps[: args.consistency_limit]]],
             workdir, modes)
+        cpus = os.cpu_count() or 1
+        for index, mode in enumerate(m for m in ("rtc", "pipeline2") if m in modes):
+            if MODE_CPUS[mode] > cpus:
+                print(f"SKIP: 管理协议热切换 ({mode}) 需要 {MODE_CPUS[mode]} 个 CPU（当前 {cpus}）",
+                      flush=True)
+                continue
+            try:
+                failures += control_plane(args.binary, flows, workdir, mode, 2 + index)
+            except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+                print(f"FAIL: 管理协议热切换 ({mode}): {error}", flush=True)
+                failures += 1
     print(f"net_pcap 回归汇总: {len(pcaps) + 3} 项 + 三模式一致性，{failures} 个失败")
     return 1 if failures else 0
 

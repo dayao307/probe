@@ -153,15 +153,20 @@ int dp_rtc_worker_main(void *arg)
     if (worker == NULL) {
         return -1;
     }
+    dp_cfgsw_reader_online(&worker->rt);
     last_activity = rte_rdtsc();
     while (!atomic_load_explicit(worker->stop, memory_order_acquire)) {
-        if (dp_rtc_poll_once(worker) > 0U) {
+        uint32_t received = dp_rtc_poll_once(worker);
+
+        dp_cfgsw_reader_round(&worker->rt);
+        if (received > 0U) {
             last_activity = rte_rdtsc();
         } else if (worker->idle_exit_tsc != 0U &&
                    rte_rdtsc() - last_activity > worker->idle_exit_tsc) {
             break;
         }
     }
+    dp_cfgsw_reader_offline(&worker->rt);
     atomic_store_explicit(&worker->finished, true, memory_order_release);
     return 0;
 }

@@ -13,7 +13,7 @@
 | 2 | T13 | 已合并 | #2 | 未记录 | 阶段 1 收口第 2 项 |
 | 3 | T11 | 已合并 | #3 | 未记录 | 阶段 1 收口第 3 项；用户确认合并，接口按此版本冻结 |
 | 4 | T12 | 已合并 | #4 | 未记录 | 阶段 1 收口第 4 项；用户确认合并，schema 按此版本冻结 |
-| 5 | T20 | 进行中 | 第 1 部分：#5 已合并；第 2 部分：待评审 | 2 | 第 2 部分（pipeline2/3、ring 反压、在途计数与 QSBR、三模式一致性）待评审；第 3~4 部分未开始 |
+| 5 | T20 | 进行中 | 第 1 部分：#5 已合并；第 2 部分：#6 已合并；第 3 部分：#7 待评审 | 3 | 第 3 部分（RCU 配置热切换、管理线程与 Unix Socket、统计快照、心跳）待评审；第 4 部分未开始 |
 | 6 | T21 | 未开始 | — | 0 | |
 | 7 | T22 | 未开始 | — | 0 | |
 | 8 | T23 | 未开始 | — | 0 | |
@@ -62,6 +62,21 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-11-25｜T20 第 3 部分交接
+
+- **任务/分片**：T20 第 3 部分（分支 `feature/T20-part3`，基于 `origin/main` `f1c9a8d`）：RCU 配置热切换、管理线程（Unix Socket 控制协议、统计汇总、心跳）。
+- **PR**：[#7](https://github.com/dayao307/probe/pull/7)（目标 `main`，待评审）。x86 VM 与鲲鹏 920 原生 `tools/ci_local.sh` 均 0 FAIL（汇总见 PR 描述）。
+- **完成内容**：
+  - `dp/core/dp_cfgsw.{h,c}`：4 个固定配置槽 + `struct dp_config_store` 原子发布；候选解析（只接受 `runtime.*` 键）→ `dp_config_valid()` → 发布；旧槽经 `rte_rcu_qsbr` 宽限期后回收，`cfg_wait_ms` 内未完成返回 `ok_pending` 并由管理 tick 回收，槽满返回 `busy`；任何失败保持旧版本。Worker 读者 `dp_cfgsw_reader`：每轮心跳 +1、静默点、acquire 读配置、记录已生效版本；RTC 用独立 QSBR，pipeline 复用 `dp_pipeline` 的 QSBR。
+  - `dp/core/dp_mgmt_proto.{h,c}`：协议版本 1，有界文本行请求（≤ 256 B）+ `config load <N>` 定长载荷（≤ 64 KiB）+ 一行 JSON 响应（≤ 32 KiB）；命令 `ping`/`version`/`status`/`stats`/`config show`/`config load`/`stop`。
+  - `dp/core/dp_mgmt.{h,c}`：主 lcore 管理循环每 10 ms tick：非阻塞 Unix Socket 服务（0600、≤ 8 客户端、活实例冲突检测、残留套接字替换）、配置槽回收、按 `run.stats_interval_ms` 汇总每核 `dp_stats`/心跳/配置版本与端口计数，写入 mmap 文件 seqlock 快照（`run.stats_shm`）；管理心跳与 Worker 卡死检测（2 s）；`stop` 命令优雅退出，退出时清理套接字与快照文件。
+  - `dp_conf` 新增 `run.ctl_socket`、`run.stats_shm`、`run.stats_interval_ms`、`run.cfg_wait_ms`、`runtime.*`；`probe-dp` 汇总 JSON 新增 `config_version`、`config_switches`、`config_failures`、`core_config_version_min/max`、`mgmt`。
+  - 测试：cmocka `test_dp_cfgsw`（含 3 读者 lcore × 2000 次切换并发一致性）、`test_dp_mgmt`（协议边界、seqlock 双线程、真实套接字端到端）；libFuzzer `fuzz-mgmt` 与种子 `tests/fuzz/corpus-mgmt/`（`fuzz-conf` 同步链接 `dp_cfgsw.c`）；`tests/netpcap/run.py` 新增 rtc / pipeline2 运行中热切换与 `stop` 回归；均接入 `tools/ci_local.sh`。
+- **未完成和已知问题**：协议采用文本 + JSON 而非实现方案草图中的 protobuf（理由见 `dp/core/README.md` 设计决策）；热切换参数尚无业务阶段读取（T21/T22 接入）；`stalled` 只上报不处置；套接字只靠 0600 权限，未校验对端 uid；规则/特征库热更新不在本任务。
+- **接口变更申请**：无；`dp/include` 与 `schema/` 未改动，复用既有 `struct dp_config`/`dp_config_store`，新增接口均在 `dp/core` 内部。
+- **下一会话注意事项**：Worker 每轮轮询（非逐包）调用 `dp_cfgsw_reader_round()`，`dp_stage_run_rtc_trusted`/`dp_rtc_process_burst` 快速路径未改动；管理协议上限与命令以 `dp/core/dp_mgmt_proto.h` 为准，第 4 部分 CLI 与过载等级字段若改协议须递增 `DP_MGMT_PROTO_VERSION`；`dp_mgmt_snapshot` 布局变化须递增 `DP_MGMT_SNAP_LAYOUT`；鲲鹏上运行门禁仍需 `PATH=/usr/local/go/bin:/root/go/bin:$PATH`。
+- **下一步**：T20 第 4 部分（过载检测与分级降级状态机、`probe-cli`）；提示词位置：`docs/AI开发提示词.md` 的 T20 小节（第 4 部分，分支 `feature/T20-part4`）。
 
 ### 2026-11-25｜T20 第 2 部分交接
 

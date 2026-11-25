@@ -33,6 +33,22 @@ executable(
   '../../dp/core/dp_conf.c',
   '../../dp/core/dp_eal.c',
   '../../dp/core/dp_lcore.c',
+  '../../dp/core/dp_cfgsw.c',
+  '../../dp/core/config.c',
+  include_directories: include_directories('../../dp/include', '../../dp/core'),
+  dependencies: dpdk_dep,
+  c_args: fuzzer_c_args,
+  link_args: fuzzer_link_args,
+  install: false,
+)
+
+# T20 第 3 部分：管理协议帧 → 热切换配置文本 → 有界 JSON 响应。
+executable(
+  'fuzz-mgmt',
+  'fuzz_mgmt.c',
+  '../../dp/core/dp_mgmt_proto.c',
+  '../../dp/core/dp_cfgsw.c',
+  '../../dp/core/config.c',
   include_directories: include_directories('../../dp/include', '../../dp/core'),
   dependencies: dpdk_dep,
   c_args: fuzzer_c_args,

@@ -53,7 +53,8 @@
 - 已完成：能力探测、规划、配置、RETA/key 一致性校验、计数读取。
 - 未完成：链路监测、运行时 RETA 调整。
 - 已完成（T20 第 2 部分）：`SW_RSS` 场景由 pipeline RX 级 `dp_symhash_stage`（`dp/core/dp_symhash.c`）计算软件对称哈希并分发到 Worker/会话核。
-- 下一步：T20 第 3 部分（管理线程读取端口计数与心跳）。
+- 已完成（T20 第 3 部分）：管理线程按 `run.stats_interval_ms` 调用 `dp_port_read_counters()` 汇总各端口 `ipackets/ibytes/imissed/ierrors/rx_nombuf`，经 `stats` 命令与 mmap 快照对外提供。
+- 下一步：T20 第 4 部分（过载检测按 `imissed`/ring 水位触发降级）。
 
 ## 新增依赖
 

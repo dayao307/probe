@@ -13,6 +13,7 @@
 #include <rte_common.h>
 #include <rte_mbuf.h>
 
+#include "dp_cfgsw.h"
 #include "dp_conf.h"
 #include "dp_stage.h"
 #include "dp_stage_internal.h"
@@ -45,6 +46,8 @@ struct dp_rtc_worker {
     _Atomic bool finished;
     struct dp_stats stats;
     struct dp_count_state count;
+    /* T20 第 3 部分：配置读者与心跳 / Part 3: config reader and heartbeat. */
+    struct dp_cfgsw_reader rt;
 } __rte_cache_aligned;
 
 /* 计数阶段：统计包数、字节数、段数并累加摘要，下一跳一律 CONTINUE。 */
