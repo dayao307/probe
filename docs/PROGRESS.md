@@ -68,7 +68,7 @@
 - **任务/分片**：T20 第 4 部分（`feature/T20-part4`，基于 `origin/main` `b775f07`）。
 - **完成内容**：管理线程采样 RX 描述符积压、`imissed` 增量与 pipeline ring 水位，压力下逐级升至 L4，连续无压力 30 秒后逐级恢复；管理协议 v2、共享内存 v2 和退出摘要公开等级、压力来源与状态切换次数。新增 `probe-cli status`、`stats [--per-core]` 与 `config load <文件>`；cmocka 与 net_pcap 覆盖状态机、管理统计、CLI 和配置回滚。
 - **未完成事项**：降级策略尚待对应业务阶段接入（PCAP 存储、检测深度、流量旁路与会话采样）；hns3 实卡过载、CLI 在线抓包及会话查询不在本分片。
-- **验证**：x86 `tools/ci_local.sh`：20 通过、6 跳过、0 失败；鲲鹏原生门禁待填。完整汇总见 PR 描述。
+- **验证**：x86 `tools/ci_local.sh`：20 通过、6 跳过、0 失败；鲲鹏原生 `tools/ci_local.sh`（提交 `568aafa`）：19 通过、5 跳过、0 失败。完整汇总见 PR 描述。
 - **接口变更申请**：无；未改动冻结的 `dp/include/` 与 `schema/`。管理协议与统计快照布局版本已递增。
 - **下一步**：T21 第 1 部分（`dp/decode`）；提示词位置：`docs/AI开发提示词.md` 的 T21 小节（分支 `feature/T21-part1`）。
 
