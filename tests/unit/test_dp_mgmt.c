@@ -22,6 +22,7 @@
 
 #include "dp_lcore.h"
 #include "dp_mgmt.h"
+#include "dp_pipeline.h"
 #include "dp_port.h"
 
 static enum dp_mgmt_parse parse(const char *text, size_t length, struct dp_mgmt_request *request,
@@ -434,6 +435,45 @@ static void test_overload_sample(void **state)
     dp_mgmt_close(&mgmt);
 }
 
+static void test_overload_unknown_ring_sample(void **state)
+{
+    static struct dp_pipeline pipeline;
+    struct rte_ring ring = {.capacity = 64U};
+    struct dp_pipe_ring link = {.ring = &ring, .capacity = 64U, .high = 48U};
+    struct dp_cfgsw sw;
+    struct dp_config initial;
+    struct dp_mgmt mgmt;
+    struct dp_mgmt_params params = {.stats_interval_ms = 100U, .cfgsw = &sw, .pipeline = &pipeline};
+    uint64_t quiet_since_ms;
+
+    (void)state;
+    pipeline.links[0] = &link;
+    pipeline.link_rings[0] = 1U;
+    dp_cfgsw_defaults(&initial);
+    assert_int_equal(dp_cfgsw_init(&sw, NULL, &initial, NULL, 0U), 0);
+    assert_int_equal(dp_mgmt_init(&mgmt, &params, NULL, 0U), 0);
+    rte_atomic_store_explicit(&ring.prod.tail, 48U, rte_memory_order_relaxed);
+    dp_mgmt_tick(&mgmt, 0);
+    assert_int_equal(mgmt.overload_signals, DP_OVERLOAD_RING_BACKLOG);
+    assert_int_equal(dp_overload_level(&mgmt.overload), DP_OVERLOAD_NO_PCAP);
+
+    rte_atomic_store_explicit(&ring.cons.tail, 48U, rte_memory_order_relaxed);
+    mgmt.next_overload_ms = 0U;
+    dp_mgmt_tick(&mgmt, 0);
+    assert_true(mgmt.overload.quiet);
+    quiet_since_ms = mgmt.overload.quiet_since_ms;
+
+    rte_atomic_store_explicit(&ring.cons.tail, 49U, rte_memory_order_relaxed);
+    mgmt.next_overload_ms = 0U;
+    dp_mgmt_tick(&mgmt, 0);
+    assert_int_equal(mgmt.overload_signals, 0U);
+    assert_int_equal(dp_overload_level(&mgmt.overload), DP_OVERLOAD_NO_PCAP);
+    assert_true(mgmt.overload.quiet);
+    assert_true(mgmt.overload.paused);
+    assert_int_equal(mgmt.overload.quiet_since_ms, quiet_since_ms);
+    dp_mgmt_close(&mgmt);
+}
+
 static void test_shm_file_and_cleanup(void **state)
 {
     struct dp_mgmt_snapshot *snap = calloc(1U, sizeof(*snap));
@@ -556,6 +596,7 @@ int main(void)
         cmocka_unit_test(test_out),
         cmocka_unit_test(test_shm_seqlock),
         cmocka_unit_test(test_overload_sample),
+        cmocka_unit_test(test_overload_unknown_ring_sample),
     };
     const struct CMUnitTest socket_tests[] = {
         cmocka_unit_test(test_socket_commands),

@@ -778,6 +778,7 @@ static void sample_overload(struct dp_mgmt *mgmt, uint64_t now)
     uint64_t request = atomic_load_explicit(&mgmt->rx_sample_request, memory_order_relaxed);
     uint32_t signals = 0U;
     bool complete = true;
+    bool rings_complete = true;
     uint16_t i;
 
     for (i = 0U; i < mgmt->params.port_count; i++) {
@@ -804,10 +805,15 @@ static void sample_overload(struct dp_mgmt *mgmt, uint64_t now)
         }
     }
     atomic_store_explicit(&mgmt->rx_sample_request, request + 2U, memory_order_release);
-    if (mgmt->params.pipeline != NULL && dp_pipeline_pressure(mgmt->params.pipeline) != 0U) {
+    if (mgmt->params.pipeline != NULL &&
+        dp_pipeline_pressure(mgmt->params.pipeline, &rings_complete) != 0U) {
         signals |= DP_OVERLOAD_RING_BACKLOG;
     }
-    dp_overload_update(&mgmt->overload, now, signals, complete);
+    if (!rings_complete && complete && signals == 0U) {
+        dp_overload_pause(&mgmt->overload);
+    } else {
+        dp_overload_update(&mgmt->overload, now, signals, complete);
+    }
     mgmt->overload_signals = signals;
 }
 

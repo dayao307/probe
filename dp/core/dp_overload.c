@@ -4,9 +4,13 @@ void dp_overload_init(struct dp_overload *overload)
 {
     atomic_init(&overload->level, DP_OVERLOAD_NORMAL);
     overload->quiet_since_ms = 0U;
+    overload->last_sample_ms = 0U;
     overload->transitions = 0U;
     overload->quiet = false;
+    overload->paused = false;
 }
+
+void dp_overload_pause(struct dp_overload *overload) { overload->paused = overload->quiet; }
 
 void dp_overload_update(struct dp_overload *overload, uint64_t now_ms, uint32_t signals,
                         bool complete)
@@ -14,6 +18,11 @@ void dp_overload_update(struct dp_overload *overload, uint64_t now_ms, uint32_t 
     uint32_t level = dp_overload_level(overload);
     uint32_t next = level;
 
+    if (overload->paused) {
+        overload->quiet_since_ms += now_ms - overload->last_sample_ms;
+        overload->paused = false;
+    }
+    overload->last_sample_ms = now_ms;
     if (signals != 0U || !complete) {
         overload->quiet = false;
         if (signals != 0U && level < DP_OVERLOAD_SAMPLE_SESSIONS) {

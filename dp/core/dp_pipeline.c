@@ -577,7 +577,7 @@ bool dp_pipeline_finished(const struct dp_pipeline *pipeline)
     return true;
 }
 
-static bool ring_pressured(const struct dp_pipe_ring *link)
+static bool ring_sample(const struct dp_pipe_ring *link, bool *pressured)
 {
     const struct rte_ring *ring = link->ring;
     unsigned int attempt;
@@ -591,24 +591,29 @@ static bool ring_pressured(const struct dp_pipe_ring *link)
         rte_atomic_thread_fence(rte_memory_order_acquire);
         if (cons == rte_atomic_load_explicit(&ring->cons.tail, rte_memory_order_relaxed) &&
             used <= link->capacity) {
-            return used >= link->high;
+            *pressured = used >= link->high;
+            return true;
         }
     }
     return false;
 }
 
-uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline)
+uint32_t dp_pipeline_pressure(const struct dp_pipeline *pipeline, bool *complete)
 {
     uint32_t pressured = 0U;
     uint8_t t;
 
+    *complete = true;
     for (t = 0U; t < DP_PIPE_MAX_LINKS; t++) {
         uint32_t r;
 
         for (r = 0U; r < pipeline->link_rings[t]; r++) {
             const struct dp_pipe_ring *ring = &pipeline->links[t][r];
+            bool high;
 
-            if (ring_pressured(ring)) {
+            if (!ring_sample(ring, &high)) {
+                *complete = false;
+            } else if (high) {
                 pressured++;
             }
         }

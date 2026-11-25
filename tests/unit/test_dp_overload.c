@@ -52,6 +52,27 @@ static void test_interrupted_recovery(void **state)
     assert_int_equal(dp_overload_level(&overload), DP_OVERLOAD_NO_PCAP);
 }
 
+static void test_paused_recovery(void **state)
+{
+    struct dp_overload overload;
+
+    (void)state;
+    dp_overload_init(&overload);
+    dp_overload_update(&overload, 0U, DP_OVERLOAD_RING_BACKLOG, true);
+    dp_overload_update(&overload, 100U, 0U, true);
+    dp_overload_update(&overload, 30000U, 0U, true);
+    dp_overload_pause(&overload);
+    dp_overload_pause(&overload);
+    assert_int_equal(dp_overload_level(&overload), DP_OVERLOAD_NO_PCAP);
+    assert_int_equal(overload.transitions, 1U);
+    dp_overload_update(&overload, 60000U, 0U, true);
+    assert_int_equal(dp_overload_level(&overload), DP_OVERLOAD_NO_PCAP);
+    dp_overload_update(&overload, 60099U, 0U, true);
+    assert_int_equal(dp_overload_level(&overload), DP_OVERLOAD_NO_PCAP);
+    dp_overload_update(&overload, 60100U, 0U, true);
+    assert_int_equal(dp_overload_level(&overload), DP_OVERLOAD_NORMAL);
+}
+
 static void test_missed_baseline(void **state)
 {
     struct dp_overload_rx rx = {0};
@@ -72,6 +93,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_escalate_and_recover),
         cmocka_unit_test(test_interrupted_recovery),
+        cmocka_unit_test(test_paused_recovery),
         cmocka_unit_test(test_missed_baseline),
     };
 

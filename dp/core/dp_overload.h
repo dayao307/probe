@@ -28,8 +28,10 @@ enum dp_overload_signal {
 struct dp_overload {
     _Atomic uint32_t level;
     uint64_t quiet_since_ms;
+    uint64_t last_sample_ms;
     uint64_t transitions;
     bool quiet;
+    bool paused;
 };
 
 /* 每端口丢包计数基线 / Per-port RX missed counter baseline. */
@@ -39,6 +41,8 @@ struct dp_overload_rx {
 };
 
 void dp_overload_init(struct dp_overload *overload);
+/* 暂停恢复，保留已累计的无压力时间 / Pause recovery without losing accrued quiet time. */
+void dp_overload_pause(struct dp_overload *overload);
 /* 采样按单调时间排序；无有效样本时不恢复 / Samples are monotonic; unknowns block recovery. */
 void dp_overload_update(struct dp_overload *overload, uint64_t now_ms, uint32_t signals,
                         bool complete);
