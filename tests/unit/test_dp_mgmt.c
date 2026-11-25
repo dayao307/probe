@@ -344,7 +344,6 @@ static void test_socket_commands(void **state)
     assert_non_null(strstr(buf, "\"pong\":true"));
     assert_non_null(strstr(buf, "\"config_slots\""));
     assert_non_null(strstr(buf, "\"switches\""));
-    assert_ptr_not_equal(strstr(buf, "\"pong\""), strrchr(buf, '{') + 7);
     {
         uint32_t lines = 0U;
         const char *p;

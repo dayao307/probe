@@ -470,8 +470,8 @@ int dp_conf_apply_line(struct dp_conf *conf, const char *line, size_t length,
     }
     *end = '\0';
     /* 可选路径键允许空值，表示关闭该功能。 */
-    if (key[0] == '\0' ||
-        (value[0] == '\0' && strcmp(key, "run.ctl_socket") != 0 && strcmp(key, "run.stats_shm") != 0)) {
+    if (key[0] == '\0' || (value[0] == '\0' && strcmp(key, "run.ctl_socket") != 0 &&
+                           strcmp(key, "run.stats_shm") != 0)) {
         return conf_fail(err, "键或值为空");
     }
     return apply_key(conf, key, value, err);
