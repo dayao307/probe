@@ -267,6 +267,17 @@ def control_plane(binary, pcap, workdir, mode, instance):
             raise ValueError(f"状态异常: {status}")
         if ctl_request(sock, b"bogus\n", deadline).get("ok") is not False:
             raise ValueError("未知命令未返回错误")
+        # stop 前等末级核处理完整个 PCAP（stats 只计末级，pipeline 不会重复计数）。
+        total = len(read_pcap(pcap))
+        while True:
+            stats = ctl_request(sock, b"stats\n", deadline)
+            if stats.get("packets", 0) >= total:
+                break
+            if time.monotonic() > deadline:
+                raise ValueError(f"统计包数未达到 {total}: {stats}")
+            time.sleep(0.05)
+        if stats.get("packets") != total:
+            raise ValueError(f"统计包数 {stats.get('packets')} 与 PCAP {total} 不符")
         ctl_request(sock, b"stop\n", deadline)
         out, err = proc.communicate(timeout=60)
     except BaseException:
@@ -396,7 +407,12 @@ def main():
         failures += consistency(
             args.binary, [flows, jumbo, *[p.resolve() for p in pcaps[: args.consistency_limit]]],
             workdir, modes)
+        cpus = os.cpu_count() or 1
         for index, mode in enumerate(m for m in ("rtc", "pipeline2") if m in modes):
+            if MODE_CPUS[mode] > cpus:
+                print(f"SKIP: 管理协议热切换 ({mode}) 需要 {MODE_CPUS[mode]} 个 CPU（当前 {cpus}）",
+                      flush=True)
+                continue
             try:
                 failures += control_plane(args.binary, flows, workdir, mode, 2 + index)
             except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
