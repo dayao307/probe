@@ -115,7 +115,7 @@
 - libFuzzer：`fuzz-conf`（配置文本 → 校验 → EAL 参数 / lcore 规划），种子 `tests/fuzz/corpus-conf/`。
 - net_pcap 端到端：`tests/netpcap/run.py`，对 `tests/pcap` 全部样本比对包数、字节、CRC32C 摘要与端口计数，另含双口同源、Jumbo 多段两项；三模式一致性：生成的 257 会话双向样本、Jumbo 样本与前 8 个 PCAP 分别以 rtc / pipeline2（1 RX + 2 Worker）/ pipeline3（1 RX + 2 会话 + 2 检测）运行，ring 只有 64 项以制造背压，要求 `packets/bytes/segments/digest` 完全一致、`ring_full=0`、多会话样本分发到全部末级核。pipeline2/3 分别需要 4/6 个 CPU，不足时 SKIP。
 - 微基准：`build/native/tests/bench/bench-rtc`，基线与 RTC 按 burst 交替执行、只计处理段周期，9 轮取开销中位数，输出 ns/包，> 3% 判失败（x86 VM 实测约 0%~1.2%，鲲鹏 64 B 约 1.9%~2.9%，距门限余量较小）。计时用 `rte_rdtsc_precise`；环境变量 `PROBE_BENCH_LCORE` 可指定运行核（默认 lcore 0）。
-- pipeline 微基准：`build/native/tests/bench/bench-pipeline [门限 ns]`，单核内交替执行 RTC、pipeline2（RX 分发 + 一跳 ring）、pipeline3（再加一跳会话级），输出各模式 ns/包与每跳开销中位数，每跳 ≥ 20 ns/包判失败。x86 VM 实测每跳约 4~5 ns/包（64 B 时约为 RTC 的 20%~25%，1500 B 时约 2%）。该基准不含跨核缓存迁移，跨核吞吐需在鲲鹏多核实测。
+- pipeline 微基准：`build/native/tests/bench/bench-pipeline [门限 ns]`，单核内交替执行 RTC、pipeline2（RX 分发 + 一跳 ring）、pipeline3（再加一跳会话级），输出各模式 ns/包与每跳开销中位数，每跳 ≥ 20 ns/包判失败。x86 VM 实测每跳约 4~5 ns/包（64 B 时约为 RTC 的 20%~25%，1500 B 时约 2%）；鲲鹏 920 实测每跳约 11~15 ns/包（64 B 约 28%~36%，1500 B 约 5%~7%），距 20 ns 门限余量约 25%。该基准不含跨核缓存迁移，跨核吞吐需在鲲鹏多核实测。
 
 ## 已知限制
 
