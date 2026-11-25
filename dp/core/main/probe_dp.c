@@ -33,6 +33,8 @@
 
 #define PROBE_DP_MAX_OVERRIDES 32
 #define PROBE_DP_MGMT_TICK_US 10000U
+/* 以太网头 + FCS + 两层 VLAN / Ethernet header + FCS + two VLAN tags. */
+#define PROBE_DP_L2_OVERHEAD 26U
 
 static volatile sig_atomic_t g_signal;
 static _Atomic bool g_stop;
@@ -302,6 +304,9 @@ static int start_pipeline(const uint16_t *port_ids, uint64_t idle_exit_tsc)
     struct dp_pipeline_params params;
     char error[DP_PIPE_ERR_MAX];
     uint16_t lcore_ids[DP_CONF_MAX_LCORES];
+    uint64_t reserve;
+    uint64_t slots;
+    uint64_t segs;
     uint64_t need;
     uint16_t i;
 
@@ -341,16 +346,31 @@ static int start_pipeline(const uint16_t *port_ids, uint64_t idle_exit_tsc)
     params.numa_id = g_conf.numa_id;
     params.socket_id = (int)rte_socket_id();
     params.stop = &g_stop;
-    /* ring 全部填满时仍需留出 RX 描述符与各核缓存/批量，否则 mbuf 池耗尽会静默丢包。 */
-    need = dp_pipeline_ring_slots(&params) +
-           (uint64_t)g_conf.rx_desc * g_plan.rx_queue_count * g_conf.port_count +
-           (uint64_t)(g_plan.slot_count + 1U) * (g_conf.mbuf_cache + 2U * DP_MAX_BURST);
+    /*
+     * ring 全部填满时仍需留出 RX 描述符与各核缓存/批量，否则 mbuf 池耗尽会静默丢包。
+     * 单段报文的预算不足时拒绝启动；按最大帧（多段 mbuf）计算的预算不足时只告警：
+     * 默认 9600 B MTU 下按最坏情况预留会使默认 pipeline3 配置无法启动，持续 Jumbo
+     * 流量填满 ring 时的 mbuf 耗尽在汇总 rx_nombuf 中可见。
+     */
+    slots = dp_pipeline_ring_slots(&params);
+    reserve = (uint64_t)g_conf.rx_desc * g_plan.rx_queue_count * g_conf.port_count +
+              (uint64_t)(g_plan.slot_count + 1U) * (g_conf.mbuf_cache + 2U * DP_MAX_BURST);
+    segs = ((uint64_t)g_conf.mtu + PROBE_DP_L2_OVERHEAD + RTE_MBUF_DEFAULT_DATAROOM - 1U) /
+           RTE_MBUF_DEFAULT_DATAROOM;
+    need = slots + reserve;
     if (need > g_conf.mbufs) {
         fprintf(stderr,
                 "port.mbufs=%u too small: %s inter-stage rings and RX descriptors need %" PRIu64
                 " mbufs\n",
                 g_conf.mbufs, dp_sched_mode_name(g_conf.sched_mode), need);
         return -1;
+    }
+    if (slots * segs + reserve > g_conf.mbufs) {
+        fprintf(stderr,
+                "warning: port.mbufs=%u cannot hold full rings of %" PRIu64
+                "-segment jumbo frames (need %" PRIu64 "); sustained jumbo traffic may hit "
+                "rx_nombuf\n",
+                g_conf.mbufs, segs, slots * segs + reserve);
     }
     if (dp_pipeline_init(&g_pipeline, &params, error, sizeof(error)) != 0) {
         fprintf(stderr, "pipeline init failed: %s\n", error);

@@ -52,7 +52,7 @@
 - **QSBR 延迟回收**：全部 pipeline 核注册到同一 `rte_rcu_qsbr`，每轮轮询后报告静默点，退出前 offline。级 1（会话归属核）各带一个 1024 项 `dp_reclaim_queue`：`dp_flow_retire` 先确保队列有空位，再 CAS inflight 0 → CLOSED，成功后取 QSBR 令牌入队；轮询间隙非阻塞执行已过宽限期的回调（每轮至多 8 个）。不经 `pkt_meta.flow`、只通过共享会话表读会话的检测核由宽限期保护。
 - **阶段**：每级独立阶段数组（可为空，会话级暂空待 T22）；跨核只支持 CONTINUE/DROP，`DP_NEXT_STAGE` 跳转计 `stage_errors` 并丢包。
 - **退出**：RX 级按停止标志或离线空闲退出；下游级在上游全部 `finished`（release/acquire）后再轮询一遍确认 ring 为空才退出，保证离线回放不丢尾包。`dp_pipeline_free` 清空残留 ring（释放 mbuf 与在途计数）并执行剩余回收。
-- **mbuf 核算**：启动时要求 `port.mbufs ≥ ring 总槽位 + RX 描述符 + 各核缓存与批量`，否则拒绝启动，避免 ring 填满后 mbuf 池耗尽导致静默丢包。
+- **mbuf 核算**：启动时要求 `port.mbufs ≥ ring 总槽位 + RX 描述符 + 各核缓存与批量`，否则拒绝启动，避免 ring 填满后 mbuf 池耗尽导致静默丢包。按最大帧多段 mbuf（9600 B MTU 约 5 段）计算的预算不足时只打印 warning 不拒绝（否则默认 pipeline3 配置无法启动）；持续 Jumbo 流量填满 ring 时的 mbuf 耗尽体现在端口 `rx_nombuf`。
 - **汇总 JSON**：pipeline 模式额外输出 `pipeline` 对象：`tiers`、`rings`、`ring_size`、`high_watermark`、`policy`、`rx_packets`、`enqueued`、`ring_full`、`high_events`、`max_used`、`wait_spins`、`flow_closed`、`reclaim_deferred`、`reclaim_done`、`dispatch`（末级每核包数）。
 
 ### dp_stage_run_rtc 快速路径
