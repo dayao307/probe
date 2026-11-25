@@ -13,7 +13,7 @@
 | 2 | T13 | 已合并 | #2 | 未记录 | 阶段 1 收口第 2 项 |
 | 3 | T11 | 已合并 | #3 | 未记录 | 阶段 1 收口第 3 项；用户确认合并，接口按此版本冻结 |
 | 4 | T12 | 已合并 | #4 | 未记录 | 阶段 1 收口第 4 项；用户确认合并，schema 按此版本冻结 |
-| 5 | T20 | 进行中 | 第 1 部分：#5 已合并；第 2 部分：#6 已合并；第 3 部分：待评审 | 3 | 第 3 部分（RCU 配置热切换、管理线程与 Unix Socket、统计快照、心跳）待评审；第 4 部分未开始 |
+| 5 | T20 | 进行中 | 第 1 部分：#5 已合并；第 2 部分：#6 已合并；第 3 部分：#7 待评审 | 3 | 第 3 部分（RCU 配置热切换、管理线程与 Unix Socket、统计快照、心跳）待评审；第 4 部分未开始 |
 | 6 | T21 | 未开始 | — | 0 | |
 | 7 | T22 | 未开始 | — | 0 | |
 | 8 | T23 | 未开始 | — | 0 | |
@@ -66,7 +66,7 @@
 ### 2026-11-25｜T20 第 3 部分交接
 
 - **任务/分片**：T20 第 3 部分（分支 `feature/T20-part3`，基于 `origin/main` `f1c9a8d`）：RCU 配置热切换、管理线程（Unix Socket 控制协议、统计汇总、心跳）。
-- **PR**：见 `feature/T20-part3` 对应 PR（目标 `main`，待评审）。x86 VM 与鲲鹏 920 原生 `tools/ci_local.sh` 汇总见 PR 描述。
+- **PR**：[#7](https://github.com/dayao307/probe/pull/7)（目标 `main`，待评审）。x86 VM 与鲲鹏 920 原生 `tools/ci_local.sh` 均 0 FAIL（汇总见 PR 描述）。
 - **完成内容**：
   - `dp/core/dp_cfgsw.{h,c}`：4 个固定配置槽 + `struct dp_config_store` 原子发布；候选解析（只接受 `runtime.*` 键）→ `dp_config_valid()` → 发布；旧槽经 `rte_rcu_qsbr` 宽限期后回收，`cfg_wait_ms` 内未完成返回 `ok_pending` 并由管理 tick 回收，槽满返回 `busy`；任何失败保持旧版本。Worker 读者 `dp_cfgsw_reader`：每轮心跳 +1、静默点、acquire 读配置、记录已生效版本；RTC 用独立 QSBR，pipeline 复用 `dp_pipeline` 的 QSBR。
   - `dp/core/dp_mgmt_proto.{h,c}`：协议版本 1，有界文本行请求（≤ 256 B）+ `config load <N>` 定长载荷（≤ 64 KiB）+ 一行 JSON 响应（≤ 32 KiB）；命令 `ping`/`version`/`status`/`stats`/`config show`/`config load`/`stop`。
