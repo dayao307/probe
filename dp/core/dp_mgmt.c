@@ -177,6 +177,25 @@ static int open_socket(struct dp_mgmt *mgmt, char *error, size_t capacity)
     return 0;
 }
 
+/* 只替换上次运行遗留的快照文件（普通文件、尺寸与魔数匹配），不覆盖任意已有文件。 */
+static bool stale_snapshot(const char *path)
+{
+    struct stat st;
+    uint32_t magic = 0U;
+    bool ok;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+
+    if (fd < 0) {
+        return false;
+    }
+    ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+         st.st_size == (off_t)sizeof(struct dp_mgmt_shm) &&
+         pread(fd, &magic, sizeof(magic), (off_t)sizeof(uint64_t)) == (ssize_t)sizeof(magic) &&
+         magic == DP_MGMT_SNAP_MAGIC;
+    (void)close(fd);
+    return ok;
+}
+
 static int open_shm(struct dp_mgmt *mgmt, char *error, size_t capacity)
 {
     const char *path = mgmt->stats_shm;
@@ -184,8 +203,18 @@ static int open_shm(struct dp_mgmt *mgmt, char *error, size_t capacity)
     void *map;
     int fd;
 
-    fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
-              S_IRUSR | S_IWUSR | S_IRGRP);
+    fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+    if (fd < 0 && errno == EEXIST) {
+        if (!stale_snapshot(path)) {
+            mgmt_error(error, capacity, "refusing to replace non-snapshot file", path);
+            return -1;
+        }
+        if (unlink(path) != 0) {
+            mgmt_error(error, capacity, "unlink stale stats shm", path);
+            return -1;
+        }
+        fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+    }
     if (fd < 0) {
         mgmt_error(error, capacity, "open stats shm", path);
         return -1;

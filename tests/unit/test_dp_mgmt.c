@@ -382,6 +382,7 @@ static void test_shm_file_and_cleanup(void **state)
     struct dp_mgmt *second = calloc(1U, sizeof(*second));
     struct dp_mgmt_params params;
     const struct dp_mgmt_shm *shm;
+    struct stat st;
     int fd;
 
     (void)state;
@@ -440,6 +441,25 @@ static void test_shm_file_and_cleanup(void **state)
     assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), -1);
     assert_non_null(strstr(error, "non-socket"));
     (void)unlink(g_fx->sock);
+
+    /* 快照路径上的非快照文件不被覆盖；遗留快照被替换，权限 0600。 */
+    params.stats_shm = g_fx->shm;
+    fd = open(g_fx->shm, O_CREAT | O_WRONLY, 0644);
+    assert_int_equal(write(fd, "keep", 4U), 4);
+    (void)close(fd);
+    assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), -1);
+    assert_non_null(strstr(error, "non-snapshot"));
+    assert_int_equal(stat(g_fx->shm, &st), 0);
+    assert_int_equal(st.st_size, 4);
+    (void)unlink(g_fx->shm);
+    assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), 0);
+    second->stats_shm[0] = '\0';
+    dp_mgmt_close(second);
+    assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), 0);
+    assert_int_equal(stat(g_fx->shm, &st), 0);
+    assert_int_equal(st.st_mode & 0777, 0600);
+    dp_mgmt_close(second);
+    assert_int_equal(access(g_fx->shm, F_OK), -1);
     /* fixture_teardown 再次 close 必须安全。 */
     free(second);
     free(snap);
