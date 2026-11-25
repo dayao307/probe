@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Query or configure one probe-dp instance over its management Unix socket."""
+
+import argparse
+import json
+import socket
+import sys
+from pathlib import Path
+
+MAX_CONFIG = 65536
+MAX_RESPONSE = 32768
+TIMEOUT_SECONDS = 15
+DEFAULT_SOCKET = "/run/probe/dp0.sock"
+
+
+def exchange(path, request):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(TIMEOUT_SECONDS)
+        client.connect(path)
+        client.sendall(request)
+        with client.makefile("rb") as stream:
+            line = stream.readline(MAX_RESPONSE + 1)
+    if len(line) > MAX_RESPONSE or not line.endswith(b"\n"):
+        raise ValueError("incomplete or oversized management response")
+    response = json.loads(line)
+    if not isinstance(response, dict) or not isinstance(response.get("ok"), bool):
+        raise ValueError("invalid management response")
+    return response
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--socket", default=DEFAULT_SOCKET,
+                        help=f"management socket (default: {DEFAULT_SOCKET})")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="show instance, core status and overload level")
+    stats = commands.add_parser("stats", help="show port and processing counters")
+    stats.add_argument("--per-core", action="store_true", help="include per-core counters")
+    config = commands.add_parser("config", help="manage runtime configuration")
+    config_commands = config.add_subparsers(required=True)
+    config_commands.add_parser("load", help="load a runtime configuration file").add_argument(
+        "file", type=Path
+    )
+    args = parser.parse_args()
+
+    try:
+        if args.command == "config":
+            with args.file.open("rb") as source:
+                payload = source.read(MAX_CONFIG + 1)
+            if not 0 < len(payload) <= MAX_CONFIG:
+                raise ValueError(f"configuration must contain 1 to {MAX_CONFIG} bytes")
+            request = b"config load %d\n" % len(payload) + payload
+        else:
+            request = f"{args.command}\n".encode("ascii")
+        response = exchange(args.socket, request)
+        if args.command == "stats" and not args.per_core:
+            response.pop("cores", None)
+        print(json.dumps(response, separators=(",", ":")))
+    except (OSError, ValueError) as error:
+        print(f"probe-cli: {error}", file=sys.stderr)
+        return 1
+    return 0 if response["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

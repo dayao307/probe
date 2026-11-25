@@ -22,6 +22,7 @@
 
 #include "dp_lcore.h"
 #include "dp_mgmt.h"
+#include "dp_port.h"
 
 static enum dp_mgmt_parse parse(const char *text, size_t length, struct dp_mgmt_request *request,
                                 size_t *consumed)
@@ -261,7 +262,7 @@ static int fixture_setup(void **state)
         dp_cfgsw_reader_attach(&g_fx->rt[i], &g_fx->sw, NULL, 0U);
         atomic_init(&g_fx->finished[i], false);
         if (dp_mgmt_add_core(&g_fx->mgmt, (uint16_t)(i + 1U), DP_LCORE_ROLE_RTC_WORKER,
-                             &g_fx->stats[i], &g_fx->rt[i], &g_fx->finished[i]) != 0) {
+                             &g_fx->stats[i], &g_fx->rt[i], &g_fx->finished[i], NULL) != 0) {
             return -1;
         }
     }
@@ -294,10 +295,12 @@ static void test_socket_commands(void **state)
 
     request(fd, "ping\nversion\n", 13U, buf, sizeof(buf), 2U);
     assert_non_null(strstr(buf, "\"pong\":true"));
-    assert_non_null(strstr(buf, "\"protocol\":1"));
+    assert_non_null(strstr(buf, "\"protocol\":2,\"snapshot_layout\":2"));
 
     request(fd, "stats\n", 6U, buf, sizeof(buf), 1U);
     assert_non_null(strstr(buf, "\"packets\":12,\"drops\":2"));
+    assert_non_null(strstr(buf, "\"processing_drops\":2"));
+    assert_non_null(strstr(buf, "\"overload_level\":0,\"overload_signals\":0"));
     assert_non_null(strstr(buf, "\"role\":\"rtc_worker\""));
 
     n = snprintf(load, sizeof(load), "config load %zu\n%s", strlen("runtime.flags = 9\n"),
@@ -313,6 +316,7 @@ static void test_socket_commands(void **state)
     /* 读者未取新配置前 min_config_version 仍为 1；轮询一轮后为 2。 */
     request(fd, "status\n", 7U, buf, sizeof(buf), 1U);
     assert_non_null(strstr(buf, "\"config_version\":2,\"min_config_version\":1"));
+    assert_non_null(strstr(buf, "\"core_status\":[{\"lcore\":1,\"role\":\"rtc_worker\""));
     dp_cfgsw_reader_round(&g_fx->rt[0]);
     dp_cfgsw_reader_round(&g_fx->rt[1]);
     request(fd, "status\n", 7U, buf, sizeof(buf), 1U);
@@ -394,6 +398,42 @@ static void test_socket_limits(void **state)
     }
 }
 
+static void test_overload_sample(void **state)
+{
+    struct dp_cfgsw sw;
+    struct dp_config initial;
+    struct dp_mgmt mgmt;
+    struct dp_mgmt_params params = {.stats_interval_ms = 100U, .cfgsw = &sw};
+    struct dp_port_rx_monitor rx;
+    struct dp_stats stats;
+    struct dp_cfgsw_reader reader;
+    _Atomic bool finished = false;
+    uint64_t request;
+
+    (void)state;
+    dp_cfgsw_defaults(&initial);
+    assert_int_equal(dp_cfgsw_init(&sw, NULL, &initial, NULL, 0U), 0);
+    assert_int_equal(dp_mgmt_init(&mgmt, &params, NULL, 0U), 0);
+    dp_stats_init(&stats);
+    dp_cfgsw_reader_attach(&reader, &sw, NULL, 0U);
+    assert_int_equal(dp_mgmt_add_core(&mgmt, 1U, DP_LCORE_ROLE_RX, &stats, &reader, &finished, &rx),
+                     0);
+    request = atomic_load(rx.request);
+    atomic_store(&rx.result, request | 1U);
+    dp_mgmt_tick(&mgmt, 0);
+    assert_int_equal(mgmt.snap.overload_signals, DP_OVERLOAD_RX_BACKLOG);
+    assert_int_equal(mgmt.snap.overload_level, DP_OVERLOAD_NO_PCAP);
+    assert_int_equal(mgmt.snap.overload_transitions, 1U);
+    assert_int_equal(atomic_load(rx.request), request + 2U);
+    mgmt.next_overload_ms = 0U;
+    dp_mgmt_tick(&mgmt, 0);
+    dp_mgmt_snapshot(&mgmt, &mgmt.snap);
+    assert_int_equal(mgmt.snap.overload_signals, 0U);
+    assert_int_equal(mgmt.snap.overload_level, DP_OVERLOAD_NO_PCAP);
+    assert_false(mgmt.overload.quiet);
+    dp_mgmt_close(&mgmt);
+}
+
 static void test_shm_file_and_cleanup(void **state)
 {
     struct dp_mgmt_snapshot *snap = calloc(1U, sizeof(*snap));
@@ -423,6 +463,7 @@ static void test_shm_file_and_cleanup(void **state)
     assert_true(snap->heartbeat >= 2U);
     assert_true(snap->updated_ns > 0U);
     assert_int_equal(snap->state, DP_MGMT_STATE_RUNNING);
+    assert_int_equal(snap->overload_level, DP_OVERLOAD_NORMAL);
 
     /* 同一路径已有活实例：第二个实例拒绝启动，且不破坏第一个的套接字。 */
     memset(&params, 0, sizeof(params));
@@ -481,6 +522,20 @@ static void test_shm_file_and_cleanup(void **state)
     assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), -1);
     assert_non_null(strstr(error, "non-snapshot"));
     (void)unlink(g_fx->shm);
+    /* 布局 v1 遗留文件也可被 v2 替换。/ v2 replaces stale v1 snapshots. */
+    {
+        const uint32_t header[] = {DP_MGMT_SNAP_MAGIC, 1U};
+        off_t v1_size =
+            (off_t)(sizeof(uint64_t) + offsetof(struct dp_mgmt_snapshot, overload_level));
+
+        fd = open(g_fx->shm, O_CREAT | O_WRONLY, 0600);
+        assert_true(fd >= 0);
+        assert_int_equal(ftruncate(fd, v1_size), 0);
+        assert_int_equal(pwrite(fd, header, sizeof(header), sizeof(uint64_t)), sizeof(header));
+        (void)close(fd);
+        assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), 0);
+        dp_mgmt_close(second);
+    }
     assert_int_equal(dp_mgmt_init(second, &params, error, sizeof(error)), 0);
     second->stats_shm[0] = '\0';
     dp_mgmt_close(second);
@@ -500,6 +555,7 @@ int main(void)
         cmocka_unit_test(test_parse),
         cmocka_unit_test(test_out),
         cmocka_unit_test(test_shm_seqlock),
+        cmocka_unit_test(test_overload_sample),
     };
     const struct CMUnitTest socket_tests[] = {
         cmocka_unit_test(test_socket_commands),

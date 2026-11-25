@@ -538,6 +538,7 @@ int dp_pipe_core_main(void *arg)
             (void)dp_reclaim_poll(&core->reclaim, DP_PIPE_RECLAIM_POLL_MAX);
         }
         if (core->tier == 0U) {
+            dp_port_rx_monitor_poll(&core->rx_monitor, core->port_count, core->queue_id);
             if (atomic_load_explicit(pipeline->stop, memory_order_acquire)) {
                 break;
             }

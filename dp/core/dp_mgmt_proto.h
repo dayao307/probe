@@ -2,7 +2,7 @@
 #define PROBE_DP_MGMT_PROTO_H
 
 /*
- * T20 管理协议 v1（probe-dp 管理线程 ↔ probe-ctl / probe-cli，Unix 流套接字）。
+ * T20 管理协议 v2（probe-dp 管理线程 ↔ probe-ctl / probe-cli，Unix 流套接字）。
  *
  * 请求：一行 ASCII 命令，以 '\n' 结束，最长 DP_MGMT_MAX_LINE 字节（含 '\n'）：
  *   ping | version | status | stats | config show | stop | config load <N>
@@ -11,7 +11,7 @@
  * 失败时带 "error" 字符串。同一连接可顺序发送多个请求（按序应答）。
  * 本模块只做无状态的帧解析与有界 JSON 输出，不依赖 DPDK，便于 fuzz。
  *
- * T20 management protocol v1 (probe-dp management thread <-> probe-ctl / probe-cli over a Unix
+ * T20 management protocol v2 (probe-dp management thread <-> probe-ctl / probe-cli over a Unix
  * stream socket). Request: one ASCII command line terminated by '\n', at most DP_MGMT_MAX_LINE
  * bytes including '\n'. "config load <N>" is followed by exactly N bytes (N <= DP_CFGSW_MAX_TEXT)
  * of runtime.* configuration text. Response: one JSON line terminated by '\n', at most
@@ -24,7 +24,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DP_MGMT_PROTO_VERSION 1U
+#define DP_MGMT_PROTO_VERSION 2U
 #define DP_MGMT_MAX_LINE 256U
 #define DP_MGMT_MAX_PAYLOAD 65536U
 #define DP_MGMT_MAX_REQUEST (DP_MGMT_MAX_LINE + DP_MGMT_MAX_PAYLOAD)

@@ -3,7 +3,7 @@
 
 /*
  * T20 管理线程（实现方案 3.1、3.14 节；DP-IF-01/02/04）。运行在主 lcore（管理核），全部为冷路径：
- *   - Unix Socket 控制协议 v1（dp_mgmt_proto.h）：非阻塞 poll，最多 DP_MGMT_MAX_CLIENTS 个连接，
+ *   - Unix Socket 控制协议（dp_mgmt_proto.h）：非阻塞 poll，最多 DP_MGMT_MAX_CLIENTS 个连接，
  *     每连接收发缓冲在初始化时一次性分配，请求/响应均有长度上限；套接字权限 0600。
  *   - RCU 配置切换：config load 交给 dp_cfgsw；失败保持旧版本并回报。
  *   - 统计汇总：只读各核 cache line 对齐的原子计数器与端口计数，不在热路径加锁。
@@ -11,7 +11,7 @@
  *     updated_ns 为 CLOCK_REALTIME；控制面据 updated_ns 判定数据面存活。各核心跳
  *     （dp_cfgsw_reader.heartbeat）超过 DP_MGMT_STALL_MS 不变且未退出即记为卡死。
  *
- * T20 management thread on the main lcore (cold path only): Unix socket control protocol v1 with
+ * T20 management thread on the main lcore (cold path only): Unix socket control protocol with
  * non-blocking poll, at most DP_MGMT_MAX_CLIENTS connections, buffers allocated once at init and
  * bounded requests/responses, socket mode 0600; RCU config switching via dp_cfgsw (failure keeps
  * the old version); stats aggregation that only reads per-core cache-aligned atomic counters and
@@ -28,7 +28,12 @@
 #include "dp_cfgsw.h"
 #include "dp_conf.h"
 #include "dp_mgmt_proto.h"
+#include "dp_overload.h"
 #include "stats.h"
+
+struct dp_pipeline;
+struct dp_port_info;
+struct dp_port_rx_monitor;
 
 #ifndef PROBE_DP_VERSION
 #define PROBE_DP_VERSION "0.1.0"
@@ -40,7 +45,7 @@
 #define DP_MGMT_ERR_MAX 160U
 /* 共享内存快照魔数 "PDST"（小端）与布局版本 / Snapshot magic "PDST" and layout version. */
 #define DP_MGMT_SNAP_MAGIC 0x54534450U
-#define DP_MGMT_SNAP_LAYOUT 1U
+#define DP_MGMT_SNAP_LAYOUT 2U
 
 /* 快照状态 / Snapshot state. */
 enum dp_mgmt_state {
@@ -74,8 +79,8 @@ struct dp_mgmt_port_snap {
 };
 
 /*
- * 统计快照：共享内存布局 v1，全部字段小端、自然对齐、总长为 8 的倍数（布局见 dp/core/README）。
- * Stats snapshot: shared-memory layout v1, little-endian, naturally aligned, size multiple of 8.
+ * 统计快照：共享内存布局 v2，全部字段小端、自然对齐、总长为 8 的倍数（布局见 dp/core/README）。
+ * Stats snapshot: shared-memory layout v2, little-endian, naturally aligned, size multiple of 8.
  */
 struct dp_mgmt_snapshot {
     uint32_t magic;
@@ -104,6 +109,9 @@ struct dp_mgmt_snapshot {
     uint64_t requests;
     struct dp_mgmt_port_snap ports[DP_CONF_MAX_PORTS];
     struct dp_mgmt_core_snap cores[DP_CONF_MAX_LCORES];
+    uint32_t overload_level;
+    uint32_t overload_signals;
+    uint64_t overload_transitions;
 };
 
 #define DP_MGMT_SNAP_WORDS (sizeof(struct dp_mgmt_snapshot) / sizeof(uint64_t))
@@ -131,6 +139,7 @@ struct dp_mgmt_core_src {
     const struct dp_stats *stats;
     const struct dp_cfgsw_reader *rt;
     const _Atomic bool *finished;
+    const struct dp_port_rx_monitor *rx_monitor;
     uint64_t last_heartbeat;
     uint64_t last_change_ms;
 };
@@ -145,9 +154,10 @@ struct dp_mgmt_params {
     const char *stats_shm;
     uint32_t stats_interval_ms;
     uint32_t cfg_wait_ms;
-    const uint16_t *port_ids;
     uint16_t port_count;
     struct dp_cfgsw *cfgsw;
+    const struct dp_port_info *ports;
+    const struct dp_pipeline *pipeline;
 };
 
 /* 一个控制连接 / One control connection. */
@@ -182,6 +192,11 @@ struct dp_mgmt {
     uint64_t rejected_clients;
     uint32_t state;
     bool stop_requested;
+    struct dp_overload overload;
+    struct dp_overload_rx overload_rx[DP_CONF_MAX_PORTS];
+    uint64_t next_overload_ms;
+    _Atomic uint64_t rx_sample_request;
+    uint32_t overload_signals;
     struct dp_mgmt_snapshot snap;
 };
 
@@ -191,7 +206,7 @@ int dp_mgmt_init(struct dp_mgmt *mgmt, const struct dp_mgmt_params *params, char
 /* 登记一个数据面核（启动 Worker 前）/ Register a data-plane core (before launch). */
 int dp_mgmt_add_core(struct dp_mgmt *mgmt, uint16_t lcore, uint8_t role,
                      const struct dp_stats *stats, const struct dp_cfgsw_reader *rt,
-                     const _Atomic bool *finished);
+                     const _Atomic bool *finished, struct dp_port_rx_monitor *rx_monitor);
 /*
  * 一个管理周期：最多等待 timeout_ms 处理控制连接，回收旧配置，到期则发布快照与心跳。
  * One management round: serve connections for up to timeout_ms, reclaim old configs, and publish

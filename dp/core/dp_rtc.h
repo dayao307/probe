@@ -15,6 +15,7 @@
 
 #include "dp_cfgsw.h"
 #include "dp_conf.h"
+#include "dp_port.h"
 #include "dp_stage.h"
 #include "dp_stage_internal.h"
 #include "pkt_meta.h"
@@ -48,6 +49,7 @@ struct dp_rtc_worker {
     struct dp_count_state count;
     /* T20 第 3 部分：配置读者与心跳 / Part 3: config reader and heartbeat. */
     struct dp_cfgsw_reader rt;
+    struct dp_port_rx_monitor rx_monitor;
 } __rte_cache_aligned;
 
 /* 计数阶段：统计包数、字节数、段数并累加摘要，下一跳一律 CONTINUE。 */

@@ -125,6 +125,7 @@ struct dp_pipe_core {
     /* T20 第 3 部分：配置读者与心跳（静默点已由 pipeline QSBR 报告）。
      * Part 3: config reader and heartbeat (quiescent states go to the pipeline QSBR). */
     struct dp_cfgsw_reader rt;
+    struct dp_port_rx_monitor rx_monitor;
 } __rte_cache_aligned;
 
 /* dp_pipeline_init 参数 / Parameters of dp_pipeline_init. */

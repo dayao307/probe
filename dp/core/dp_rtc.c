@@ -159,6 +159,7 @@ int dp_rtc_worker_main(void *arg)
         uint32_t received = dp_rtc_poll_once(worker);
 
         dp_cfgsw_reader_round(&worker->rt);
+        dp_port_rx_monitor_poll(&worker->rx_monitor, worker->port_count, worker->queue_id);
         if (received > 0U) {
             last_activity = rte_rdtsc();
         } else if (worker->idle_exit_tsc != 0U &&

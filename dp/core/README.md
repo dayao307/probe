@@ -1,4 +1,4 @@
-# dp/core — 数据面核心（T20 第 1~3 部分）
+# dp/core — 数据面核心（T20 第 1~4 部分）
 
 本目录同时包含 T11 的公共接口最小实现（`config.c`、`flow.c`、`stats.c` 等）与 T20 新增的
 数据面骨架。本 README 只描述 T20 部分。
@@ -47,7 +47,7 @@
 - **级与核**：级 0 = RX；pipeline2 级 1 = Worker；pipeline3 级 1 = 会话、级 2 = 检测。核按 `dp_lcore_plan` 顺序映射，第 i 个 RX 核轮询各端口的 RX 队列 i。
 - **级间 ring**：相邻两级按“生产核 × 消费核”建 SPSC `rte_ring`（`RING_F_SP_ENQ|RING_F_SC_DEQ|RING_F_EXACT_SZ`，容量恰为 `dataplane.ring_size`），每条 ring 只有一个生产者和一个消费者，入队/出队尾指针的 release/acquire 完成 mbuf 所有权交接，不依赖 x86 强内存序。消费核每轮从不同上游 ring 起始轮询，避免饥饿。
 - **分发**：RX 级 `dp_symhash_stage` 写 `pkt_meta.symmetric_hash`；级 1 目标 = `hash × n >> 32`；级 2 先对 hash 做一次 CRC32C 混洗再映射，同一会话两个方向固定同一会话核、同一检测核，会话核是唯一修改者。批内按目标分组且组内保持到达顺序。
-- **水位与反压**：生产者用入队返回的剩余空间计算占用；≥ `ring_size × ring_high_watermark` 记一次高水位事件，回落到高水位一半以下解除（滞回），`dp_pipeline_pressure()` 供管理线程实时读取，为第 4 部分过载状态机预留。ring 满：`drop` 立即丢弃并计 `DP_STAT_RING_FULL`；`wait` 在 `ring_wait_us` 内自旋重试，超时仍丢弃，绝不无限阻塞上游。`auto`（默认）= net_pcap 离线回放用 `wait`（保证与 RTC 输出一致），PCI 在线口用 `drop`。
+- **水位与反压**：生产者用入队返回的剩余空间计算占用；≥ `ring_size × ring_high_watermark` 记一次高水位事件，回落到高水位一半以下解除（滞回），`dp_pipeline_pressure()` 供管理线程检测过载。ring 满：`drop` 立即丢弃并计 `DP_STAT_RING_FULL`；`wait` 在 `ring_wait_us` 内自旋重试，超时仍丢弃，绝不无限阻塞上游。`auto`（默认）= net_pcap 离线回放用 `wait`（保证与 RTC 输出一致），PCI 在线口用 `drop`。
 - **在途计数**：带 `pkt_meta.flow` 的报文入下一级前 `dp_flow_inflight_acquire`，下一级处理完（转发或释放）后 `dp_flow_inflight_release`；下一跳先加计数、本跳后释放，报文在 pipeline 中始终持有至少一次计数。acquire 失败（会话已关闭）的报文丢弃并计 `flow_closed`。
 - **QSBR 延迟回收**：全部 pipeline 核注册到同一 `rte_rcu_qsbr`，每轮轮询后报告静默点，退出前 offline。级 1（会话归属核）各带一个 1024 项 `dp_reclaim_queue`：`dp_flow_retire` 先确保队列有空位，再 CAS inflight 0 → CLOSED，成功后取 QSBR 令牌入队；轮询间隙非阻塞执行已过宽限期的回调（每轮至多 8 个）。不经 `pkt_meta.flow`、只通过共享会话表读会话的检测核由宽限期保护。
 - **阶段**：每级独立阶段数组（可为空，会话级暂空待 T22）；跨核只支持 CONTINUE/DROP，`DP_NEXT_STAGE` 跳转计 `stage_errors` 并丢包。
@@ -86,7 +86,7 @@
 5. `stop` 命令置位后主循环与 SIGINT/SIGTERM、`run.duration_s`、Worker 全部完成同样走优雅退出；
    退出时写最终快照（`state = stopping`）并删除套接字与快照文件。
 
-协议（`dp_mgmt_proto.{h,c}`，版本 1）：请求为一行命令（≤ `DP_MGMT_MAX_LINE = 256` B，`\n` 结尾，容忍 `\r\n`），
+协议（`dp_mgmt_proto.{h,c}`，版本 2）：请求为一行命令（≤ `DP_MGMT_MAX_LINE = 256` B，`\n` 结尾，容忍 `\r\n`），
 响应为一行 JSON（≤ `DP_MGMT_MAX_RESPONSE = 32 KiB`，超出改为 `response too large` 错误）。
 每个连接固定 64 KiB+256 B 接收缓冲，同一连接可流水线发送多条请求。
 
@@ -94,14 +94,30 @@
 |------|---------|
 | `ping` | `pong`、管理心跳 |
 | `version` | 程序/协议/快照布局版本、各类上限 |
-| `status` | `state`、实例、PID、模式、uptime、`config_version`、`min_config_version`（各核已生效版本的最小值）、核数、已退出核、卡死核、待回收配置数 |
-| `stats` | 汇总计数与 `ports[]`、`cores[]`（lcore、角色、配置版本、心跳、包/丢包/ring 满、finished/stalled） |
+| `status` | `state`、实例、PID、模式、uptime、`config_version`、`min_config_version`（各核已生效版本的最小值）、核数、已退出核、卡死核、待回收配置数、过载状态与 `core_status[]` |
+| `stats` | 汇总计数与 `ports[]`、`cores[]`（lcore、角色、配置版本、心跳、包/丢包/ring 满、finished/stalled）、过载状态；`processing_drops` 为总软件丢包扣除 ring 满丢包（快照允许短暂不一致，差值最低为 0） |
 | `config show` | 当前热切换参数与切换/失败次数 |
 | `config load <N>` | 其后紧跟恰好 N 字节（≤ 64 KiB）配置文本；`status` 为 `ok`/`ok_pending`/`invalid`/`busy`，失败带 `error` 且 `version` 为仍在生效的旧版本 |
 | `stop` | 请求优雅退出 |
 
 错误处理：未知命令、空行 → `{"ok":false,"error":...}`，连接保持；行超长、含 NUL、`config load` 长度非法或超限
 → 返回错误后关闭连接（无法再定界）。
+
+### 过载检测与分级降级（第 4 部分）
+
+管理核每 100 ms 读取端口 `imissed` 增量、pipeline ring 高水位和 RX 核反馈的队列深度。RX 核每轮查看采样请求，
+只在收到新请求时查询本核的 RX 队列；PMD 可读取本核更新的队列状态（例如 hns3），管理核不直接跨核调用该 API。
+任一队列占用达到描述符数的 75%、`imissed` 上升或任一 ring 达到配置水位，即记为压力；队列查询不受支持时仍使用其他信号。
+端口统计读失败或运行中的 RX 核未反馈当前采样时，不将该次无压力样本计入恢复。首次读取与计数器重置只建立基线。
+
+有压力的采样逐次升一级（最高 L4）；连续无压力 30 秒降一级，每降一级按同样的窗口继续观察。
+等级是累积策略：L0 正常；L1 关闭策略 PCAP；L2 检测深度限至 64 KiB；L3 白名单和已识别大流旁路；
+L4 对新建会话按比例采样。不降低告警输出优先级。阶段接入时可通过 `dp_overload_level()` 原子读取策略，
+当前仅有计数阶段，不以丢弃报文模拟尚未实现的业务动作。
+
+`status`、`stats` 和退出摘要公开 `overload_level`（0–4）、`overload_signals`（位掩码：1 = RX 队列、
+2 = `imissed` 增量、4 = pipeline ring）和 `overload_transitions`。共享内存布局 v2 在 v1 尾部新增两个
+32 位字段（等级、信号）与一个 64 位字段（状态变化次数）；读取端应验证布局版本与大小。
 
 ### dp_stage_run_rtc 快速路径
 
@@ -167,7 +183,8 @@
 | DP-IF-01 配置下发 / DP-REL-06 热更新 | `config load` → 校验 → RCU 发布；失败保持旧版本并返回错误；`min_config_version` 可确认全部核已切换 |
 | DP-IF-02 状态与统计上报 | `status`/`stats` 命令与 mmap seqlock 快照（每核、每端口），周期 `run.stats_interval_ms` |
 | 实现方案 管理线程（心跳） | 管理心跳 + 每 Worker 心跳，2 s 无变化判 `stalled` |
-| DP-IF-03/04 | 第 4 部分（probe-cli、过载状态机） |
+| DP-REL-01 | 过载检测、L0–L4 状态机与逐级恢复；具体降级动作待业务阶段接入 |
+| DP-IF-03/04 | 管理协议 / `probe-cli` 查看状态、统计与加载配置；按条件抓包、查询会话及完整能力列表不在本分片 |
 
 ## 测试
 
@@ -177,6 +194,8 @@
   `test_dp_mgmt`（协议帧：分片、流水线、CRLF、超长行、NUL、`config load` 截断/超限；有界 JSON 转义与溢出；
   seqlock 写线程 × 读线程一致性；真实 Unix Socket 端到端：全部命令、跨核统计聚合、`min_config_version`、卡死判定、
   客户端上限、0600 权限、活实例冲突、残留套接字替换、非套接字拒绝、关闭清理）。
+- 第 4 部分新增 `test_dp_overload`（升降级、恢复滞回、计数重置与失败重新建立基线），`test_dp_mgmt` 覆盖 RX 核采样反馈、
+  过载字段和 v1 遗留快照；net_pcap 管理回归通过真实 `probe-cli` 验证状态、汇总/逐核统计、合法配置与失败回滚。
 - libFuzzer：`fuzz-conf`（配置文本 → 校验 → EAL 参数 / lcore 规划），种子 `tests/fuzz/corpus-conf/`；
   `fuzz-mgmt`（管理协议帧 → `config load` 载荷解析 → 有界 JSON 响应），种子 `tests/fuzz/corpus-mgmt/`。
 - net_pcap 端到端：`tests/netpcap/run.py`，对 `tests/pcap` 全部样本比对包数、字节、CRC32C 摘要与端口计数，另含双口同源、Jumbo 多段两项；三模式一致性：生成的 257 会话双向样本、Jumbo 样本与前 8 个 PCAP 分别以 rtc / pipeline2（1 RX + 2 Worker）/ pipeline3（1 RX + 2 会话 + 2 检测）运行，ring 只有 64 项以制造背压，要求 `packets/bytes/segments/digest` 完全一致、`ring_full=0`、多会话样本分发到全部末级核。pipeline2/3 分别需要 4/6 个 CPU，不足时 SKIP。第 3 部分新增“管理协议热切换”（rtc、pipeline2）：运行中先发非法配置确认被拒且版本不变，再发合法配置，轮询 `status` 直到 `min_config_version = 2`，最后 `stop` 退出并核对摘要包数/摘要值、`config_version`、`config_failures` 与套接字/快照文件已删除。
@@ -186,10 +205,10 @@
 ## 已知限制
 
 - pipeline 跨核只支持 CONTINUE/DROP，阶段跳转留待需要时扩展；阶段 `timer` 回调尚未调度（会话老化定时器随 T22 接入）。
-- 高水位只记事件与实时压力，降级动作（采样、跳过检测）属第 4 部分过载状态机。
+- 降级等级已发布，尚无 PCAP 存储、检测、旁路与新建会话采样阶段消费等级；未改变 RTC/pipeline 的收包及告警逻辑。
 - 回收队列容量固定 1024 项/会话核，满时 `dp_flow_retire` 返回 `QUEUE_FULL`，会话保持打开待下次老化重试。
 - `pipeline` 汇总的 `dispatch` 只统计末级计数阶段；会话级暂无业务阶段。
-- 无过载状态机与 probe-cli（第 4 部分）；`stalled` 只上报不自动处置。
+- `stalled` 只上报不自动处置。
 - 热切换参数目前只有 `struct dp_config` 的 4 个字段，尚无业务阶段读取它们（T21/T22 解析与会话老化接入时使用 `dp_cfgsw_reader.config`）；
   规则/特征库热更新不在本任务。
 - 管理套接字仅靠文件权限 0600 做访问控制，未校验对端 uid（`SO_PEERCRED`）。
@@ -201,8 +220,9 @@
 
 - 已完成：配置、EAL/NUMA 实例、lcore 角色、端口配置、net_pcap、RTC 调度与快速路径（第 1 部分）；pipeline2/3、级间 ring、水位与 ring 满策略、软件对称哈希、在途计数、QSBR 延迟回收、三模式一致性回归、pipeline 微基准（第 2 部分）。
 - 已完成（第 3 部分）：RCU 配置热切换（固定槽 + QSBR 宽限期，失败回滚）、管理线程与 Unix Socket 协议、统计汇总与 mmap seqlock 快照、管理/Worker 心跳与卡死检测。
-- 未完成：过载状态机、probe-cli（第 4 部分）。
-- 下一步：T20 第 4 部分（过载检测与降级、probe-cli）。
+- 已完成（第 4 部分）：过载检测、分级降级状态机与可观测状态，`probe-cli status`、`stats`、`config load`。
+- 未完成：业务阶段接入过载等级、实网卡线速验证。
+- 下一步：T21 第 1 部分（`dp/decode`），见 `docs/AI开发提示词.md` 的 T21 小节。
 
 ## 新增依赖
 

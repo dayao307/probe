@@ -374,6 +374,25 @@ int dp_port_read_counters(uint16_t port_id, struct dp_port_counters *counters)
     return 0;
 }
 
+void dp_port_rx_monitor_sample(struct dp_port_rx_monitor *monitor, uint64_t request,
+                               uint16_t port_count, uint16_t queue_id)
+{
+    uint64_t backlogged = 0U;
+    uint16_t i;
+
+    for (i = 0U; i < port_count; i++) {
+        const struct dp_port_info *port = &monitor->ports[i];
+        int count = rte_eth_rx_queue_count(port->port_id, queue_id);
+
+        if (count > 0 && (uint64_t)count * 4U >= (uint32_t)port->plan.rx_desc * 3U) {
+            backlogged = 1U;
+            break;
+        }
+    }
+    monitor->seen = request;
+    atomic_store_explicit(&monitor->result, request | backlogged, memory_order_release);
+}
+
 void dp_port_shutdown(uint16_t port_id)
 {
     if (rte_eth_dev_is_valid_port(port_id)) {
