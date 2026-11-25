@@ -216,6 +216,11 @@ PY
     if [ -d dp/include ]; then
         includes+=("-Idp/include")
     fi
+    for dir in dp/core dp/io; do
+        if [ -d "${dir}" ]; then
+            includes+=("-I${dir}")
+        fi
+    done
     if [ "${#unit_sources[@]}" -gt 0 ]; then
         clang-tidy --warnings-as-errors='*' "${unit_sources[@]}" -- -std=c11 \
             -D_DEFAULT_SOURCE "${mpm_define[@]}" "${includes[@]}" -Wall -Wextra "${cflags[@]}"
@@ -300,11 +305,20 @@ regression_check() {
         --pcap-dir tests/pcap
 }
 
+netpcap_check() {
+    python3 tests/netpcap/run.py --binary build/native/dp/probe-dp --pcap-dir tests/pcap
+}
+
+rtc_bench_check() {
+    build/native/tests/bench/bench-rtc 3.0
+}
+
 sanitizer_check() {
     meson_setup build/asan -Db_sanitize=address,undefined || return 1
     meson compile -C build/asan || return 1
     meson test -C build/asan --print-errorlogs || return 1
-    python3 tests/regress/run.py --binary build/asan/dp/probe-pcap-dump
+    python3 tests/regress/run.py --binary build/asan/dp/probe-pcap-dump || return 1
+    python3 tests/netpcap/run.py --binary build/asan/dp/probe-dp --pcap-dir tests/pcap --limit 20
 }
 
 fuzzer_check() {
@@ -322,6 +336,11 @@ fuzzer_check() {
     cp tests/fuzz/corpus/* "$event_corpus_dir/" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-event-libfuzzer" \
         build/fuzz/tests/fuzz/fuzz-event -runs=1000 "$event_corpus_dir" || fuzz_status=1
+    local conf_corpus_dir="build/fuzz/corpus-conf-ci-$(date +%s)"
+    mkdir -p "$conf_corpus_dir"
+    cp tests/fuzz/corpus-conf/* "$conf_corpus_dir/" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-conf-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-conf -runs=1000 "$conf_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
@@ -360,6 +379,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
             "缺少 aarch64-linux-gnu-gcc；安装方式: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu；设置 PROBE_REQUIRE_CROSS=1 可将其设为必需项"
     fi
     run_gate "PCAP JSONL 回归" regression_check
+    run_gate "net_pcap 收包→计数→退出（probe-dp RTC）" netpcap_check
+    run_gate "RTC 调度开销微基准（< 3%）" rtc_bench_check
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else

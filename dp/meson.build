@@ -29,6 +29,10 @@ executable(
 interface_sources = files(
   'core/config.c',
   'core/detect_buf.c',
+  'core/dp_conf.c',
+  'core/dp_eal.c',
+  'core/dp_lcore.c',
+  'core/dp_rtc.c',
   'core/dp_stage.c',
   'core/event.c',
   'core/flow.c',
@@ -40,6 +44,7 @@ interface_sources = files(
   'core/rcu.c',
   'core/stats.c',
   'core/gen/xdr_fields.c',
+  'io/dp_port.c',
 )
 interface_dependencies = [dpdk_dep]
 interface_c_args = []
@@ -47,10 +52,22 @@ if mpm_dep.found() and not cross_configure_only
   interface_dependencies += [mpm_dep]
   interface_c_args += ['-DMPM_HAVE_LIBHS=1']
 endif
-static_library(
+dp_include_dirs = include_directories('include', 'core', 'io')
+dp_interfaces_lib = static_library(
   'probe-dp-interfaces',
   interface_sources,
-  include_directories: include_directories('include'),
+  include_directories: dp_include_dirs,
+  dependencies: interface_dependencies,
+  c_args: interface_c_args,
+  install: false,
+)
+
+# T20：数据面主程序（EAL/NUMA 实例、端口接入、lcore 角色、RTC 调度）。
+probe_dp = executable(
+  'probe-dp',
+  'core/main/probe_dp.c',
+  include_directories: dp_include_dirs,
+  link_with: dp_interfaces_lib,
   dependencies: interface_dependencies,
   c_args: interface_c_args,
   install: false,

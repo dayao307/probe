@@ -1,0 +1,7 @@
+instance.id = 1
+instance.numa = 1
+dataplane.sched_mode = pipeline3
+eal.main_lcore = 58
+eal.lcores = 65-95
+port.0.pci = 0000:bd:00.0
+port.1.pci = 0000:bd:00.1

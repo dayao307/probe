@@ -63,6 +63,7 @@ endif
 
 subdir('dp')
 subdir('tests/unit')
+subdir('tests/bench')
 if get_option('fuzzing')
   subdir('tests/fuzz')
 endif

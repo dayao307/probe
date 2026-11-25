@@ -1,0 +1,6 @@
+eal.main_lcore = 0
+eal.lcores = 1
+eal.no_huge = 1
+eal.in_memory = 1
+eal.memory_mb = 256
+port.0.pcap = /tmp/a.pcap

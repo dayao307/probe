@@ -26,3 +26,16 @@ executable(
   link_args: fuzzer_link_args,
   install: false,
 )
+# T20：数据面配置文本 → 校验 → EAL 参数 / lcore 规划。
+executable(
+  'fuzz-conf',
+  'fuzz_conf.c',
+  '../../dp/core/dp_conf.c',
+  '../../dp/core/dp_eal.c',
+  '../../dp/core/dp_lcore.c',
+  include_directories: include_directories('../../dp/include', '../../dp/core'),
+  dependencies: dpdk_dep,
+  c_args: fuzzer_c_args,
+  link_args: fuzzer_link_args,
+  install: false,
+)
