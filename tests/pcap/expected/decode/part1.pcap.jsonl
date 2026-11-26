@@ -1,0 +1,8 @@
+{"dst_ip":"198.51.100.2","dst_port":0,"packets":1,"protocol":"ICMP","src_ip":"192.0.2.1","src_port":0}
+{"dst_ip":"2001:db8::2","dst_port":0,"packets":2,"protocol":"IP-0","src_ip":"2001:db8::1","src_port":0}
+{"dst_ip":"2001:db8::2","dst_port":0,"packets":2,"protocol":"IP-44","src_ip":"2001:db8::1","src_port":0}
+{"dst_ip":"2001:db8::2","dst_port":0,"packets":1,"protocol":"IP-50","src_ip":"2001:db8::1","src_port":0}
+{"dst_ip":"2001:db8::2","dst_port":0,"packets":1,"protocol":"IP-59","src_ip":"2001:db8::1","src_port":0}
+{"dst_ip":"198.51.100.2","dst_port":80,"packets":1,"protocol":"TCP","src_ip":"192.0.2.1","src_port":1234}
+{"dst_ip":"198.51.100.2","dst_port":0,"packets":1,"protocol":"UDP","src_ip":"192.0.2.1","src_port":0}
+{"dst_ip":"198.51.100.2","dst_port":53,"packets":4,"protocol":"UDP","src_ip":"192.0.2.1","src_port":1234}
