@@ -131,13 +131,21 @@ static enum dp_decode_drop parse_pppoe(struct decode_view *v, uint16_t *type)
     if (!session) {
         return DP_DECODE_OK;
     }
-    p = peek(v, 2U);
-    if (p == NULL || (p[0] & 1U) != 0U || (p[1] & 1U) == 0U) {
+    p = peek(v, 1U);
+    if (p == NULL) {
         return DP_DECODE_DROP_L2;
     }
-    uint16_t proto = be16(p);
+    uint32_t proto_len = (p[0] & 1U) != 0U ? 1U : 2U;
+    uint16_t proto = p[0];
+    if (proto_len == 2U) {
+        p = peek(v, proto_len);
+        if (p == NULL || (p[1] & 1U) == 0U) {
+            return DP_DECODE_DROP_L2;
+        }
+        proto = be16(p);
+    }
     *type = proto == 0x21U ? ETH_IPV4 : proto == 0x57U ? ETH_IPV6 : 0U;
-    v->pos += 2U;
+    v->pos += proto_len;
     return DP_DECODE_OK;
 }
 

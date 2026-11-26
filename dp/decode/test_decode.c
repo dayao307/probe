@@ -149,6 +149,43 @@ static void test_l2_limits(void **state)
     assert_int_equal(dp_decode_packet(&mbuf, &meta, &l2), DP_DECODE_DROP_L2);
 }
 
+static void test_pppoe_compressed_protocol(void **state)
+{
+    (void)state;
+    uint8_t frame[61] = {[12] = 0x88U, [13] = 0x64U, [14] = 0x11U, [17] = 1U};
+    struct rte_mbuf mbuf;
+    struct pkt_meta meta = {0};
+
+    frame[19] = 21U;
+    frame[20] = 0x21U;
+    frame[21] = 0x45U;
+    frame[24] = 20U;
+    decode_test_mbuf(&mbuf, frame, sizeof(frame));
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_OK);
+    assert_int_equal(meta.key.ip_version, 4U);
+    assert_int_equal(meta.offsets.outer_l3, 21U);
+    assert_int_equal(meta.payload_offset, 41U);
+
+    memset(frame + 21U, 0, sizeof(frame) - 21U);
+    frame[19] = 41U;
+    frame[20] = 0x57U;
+    frame[21] = 0x60U;
+    frame[27] = 59U;
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_OK);
+    assert_int_equal(meta.key.ip_version, 6U);
+    assert_int_equal(meta.offsets.outer_l3, 21U);
+    assert_int_equal(meta.payload_offset, 61U);
+
+    frame[19] = 1U;
+    frame[20] = 0x23U;
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_OK);
+    assert_int_equal(meta.key.ip_version, 0U);
+    assert_int_equal(meta.payload_offset, 21U);
+    assert_int_equal(meta.payload_length, 0U);
+    frame[20] = 0x22U;
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_DROP_L2);
+}
+
 static void test_ipv6_extensions(void **state)
 {
     (void)state;
@@ -313,7 +350,7 @@ int main(void)
         cmocka_unit_test(test_bounds),    cmocka_unit_test(test_scatter_and_symmetric_hash),
         cmocka_unit_test(test_l2_limits), cmocka_unit_test(test_ipv6_extensions),
         cmocka_unit_test(test_fragments), cmocka_unit_test(test_stage_checksum),
-        cmocka_unit_test(test_dedup),
+        cmocka_unit_test(test_dedup),     cmocka_unit_test(test_pppoe_compressed_protocol),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
