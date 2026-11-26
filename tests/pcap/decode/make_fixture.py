@@ -79,14 +79,14 @@ def build():
 
     icmp = bytes.fromhex("0800000000010002") + b"x"
     row(eth(0x0800, ipv4(1, icmp)), version=4, proto=1,
-        l3=14, l4=34, payload=(42, 1))
+        l3=14, l4=34, payload=(38, 5))
     icmp6 = bytes.fromhex("8000000000010002") + b"x"
     chain = bytes((43, 0, 1, 4, 0, 0, 0, 0))
     chain += bytes((60, 0, 253, 0, 0, 0, 0, 0))
     chain += bytes((51, 0, 0, 0, 0, 0, 0, 0))
     chain += bytes((58, 2)) + bytes(14)
     row(eth(0x86DD, ipv6(0, chain + icmp6)), version=6, proto=58,
-        l3=14, l4=94, payload=(102, 1))
+        l3=14, l4=94, payload=(98, 5))
     row(eth(0x86DD, ipv6(50, bytes(12))), version=6, proto=50, l3=14, payload=(54, 12))
     row(eth(0x86DD, ipv6(59, b"")), version=6, proto=59, l3=14, payload=(54, 0))
 

@@ -346,7 +346,7 @@ static enum dp_decode_drop parse_l4(struct decode_view *v, struct pkt_meta *meta
             return DP_DECODE_OK;
         }
         ports = false;
-        size = 8U;
+        size = 4U;
         break;
     case 50:
         return v->end - v->pos < 8U ? DP_DECODE_DROP_L4 : DP_DECODE_OK;

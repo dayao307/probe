@@ -7,8 +7,8 @@
 {"ip_version":4,"l4_proto":17,"src":"192.0.2.1","dst":"198.51.100.2","src_port":1234,"dst_port":53,"l2":0,"l3":22,"l4":42,"payload_offset":50,"payload_length":1,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
 {"ip_version":0,"l4_proto":0,"src":"","dst":"","src_port":0,"dst_port":0,"l2":0,"l3":0,"l4":0,"payload_offset":17,"payload_length":2,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
 {"ip_version":0,"l4_proto":0,"src":"","dst":"","src_port":0,"dst_port":0,"l2":0,"l3":0,"l4":0,"payload_offset":14,"payload_length":28,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
-{"ip_version":4,"l4_proto":1,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l2":0,"l3":14,"l4":34,"payload_offset":42,"payload_length":1,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
-{"ip_version":6,"l4_proto":58,"src":"2001:db8::1","dst":"2001:db8::2","src_port":0,"dst_port":0,"l2":0,"l3":14,"l4":94,"payload_offset":102,"payload_length":1,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
+{"ip_version":4,"l4_proto":1,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l2":0,"l3":14,"l4":34,"payload_offset":38,"payload_length":5,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
+{"ip_version":6,"l4_proto":58,"src":"2001:db8::1","dst":"2001:db8::2","src_port":0,"dst_port":0,"l2":0,"l3":14,"l4":94,"payload_offset":98,"payload_length":5,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
 {"ip_version":6,"l4_proto":50,"src":"2001:db8::1","dst":"2001:db8::2","src_port":0,"dst_port":0,"l2":0,"l3":14,"l4":0,"payload_offset":54,"payload_length":12,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
 {"ip_version":6,"l4_proto":59,"src":"2001:db8::1","dst":"2001:db8::2","src_port":0,"dst_port":0,"l2":0,"l3":14,"l4":0,"payload_offset":54,"payload_length":0,"flags":0,"drop_reason":0,"vlan_id":[],"mpls_count":0}
 {"ip_version":4,"l4_proto":17,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l2":0,"l3":14,"l4":0,"payload_offset":34,"payload_length":8,"flags":1,"drop_reason":0,"vlan_id":[],"mpls_count":0}

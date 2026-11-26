@@ -223,6 +223,40 @@ static void test_ipv6_extensions(void **state)
     assert_int_equal(meta.payload_offset, 54U);
 }
 
+static void test_icmp_common_header(void **state)
+{
+    (void)state;
+    uint8_t frame[60] = {0};
+    struct rte_mbuf mbuf;
+    struct pkt_meta meta = {0};
+    decode_test_mbuf(&mbuf, frame, sizeof(frame));
+
+    ipv4(frame, 24U, 1U);
+    frame[34] = 253U;
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_OK);
+    assert_int_equal(meta.key.l4_proto, 1U);
+    assert_int_equal(meta.offsets.outer_l4, 34U);
+    assert_int_equal(meta.payload_offset, 38U);
+    assert_int_equal(meta.payload_length, 0U);
+    frame[17] = 23U;
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_DROP_L4);
+
+    memset(frame, 0, sizeof(frame));
+    frame[12] = 0x86U;
+    frame[13] = 0xddU;
+    frame[14] = 0x60U;
+    frame[19] = 6U;
+    frame[20] = 58U;
+    frame[54] = 155U;
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_OK);
+    assert_int_equal(meta.key.l4_proto, 58U);
+    assert_int_equal(meta.offsets.outer_l4, 54U);
+    assert_int_equal(meta.payload_offset, 58U);
+    assert_int_equal(meta.payload_length, 2U);
+    frame[19] = 3U;
+    assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_DROP_L4);
+}
+
 static void test_fragments(void **state)
 {
     (void)state;
@@ -347,10 +381,15 @@ static void test_dedup(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_bounds),    cmocka_unit_test(test_scatter_and_symmetric_hash),
-        cmocka_unit_test(test_l2_limits), cmocka_unit_test(test_ipv6_extensions),
-        cmocka_unit_test(test_fragments), cmocka_unit_test(test_stage_checksum),
-        cmocka_unit_test(test_dedup),     cmocka_unit_test(test_pppoe_compressed_protocol),
+        cmocka_unit_test(test_bounds),
+        cmocka_unit_test(test_scatter_and_symmetric_hash),
+        cmocka_unit_test(test_l2_limits),
+        cmocka_unit_test(test_ipv6_extensions),
+        cmocka_unit_test(test_fragments),
+        cmocka_unit_test(test_stage_checksum),
+        cmocka_unit_test(test_dedup),
+        cmocka_unit_test(test_pppoe_compressed_protocol),
+        cmocka_unit_test(test_icmp_common_header),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
