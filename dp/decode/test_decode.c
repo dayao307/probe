@@ -257,6 +257,44 @@ static void test_icmp_common_header(void **state)
     assert_int_equal(dp_decode_packet(&mbuf, &meta, NULL), DP_DECODE_DROP_L4);
 }
 
+static void test_icmp_echo_length(void **state)
+{
+    (void)state;
+    uint8_t v4[42] = {0};
+    uint8_t v6[62] = {[12] = 0x86U, [13] = 0xddU, [14] = 0x60U, [20] = 58U};
+    struct decode_test_packet v4_pkt = {0}, v6_pkt = {0};
+    struct rte_mbuf *packets[] = {&v4_pkt.mbuf, &v6_pkt.mbuf};
+    uint8_t next[2];
+    struct dp_decode_worker worker;
+    struct dp_stage_ctx ctx = {.user_data = &worker};
+    ipv4(v4, 28U, 1U);
+    decode_test_mbuf(&v4_pkt.mbuf, v4, sizeof(v4));
+    decode_test_mbuf(&v6_pkt.mbuf, v6, sizeof(v6));
+    assert_true(dp_decode_worker_init(&worker, NULL, 0U, 0U, 0U, false));
+
+    for (unsigned reply = 0U; reply < 2U; ++reply) {
+        v4[34] = reply ? 0U : 8U;
+        v6[54] = reply ? 129U : 128U;
+        for (uint8_t size = 4U; size < 8U; ++size) {
+            v4[17] = 20U + size;
+            v6[19] = size;
+            assert_int_equal(dp_decode_stage.process(&ctx, packets, 2U, next), 2U);
+            assert_int_equal(next[0], DP_NEXT_DROP);
+            assert_int_equal(next[1], DP_NEXT_DROP);
+            assert_int_equal(v4_pkt.meta.drop_reason, DP_DECODE_DROP_L4);
+            assert_int_equal(v6_pkt.meta.drop_reason, DP_DECODE_DROP_L4);
+        }
+        v4[17] = 28U;
+        v6[19] = 8U;
+        assert_int_equal(dp_decode_stage.process(&ctx, packets, 2U, next), 2U);
+        assert_int_equal(next[0], DP_NEXT_CONTINUE);
+        assert_int_equal(next[1], DP_NEXT_CONTINUE);
+        assert_int_equal(v4_pkt.meta.payload_length, 4U);
+        assert_int_equal(v6_pkt.meta.payload_length, 4U);
+    }
+    assert_int_equal(worker.counters.dropped[DP_DECODE_DROP_L4], 16U);
+}
+
 static void test_fragments(void **state)
 {
     (void)state;
@@ -390,6 +428,7 @@ int main(void)
         cmocka_unit_test(test_dedup),
         cmocka_unit_test(test_pppoe_compressed_protocol),
         cmocka_unit_test(test_icmp_common_header),
+        cmocka_unit_test(test_icmp_echo_length),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

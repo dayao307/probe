@@ -373,6 +373,11 @@ static enum dp_decode_drop parse_l4(struct decode_view *v, struct pkt_meta *meta
             return DP_DECODE_DROP_L4;
         }
         v->end = v->pos + length;
+    } else if (!ports) {
+        bool echo = proto == 1U ? (p[0] == 0U || p[0] == 8U) : (p[0] == 128U || p[0] == 129U);
+        if (echo && v->end - v->pos < 8U) {
+            return DP_DECODE_DROP_L4;
+        }
     }
     if (ports) {
         memcpy(&meta->key.src_port, p, 2U);
