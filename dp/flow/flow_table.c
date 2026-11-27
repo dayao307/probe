@@ -771,6 +771,9 @@ static uint64_t next_session_id(struct flow_worker *w, uint64_t tsc)
         w->stats.session_id_borrowed++;
         (void)dp_session_id_generator_next(&w->ids, second, &id);
     }
+    if (id == 0U) {
+        (void)dp_session_id_generator_next(&w->ids, second, &id);
+    }
     w->id_second = second;
     return id;
 }

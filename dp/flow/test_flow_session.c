@@ -348,6 +348,35 @@ static void session_ids_unique(void **state)
     assert_true(flow_worker_destroy(w));
 }
 
+static void session_id_zero_is_skipped(void **state)
+{
+    struct capture c;
+    struct flow_worker_params params = flow_test_params(8U);
+    struct flow_worker *w;
+    struct dp_session_id_fields fields;
+    struct dp_flow *flow;
+
+    (void)state;
+    memset(&c, 0, sizeof(c));
+    params.tsc_hz = HZ;
+    params.instance_id = 0U;
+    params.lcore_index = 0U;
+    params.boot_tsc = SEC(3);
+    params.sink = (struct flow_record_sink){capture_ready, capture_emit, &c};
+    w = flow_worker_create("flow-id-zero", &params);
+    assert_non_null(w);
+    flow = tcp(w, 14U, SEC(3), false, 0x02U, 1U, 0U);
+    assert_non_null(flow);
+    assert_int_not_equal(flow->cl0.session_id, 0U);
+    assert_true(dp_session_id_decode(flow->cl0.session_id, &fields));
+    assert_int_equal(fields.instance_id, 0U);
+    assert_int_equal(fields.lcore_id, 0U);
+    assert_int_equal(fields.startup_seconds, 0U);
+    assert_int_equal(fields.sequence, 1U);
+    flow_worker_flush(w);
+    assert_true(flow_worker_destroy(w));
+}
+
 static const struct dp_event_tlv *find(const struct dp_event_tlv *t, size_t n, uint16_t id)
 {
     for (size_t i = 0U; i < n; i++) {
@@ -505,6 +534,7 @@ int main(void)
         cmocka_unit_test(interim_records),
         cmocka_unit_test(sink_backpressure),
         cmocka_unit_test(session_ids_unique),
+        cmocka_unit_test(session_id_zero_is_skipped),
         cmocka_unit_test(encode_fields),
     };
 
