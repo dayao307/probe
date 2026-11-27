@@ -1,7 +1,9 @@
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "g5sbi_h2.h"
 
@@ -90,9 +92,16 @@ static void write_json_field(FILE *file, const char *name, const char *value, bo
     json_escape(file, value);
 }
 
+static FILE *open_private_output(const char *path, const char *mode)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+
+    return fd < 0 ? NULL : fdopen(fd, mode);
+}
+
 static int write_users(const char *path, const struct g5sbi_user_table *table)
 {
-    FILE *file = fopen(path, "w");
+    FILE *file = open_private_output(path, "w");
     size_t i;
 
     if (file == NULL) {
@@ -183,7 +192,7 @@ int main(int argc, char **argv)
     }
     c2s = read_file(c2s_path, &c2s_len);
     s2c = read_file(s2c_path, &s2c_len);
-    output.tlv = fopen(tlv_path, "wb");
+    output.tlv = open_private_output(tlv_path, "wb");
     if (c2s == NULL || s2c == NULL || output.tlv == NULL) {
         fprintf(stderr, "Failed to open input or output file\n");
         goto out;
