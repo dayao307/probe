@@ -313,20 +313,31 @@ enum dp_reasm_result dp_reasm_insert(struct dp_decode_worker *worker, struct rte
         return DP_REASM_DROP;
     }
     uint8_t at = e->count;
+    uint8_t kind = DP_ESCAPE_NONE;
+    uint32_t ov_lo = 0U;
+    uint32_t ov_hi = 0U;
     for (uint8_t i = 0; i < e->count; ++i) {
         uint32_t other = f[i].offset + f[i].length;
-        if (offset < other && f[i].offset < end) {
+        if (offset < other && f[i].offset < end && kind != DP_ESCAPE_FRAG_CONFLICT) {
             uint32_t lo = offset > f[i].offset ? offset : f[i].offset;
             uint32_t hi = end < other ? end : other;
             bool same = same_bytes(f[i].mbuf, f[i].data_offset + (lo - f[i].offset), mbuf,
                                    d->frag.data_offset + (lo - offset), hi - lo);
-            escape(worker, meta, d, same ? DP_ESCAPE_FRAG_OVERLAP : DP_ESCAPE_FRAG_CONFLICT, lo,
-                   hi - lo);
-            return DP_REASM_DROP;
+            if (!same || kind == DP_ESCAPE_NONE) {
+                ov_lo = lo;
+                ov_hi = hi;
+            } else {
+                ov_hi = hi;
+            }
+            kind = same ? DP_ESCAPE_FRAG_OVERLAP : DP_ESCAPE_FRAG_CONFLICT;
         }
         if (at == e->count && f[i].offset > offset) {
             at = i;
         }
+    }
+    if (kind != DP_ESCAPE_NONE) {
+        escape(worker, meta, d, kind, ov_lo, ov_hi - ov_lo);
+        return DP_REASM_DROP;
     }
     if (e->count == r->max_frags || e->segs + mbuf->nb_segs > DP_DECODE_MAX_SEGS ||
         (offset == 0U && d->frag.data_offset + REASM_MAX_DATAGRAM > DP_DECODE_MAX_FRAME * 2U)) {

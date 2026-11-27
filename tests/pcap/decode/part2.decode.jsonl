@@ -40,3 +40,9 @@
 {"ip_version":4,"l4_proto":17,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l3":14,"l4":0,"inner_l2":0,"inner_l3":0,"inner_l4":0,"payload_offset":34,"payload_length":16,"flags":1,"drop_reason":11,"tunnel_type":0,"tunnel_depth":0}
 {"ip_version":4,"l4_proto":17,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l3":14,"l4":0,"inner_l2":0,"inner_l3":0,"inner_l4":0,"payload_offset":34,"payload_length":8,"flags":1,"drop_reason":10,"tunnel_type":0,"tunnel_depth":0}
 {"escape":3,"ident":21845,"offset":8,"length":8,"overlap_offset":16,"overlap_length":0}
+{"ip_version":4,"l4_proto":17,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l3":14,"l4":0,"inner_l2":0,"inner_l3":0,"inner_l4":0,"payload_offset":34,"payload_length":8,"flags":1,"drop_reason":11,"tunnel_type":0,"tunnel_depth":0}
+{"ip_version":4,"l4_proto":17,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l3":14,"l4":0,"inner_l2":0,"inner_l3":0,"inner_l4":0,"payload_offset":34,"payload_length":8,"flags":1,"drop_reason":11,"tunnel_type":0,"tunnel_depth":0}
+{"ip_version":4,"l4_proto":17,"src":"192.0.2.1","dst":"198.51.100.2","src_port":0,"dst_port":0,"l3":14,"l4":0,"inner_l2":0,"inner_l3":0,"inner_l4":0,"payload_offset":34,"payload_length":16,"flags":1,"drop_reason":10,"tunnel_type":0,"tunnel_depth":0}
+{"escape":2,"ident":26214,"offset":0,"length":16,"overlap_offset":8,"overlap_length":8}
+{"ip_version":4,"l4_proto":17,"src":"10.0.0.1","dst":"10.0.0.2","src_port":0,"dst_port":0,"l3":14,"l4":34,"inner_l2":50,"inner_l3":64,"inner_l4":0,"payload_offset":84,"payload_length":16,"flags":3,"drop_reason":11,"tunnel_type":3,"tunnel_depth":1}
+{"ip_version":4,"l4_proto":17,"src":"10.0.0.1","dst":"10.0.0.2","src_port":0,"dst_port":0,"l3":14,"l4":34,"inner_l2":50,"inner_l3":64,"inner_l4":0,"payload_offset":84,"payload_length":8,"flags":3,"drop_reason":11,"tunnel_type":3,"tunnel_depth":1}

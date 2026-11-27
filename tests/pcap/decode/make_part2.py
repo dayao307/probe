@@ -205,6 +205,20 @@ def fragments():
     packet(frag4(OUT4, bytes(8), 0x5555, 8, False), addrs=OUT4, proto=17, l3=14, flags=1,
            drop=FRAGMENT, payload=(34, 8))
     escape(3, 0x5555, 8, 8, 16, 0)
+    # 新片跨两个已收片：前段一致、后段冲突，须报冲突。
+    packet(frag4(OUT4, bytes(8), 0x6666, 0, True), **held, payload=(34, 8))
+    packet(frag4(OUT4, bytes(8), 0x6666, 8, True), **held, payload=(34, 8))
+    packet(frag4(OUT4, bytes(8) + b"\xee" * 8, 0x6666, 0, True), addrs=OUT4, proto=17, l3=14,
+           flags=1, drop=FRAGMENT, payload=(34, 16))
+    escape(2, 0x6666, 0, 16, 8, 8)
+    # 两条 VNI 相同、外层地址不同的隧道内同 ID 内层分片，不得合并。
+    vx = pack("!II", 0x08000000, 5000 << 8)
+    d = udp(4000, 5005, bytes(16))
+    for outer, piece, offset, more in ((OUT4, d[:16], 0, True), (("192.0.2.9", OUT4[1]), d[16:], 16, False)):
+        inner = eth(0x0800, ip4(IN4, 17, piece, ident=0x7777, frag=(0x2000 if more else 0) | offset // 8))
+        packet(eth(0x0800, ip4(outer, 17, udp(40000, 4789, vx + inner))), addrs=IN4, proto=17,
+               l3=14, l4=34, il2=50, il3=64, payload=(84, len(piece)), flags=3, drop=HELD,
+               tunnel=VXLAN, depth=1)
 
 
 if __name__ == "__main__":
