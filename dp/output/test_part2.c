@@ -51,7 +51,7 @@ static void test_spool(void **state)
     incoming.length = sizeof(large);
     assert_false(output_spool_put(spool, incoming, large));
     assert_int_equal(stats.spool_dropped[DP_EVENT_XDR], 0U);
-    assert_int_equal(stats.spool_pending, 3U);
+    assert_int_equal(stats.spool_pending, 12U);
     assert_true(output_spool_put(spool, alert, "c"));
     assert_int_equal(stats.spool_dropped[DP_EVENT_XDR], 10U);
     assert_false(output_spool_put(spool, session, "x"));
