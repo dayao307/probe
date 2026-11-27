@@ -11,7 +11,7 @@
 
 #define IPFIX_REFRESH_MS 30000U
 #define IPFIX_IPV4_TEMPLATE 256U
-#define IPFIX_IPV6_TEMPLATE 257U
+#define IPFIX_TEMPLATE_COUNT 4U
 #define IPFIX_PACKET_MAX 256U
 
 struct output_ipfix {
@@ -19,7 +19,7 @@ struct output_ipfix {
     int fd;
     uint32_t domain;
     uint32_t sequence;
-    uint64_t refresh[2];
+    uint64_t refresh[IPFIX_TEMPLATE_COUNT];
 };
 
 struct ipfix_flow {
@@ -31,6 +31,7 @@ struct ipfix_flow {
     uint64_t bytes[2];
     uint16_t ports[2];
     uint8_t proto;
+    bool delta;
 };
 
 static uint64_t from_le(const struct dp_event_tlv *field)
@@ -93,6 +94,9 @@ static bool decode_flow(const uint8_t *data, size_t length, struct ipfix_flow *f
         case DP_XDR_SESSION_FIELD_TS:
             observed = from_le(f) / 1000000U;
             break;
+        case DP_XDR_SESSION_FIELD_COUNTER_MODE:
+            flow->delta = f->length == 5U && memcmp(f->value, "delta", 5U) == 0;
+            break;
         default:
             break;
         }
@@ -115,7 +119,7 @@ static uint8_t *be(uint8_t *out, uint64_t value, unsigned width)
     return out;
 }
 
-static uint8_t *write_template(uint8_t *out, bool ipv6, uint16_t id)
+static uint8_t *write_template(uint8_t *out, bool ipv6, bool delta, uint16_t id)
 {
     const uint16_t fields[][2] = {
         {ipv6 ? 27U : 8U, ipv6 ? 16U : 4U},
@@ -123,8 +127,8 @@ static uint8_t *write_template(uint8_t *out, bool ipv6, uint16_t id)
         {7U, 2U},
         {11U, 2U},
         {4U, 1U},
-        {2U, 8U},
-        {1U, 8U},
+        {delta ? 2U : 86U, 8U},
+        {delta ? 1U : 85U, 8U},
         {152U, 8U},
         {153U, 8U},
     };
@@ -191,13 +195,14 @@ void output_ipfix_send(struct output_ipfix *sink, const uint8_t *data, size_t le
         return;
     }
     const bool ipv6 = flow.src->length == 16U;
-    const uint16_t id = ipv6 ? IPFIX_IPV6_TEMPLATE : IPFIX_IPV4_TEMPLATE;
+    const unsigned index = (flow.delta ? 2U : 0U) + (ipv6 ? 1U : 0U);
+    const uint16_t id = (uint16_t)(IPFIX_IPV4_TEMPLATE + index);
     const uint64_t now = output_now_ms();
-    const bool refresh = now >= sink->refresh[ipv6];
+    const bool refresh = now >= sink->refresh[index];
     uint8_t packet[IPFIX_PACKET_MAX] = {0};
     uint8_t *set = packet + 16U;
     if (refresh) {
-        set = write_template(set, ipv6, id);
+        set = write_template(set, ipv6, flow.delta, id);
     }
     uint8_t *end = set + 4U;
     unsigned count = 0U;
@@ -221,7 +226,7 @@ void output_ipfix_send(struct output_ipfix *sink, const uint8_t *data, size_t le
         return;
     }
     if (refresh) {
-        sink->refresh[ipv6] = now + IPFIX_REFRESH_MS;
+        sink->refresh[index] = now + IPFIX_REFRESH_MS;
     }
     sink->sequence += count;
     sink->stats->ipfix_exported += count;

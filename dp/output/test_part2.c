@@ -125,7 +125,7 @@ static void plugin_close(void *context)
     fixture->closed++;
 }
 
-static uint32_t sample_flow(uint8_t data[SAMPLE_SIZE], bool ipv6)
+static uint32_t sample_flow(uint8_t data[SAMPLE_SIZE], bool ipv6, bool delta)
 {
     const uint8_t src[16] = {192U, 0U, 2U, 1U};
     const uint8_t dst[16] = {192U, 0U, 2U, 2U};
@@ -146,6 +146,8 @@ static uint32_t sample_flow(uint8_t data[SAMPLE_SIZE], bool ipv6)
         {DP_XDR_SESSION_FIELD_UP_BYTES, sizeof(up), up},
         {DP_XDR_SESSION_FIELD_DOWN_BYTES, sizeof(down), down},
         {DP_XDR_SESSION_FIELD_TS, sizeof(ts), ts},
+        {DP_XDR_SESSION_FIELD_COUNTER_MODE, delta ? 5U : 10U,
+         (const uint8_t *)(delta ? "delta" : "cumulative")},
     };
     return sample_event(data, DP_EVENT_SESSION, 7U, fields, sizeof(fields) / sizeof(fields[0]));
 }
@@ -201,10 +203,12 @@ static void test_ipfix_plugin(void **state)
     struct dp_output *out = dp_output_start(&config, queues, 1U);
     assert_non_null(out);
     uint8_t data[SAMPLE_SIZE];
-    uint32_t length = sample_flow(data, false);
+    uint32_t length = sample_flow(data, false, false);
     assert_true(dp_output_submit(&queue.queue, data, length));
     assert_true(dp_output_submit(&queue.queue, data, length));
-    length = sample_flow(data, true);
+    length = sample_flow(data, true, false);
+    assert_true(dp_output_submit(&queue.queue, data, length));
+    length = sample_flow(data, false, true);
     assert_true(dp_output_submit(&queue.queue, data, length));
     length = sample_session(data, 3U, 45U);
     assert_true(dp_output_submit(&queue.queue, data, length));
@@ -221,7 +225,7 @@ static void test_ipfix_plugin(void **state)
     assert_int_equal(stats.plugin_errors[0], 1U);
     assert_int_equal(stats.ipfix_errors, 0U);
     assert_int_equal(stats.ipfix_skipped, 1U);
-    assert_int_equal(stats.ipfix_exported, 5U);
+    assert_int_equal(stats.ipfix_exported, 7U);
 
     uint8_t packet[256];
     ssize_t received = recv(fd, packet, sizeof(packet), 0);
@@ -230,6 +234,8 @@ static void test_ipfix_plugin(void **state)
     assert_int_equal(from_be(packet + 16U, 2U), 2U);
     assert_int_equal(from_be(packet + 18U, 2U), 44U);
     assert_int_equal(from_be(packet + 24U, 4U), (8U << 16U) | 4U);
+    assert_int_equal(from_be(packet + 44U, 4U), (86U << 16U) | 8U);
+    assert_int_equal(from_be(packet + 48U, 4U), (85U << 16U) | 8U);
     assert_int_equal(from_be(packet + 60U, 2U), 256U);
     assert_int_equal(from_be(packet + 64U, 4U), UINT32_C(0xc0000201));
     assert_int_equal(from_be(packet + 72U, 2U), 12345U);
@@ -247,6 +253,11 @@ static void test_ipfix_plugin(void **state)
     assert_int_equal(from_be(packet + 20U, 2U), 257U);
     assert_int_equal(from_be(packet + 24U, 4U), (27U << 16U) | 16U);
     assert_int_equal(from_be(packet + 60U, 2U), 257U);
+    received = recv(fd, packet, sizeof(packet), 0);
+    check_header(packet, received, 5U);
+    assert_int_equal(from_be(packet + 20U, 2U), 258U);
+    assert_int_equal(from_be(packet + 44U, 4U), (2U << 16U) | 8U);
+    assert_int_equal(from_be(packet + 48U, 4U), (1U << 16U) | 8U);
     assert_int_equal(close(fd), 0);
 }
 
