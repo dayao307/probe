@@ -365,6 +365,181 @@ void g5sbi_config_init(struct g5sbi_config *config, const char *home_plmn)
     config->infer_local_by_interface = true;
 }
 
+static const uint8_t *find_bytes(const uint8_t *haystack, size_t haystack_len, const uint8_t *needle,
+                                 size_t needle_len)
+{
+    size_t i;
+
+    if (needle_len == 0U || haystack_len < needle_len) {
+        return NULL;
+    }
+    for (i = 0U; i + needle_len <= haystack_len; i++) {
+        if (memcmp(haystack + i, needle, needle_len) == 0) {
+            return haystack + i;
+        }
+    }
+    return NULL;
+}
+
+static bool locate_json_object(const uint8_t *body, size_t body_len, size_t *offset, size_t *length)
+{
+    size_t start;
+
+    for (start = 0U; start < body_len; start++) {
+        size_t depth = 0U;
+        size_t i;
+        bool in_string = false;
+        bool escaped = false;
+
+        if (body[start] != '{') {
+            continue;
+        }
+        for (i = start; i < body_len; i++) {
+            uint8_t c = body[i];
+            if (in_string) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    in_string = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                in_string = true;
+            } else if (c == '{') {
+                depth++;
+            } else if (c == '}' && depth > 0U) {
+                depth--;
+                if (depth == 0U) {
+                    *offset = start;
+                    *length = i - start + 1U;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static bool multipart_content_id(const uint8_t *headers, size_t headers_len, const char *wanted,
+                                 char *found, size_t capacity)
+{
+    const char *key = "content-id:";
+    size_t i;
+
+    for (i = 0U; i + strlen(key) <= headers_len; i++) {
+        size_t j;
+        size_t end;
+        size_t len;
+        if (strncasecmp((const char *)headers + i, key, strlen(key)) != 0 ||
+            (i != 0U && headers[i - 1U] != '\n')) {
+            continue;
+        }
+        j = i + strlen(key);
+        while (j < headers_len && (headers[j] == ' ' || headers[j] == '\t')) {
+            j++;
+        }
+        end = j;
+        while (end < headers_len && headers[end] != '\r' && headers[end] != '\n') {
+            end++;
+        }
+        while (end > j && (headers[end - 1U] == ' ' || headers[end - 1U] == '\t')) {
+            end--;
+        }
+        if (end > j && headers[j] == '<' && headers[end - 1U] == '>') {
+            j++;
+            end--;
+        }
+        len = end - j;
+        if (len >= capacity) {
+            len = capacity - 1U;
+        }
+        memcpy(found, headers + j, len);
+        found[len] = '\0';
+        return wanted != NULL && strcmp(found, wanted) == 0;
+    }
+    return false;
+}
+
+static size_t multipart_part_len(const uint8_t *body, size_t body_len, const char *content_id)
+{
+    static const uint8_t header_end[] = "\r\n\r\n";
+    const uint8_t *line_end;
+    const uint8_t *boundary_end;
+    size_t boundary_len;
+    const uint8_t *part;
+
+    if (body_len < 4U || body[0] != '-' || body[1] != '-' || content_id == NULL ||
+        content_id[0] == '\0') {
+        return 0U;
+    }
+    line_end = find_bytes(body, body_len, (const uint8_t *)"\r\n", 2U);
+    if (line_end == NULL) {
+        return 0U;
+    }
+    boundary_len = (size_t)(line_end - body);
+    part = line_end + 2U;
+    while (part < body + body_len) {
+        const uint8_t *headers_end = find_bytes(part, (size_t)(body + body_len - part), header_end,
+                                                sizeof(header_end) - 1U);
+        const uint8_t *content;
+        const uint8_t *next;
+        char found[128] = {0};
+        size_t len;
+
+        if (headers_end == NULL) {
+            return 0U;
+        }
+        content = headers_end + 4U;
+        next = find_bytes(content, (size_t)(body + body_len - content), body, boundary_len);
+        if (next == NULL) {
+            return 0U;
+        }
+        len = (size_t)(next - content);
+        if (len >= 2U && content[len - 2U] == '\r' && content[len - 1U] == '\n') {
+            len -= 2U;
+        }
+        if (multipart_content_id(part, (size_t)(headers_end - part), content_id, found,
+                                 sizeof(found))) {
+            return len;
+        }
+        boundary_end = find_bytes(next + boundary_len, (size_t)(body + body_len - next - boundary_len),
+                                  (const uint8_t *)"\r\n", 2U);
+        if (boundary_end == NULL) {
+            return 0U;
+        }
+        part = boundary_end + 2U;
+    }
+    return 0U;
+}
+
+static size_t multipart_binary_len(const uint8_t *body, size_t body_len, yyjson_val *root,
+                                   const char *key)
+{
+    yyjson_val *value = yyjson_obj_get(root, key);
+    yyjson_val *id;
+    const char *text;
+
+    if (!yyjson_is_obj(value)) {
+        return 0U;
+    }
+    id = yyjson_obj_get(value, "contentId");
+    if (!yyjson_is_str(id)) {
+        return 0U;
+    }
+    text = yyjson_get_str(id);
+    if (text[0] == '<' && strlen(text) > 2U && text[strlen(text) - 1U] == '>') {
+        char inner[128];
+        copy_text(inner, sizeof(inner), text + 1);
+        inner[strlen(inner) - 1U] = '\0';
+        text = inner;
+        return multipart_part_len(body, body_len, text);
+    }
+    return multipart_part_len(body, body_len, text);
+}
+
 int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_type message_type,
                      const char *method, const char *path, const uint8_t *body, size_t body_len,
                      const struct g5sbi_config *config, struct g5sbi_signal *output)
@@ -386,7 +561,15 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
 
     doc = yyjson_read((const char *)body, body_len, 0);
     if (doc == NULL) {
-        return -1;
+        size_t json_offset = 0U;
+        size_t json_len = 0U;
+        if (!locate_json_object(body, body_len, &json_offset, &json_len)) {
+            return -1;
+        }
+        doc = yyjson_read((const char *)body + json_offset, json_len, 0);
+        if (doc == NULL) {
+            return -1;
+        }
     }
     root = yyjson_doc_get_root(doc);
     if (!yyjson_is_obj(root)) {
@@ -459,6 +642,22 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
     output->n2_sm_info_len = (uint32_t)json_binary_hint_len(root, "n2SmInfo");
     if (output->n2_sm_info_len == 0U) {
         output->n2_sm_info_len = (uint32_t)json_binary_hint_len(root, "n2Info");
+    }
+    if (body_len > 2U && body[0] == '-' && body[1] == '-') {
+        size_t multipart_len = multipart_binary_len(body, body_len, root, "n1SmMsg");
+        if (multipart_len == 0U) {
+            multipart_len = multipart_binary_len(body, body_len, root, "n1Info");
+        }
+        if (multipart_len != 0U) {
+            output->n1_sm_msg_len = (uint32_t)multipart_len;
+        }
+        multipart_len = multipart_binary_len(body, body_len, root, "n2SmInfo");
+        if (multipart_len == 0U) {
+            multipart_len = multipart_binary_len(body, body_len, root, "n2Info");
+        }
+        if (multipart_len != 0U) {
+            output->n2_sm_info_len = (uint32_t)multipart_len;
+        }
     }
     classify_roaming(output, config);
     choose_user_key(output);
