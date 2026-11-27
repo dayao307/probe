@@ -82,7 +82,7 @@ static struct rte_mbuf *copy_chain(struct rte_mempool *pool, const uint8_t *data
     return done == size ? head : (rte_pktmbuf_free(head), NULL);
 }
 
-#define STAGE_POOL 255U
+#define STAGE_POOL 8191U
 #define STAGE_ENTRIES 64U
 #define STAGE_FRAGS 8U
 
