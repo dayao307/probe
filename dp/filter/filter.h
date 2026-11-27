@@ -30,6 +30,7 @@
 #define DP_FILTER_RETIRE_SLOTS 8U
 #define DP_FILTER_ELEPHANT_RING_CAP 256U
 #define DP_FILTER_STAGE_NONE 0xFFU
+#define DP_FILTER_VLAN_PRESENT_BIT 0x8000U
 
 /* 过滤决策在 pkt_meta->reserved 内的过渡偏移（最后 8 字节）。 /
  * Transitional offset of filter decision inside pkt_meta->reserved (last 8 bytes). */

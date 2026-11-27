@@ -45,7 +45,7 @@ static uint16_t extract_vlan_be(const struct rte_mbuf *mbuf, uint16_t l2_off)
     }
     uint16_t tci = (uint16_t)(((uint16_t)hdr[14] << 8) | hdr[15]);
     uint16_t vid = tci & 0x0FFFU;
-    return rte_cpu_to_be_16(vid);
+    return rte_cpu_to_be_16((uint16_t)(DP_FILTER_VLAN_PRESENT_BIT | vid));
 }
 
 static uint8_t extract_tcp_flags(const struct rte_mbuf *mbuf, const struct pkt_meta *meta)

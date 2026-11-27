@@ -286,8 +286,14 @@ static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint
         ar->field[4].value.u16 = r->dst_port_min;
         ar->field[4].mask_range.u16 = r->dst_port_max;
 
-        ar->field[5].value.u16 = (uint16_t)(r->vlan_id & r->vlan_mask);
-        ar->field[5].mask_range.u16 = r->vlan_mask;
+        if (r->vlan_mask != 0U) {
+            ar->field[5].value.u16 =
+                (uint16_t)(DP_FILTER_VLAN_PRESENT_BIT | (r->vlan_id & r->vlan_mask));
+            ar->field[5].mask_range.u16 = (uint16_t)(DP_FILTER_VLAN_PRESENT_BIT | r->vlan_mask);
+        } else {
+            ar->field[5].value.u16 = 0U;
+            ar->field[5].mask_range.u16 = 0U;
+        }
 
         ar->field[6].value.u8 = (uint8_t)(r->tcp_flags & r->tcp_flags_mask);
         ar->field[6].mask_range.u8 = r->tcp_flags_mask;
@@ -383,8 +389,14 @@ static struct rte_acl_ctx *build_acl_v6(const struct dp_filter_rule *rules, uint
         ar->field[10].value.u16 = r->dst_port_min;
         ar->field[10].mask_range.u16 = r->dst_port_max;
 
-        ar->field[11].value.u16 = (uint16_t)(r->vlan_id & r->vlan_mask);
-        ar->field[11].mask_range.u16 = r->vlan_mask;
+        if (r->vlan_mask != 0U) {
+            ar->field[11].value.u16 =
+                (uint16_t)(DP_FILTER_VLAN_PRESENT_BIT | (r->vlan_id & r->vlan_mask));
+            ar->field[11].mask_range.u16 = (uint16_t)(DP_FILTER_VLAN_PRESENT_BIT | r->vlan_mask);
+        } else {
+            ar->field[11].value.u16 = 0U;
+            ar->field[11].mask_range.u16 = 0U;
+        }
 
         ar->field[12].value.u8 = (uint8_t)(r->tcp_flags & r->tcp_flags_mask);
         ar->field[12].mask_range.u8 = r->tcp_flags_mask;
