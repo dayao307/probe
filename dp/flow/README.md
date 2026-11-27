@@ -104,14 +104,14 @@ TCP 序号及 SYN 占用一个序号依据 [RFC 9293 §3.4](https://www.rfc-edit
 - **未完成**：正式上下游装配（T22 流表、T25+ 协议解析器 `gap` 接口、检测引擎与统一告警/统计输出）。
 - **接口变更申请**：沿用并跟踪 [T23-重组缺口回调](../../docs/interface-change/T23-重组缺口回调.md)（在 `dp/include/proto_parser.h` 增加 `gap` 通知回调前，通过模块内 `tcp_reasm_output.gap` 过渡）。
 
-# T22 会话管理（第 1 部分）
+# T22 会话管理（第 1、2 部分）
 
 ## 设计说明
 
 - 每个会话 Worker 持有一个无多写者标志的私有 `rte_hash`，索引申请容量为会话容量的 1.5 倍。会话和私有索引节点在启动时用 DPDK NUMA 分配器预分配，正常 EAL 使用大页，测试允许 `--no-huge`。每 NUMA 2000 万会话由接入方分配至各 Worker；T11 定义的每个会话仍为 256 B，额外的私有节点和哈希内存另计。
 - 五元组用网络字节序；先比较 IP 字节序列，同 IP 才按端口数值排序。补零未使用的 IPv4 联合体部分和保留字段。方向基准为观察到的首包，后续反向包命中同一会话。按批次查找和预取会话热行；批内后续未命中项复查，避免重复创建。先保护所有批查命中，再保护本批新建会话，避免淘汰仍要交给下游的指针。
 - 两层各 64 槽，低层 1 秒粒度，高层 64 秒粒度，支持最长 3600 秒超时。槽使用预分配侵入链表，超时依据最后活跃 TSC 向下取整到秒。活跃时只更新末包时间；轮到旧槽时复核、再调度。按工作预算分批推进，忙会话下一秒重试，可通过阶段 timer 在空闲时推进。
-- 满表先尝试按当前报文时间老化，额外老化预算由批内报文共享；若仍无可用槽位且没有等待回收的会话，再尝试淘汰最久未活跃的可释放会话，最多扫描 32 个候选。哈希桶拥塞、批内保护，以及在途引用或宽限期暂时阻止复用时，不建表但报文继续处理，`not_created_full` 加一。停机冲刷、老化、淘汰均经模块私有 `flow_release()`，但第 1 部分不输出话单。
+- 满表先尝试按当前报文时间老化，额外老化预算由批内报文共享；若仍无可用槽位且没有等待回收的会话，再尝试淘汰最久未活跃的可释放会话，最多扫描 32 个候选。哈希桶拥塞、批内保护，以及在途引用或宽限期暂时阻止复用时，不建表但报文继续处理，`not_created_full` 加一。停机冲刷、老化、淘汰、FIN/RST 关闭都经模块私有 `flow_release()`，由它输出最终话单（见第 2 部分）。
 - 批首仅按最早有效报文的时间推进时间轮，随后按到达顺序逐包检查哈希命中的截止时间并刷新。混合批的最晚有效报文时间保留给后续推进。若旧会话因本批已绑定、在途引用或回收队列满而不能关闭，本包走无会话路径并增加 `not_created_expired_busy`，不刷新旧会话。
 - 配置了回收队列的 pipeline 会话在引用归零后还要等 QSBR 宽限期才复用；直接回收模式仅适用于 RTC 或无跨核引用的调用方。调用方停止 Worker、排空下游后，通过 `flow_worker_flush()` 冲刷；若会话还在途或待回收，`flow_worker_destroy()` 拒绝释放存储。
 
@@ -121,19 +121,38 @@ TCP 序号及 SYN 占用一个序号依据 [RFC 9293 §3.4](https://www.rfc-edit
 - 流对象与私有节点分离；不修改冻结布局，也不把跨阶段信息藏进保留位。只写 flow 阶段归属字段，跨核引用复用按 T11/T20 的原子在途计数与 QSBR 规则执行。运行中不得在没有同步的下游读取可变的会话计数/时间字段。
 - 上游没有 IP 五元组（例如 ARP）或未建成会话时，保留降级逐包处理路径：`pkt_meta.flow=NULL`，有效 mbuf 不阻断。
 
+### 第 2 部分：TCP 状态、统计与会话话单
+
+- **入口**：`flow_worker_process_ex()` 接收 `struct flow_packet`（报文长度和主机序 seq/ack/window/flags）。阶段入口用 `flow_packet_from_mbuf()` 从 `inner_l4`（为 0 时用 `outer_l4`）有界读取 20 字节 TCP 头，跨段最多 16 段。旧接口 `flow_worker_process()` 保留，按无 TCP 信息处理。
+- **方向**：客户端是 TCP 主动方。首包为 SYN-ACK 时，发送方判为服务端；其余情况以首包发送方为客户端。话单五元组按客户端到服务端输出，up 表示客户端发出。
+- **TCP 状态机**：内部状态 NONE、SYN_SENT、SYN_RCVD、EST、MID、CLOSED。SYN 后进入 SYN_SENT，SYN-ACK 后进入 SYN_RCVD，客户端 ACK 后进入 EST；首包不是握手报文时进入 MID（中途接入）。双向 FIN 或任一 RST 进入 CLOSED。话单输出时映射为 `syn_only`、`half_open`、`established`、`midstream`、`closed`。SYN_SENT 和 SYN_RCVD 使用 `tcp_syn_timeout`（默认 30 s），CLOSED 使用 `tcp_close_timeout`（默认 5 s），两者都不超过 `tcp_timeout`。状态变化后重排时间轮。CLOSED 到期时，`end_reason` 为 `fin` 或 `rst`；其它到期为 `timeout`。
+- **RTT 与首包时延**：`rtt_server_us` 为 SYN 到 SYN-ACK 的时间，`rtt_client_us` 为 SYN-ACK 到客户端 ACK 的时间。`first_resp_ms` 为客户端首个载荷到服务端首个载荷的时间，仅在客户端载荷先到时有效。时间以相对首包的 32 位回绕微秒保存；用商余数和 32.32 定点乘法换算，并用无符号模差处理回绕。
+- **重传/乱序/零窗口**：每方向保存下一期望序号和推进时刻。段尾超过前沿时推进前沿；整个段落在前沿之后时，若距前沿推进不足一个 RTT（RTT 未知时为 3 ms），计为乱序，否则计为重传。零窗口只在从非零变为 0 时计数。所有计数饱和。
+- **数据归属**：T23 拥有 `dp_flow.cl1`。T22 不写该区，TCP 跟踪和载荷计数放在模块私有的每会话 64 B `flow_ext` 和私有节点里，冻结布局不变。
+- **session_id**：每 Worker 一个 `dp_session_id_generator`，`instance_id`、`lcore_index`、`boot_tsc` 由参数传入，建表时生成。秒数取相对 `boot_tsc` 的单调最大值，时钟回退时不重复。本秒 22 位序号耗尽时借用下一秒，计 `session_id_borrowed`，不回绕。
+- **最终话单只输出一次**：`flow_release()` 是唯一释放出口。顺序为：确认未被本批绑定并且哈希项存在；向出口查询 `ready`；用 `dp_flow_try_release()` 或 `dp_flow_retire()` 以 CAS 提交关闭；生成并 `emit` 最终话单；最后删除索引并回收。CAS 只能成功一次，失败路径不输出，所以每个结束会话只有一条最终话单。出口未就绪时，老化和淘汰推迟释放并计 `sink_deferred`，会话下一秒重试。停机冲刷不能等待，此时计 `final_dropped`。`final_records + final_dropped` 等于结束会话数。
+- **中间话单**：时间轮截止时间取 `min(老化截止, 首包秒 + (interim_seq+1) × interim_interval)`。中间话单不关闭会话，`interim_seq` 递增，`end_reason=interim`，`is_final=false`。最终话单的 `interim_seq` 为最后一个中间序号加 1，`is_final=true`。周期默认 300 s，`FLOW_INTERIM_DISABLED` 表示关闭。`interim_delta=true` 时，包数、字节数和载荷字节输出本周期增量（`counter_mode=delta`），默认输出累计值。出口未就绪时跳过本次中间话单并计 `interim_dropped`。
+- **满表半开优先**：淘汰时，先在 LRU 前 32 个候选中找 SYN_SENT/SYN_RCVD 会话，找不到再按原 LRU 淘汰。`end_reason=flow_full`，并计 `half_open_evicted`。
+- **话单编码**：`flow_record_encode()` 将 `struct flow_session_record` 编为 `DP_EVENT_SESSION` 事件（32 B 头加 TLV），字段 ID 为 `DP_XDR_SESSION_FIELD_*`。整数小端；枚举按 schema 值输出 UTF-8 字符串；IP 保持网络序原字节；端口为数值；`session_id` 从事件头补齐。调用方传入 `struct flow_clock` 锚点（`tsc0`、对应墙钟 `ns0`、频率 `hz`），编码器将 `ts`、`start_ts`、`end_ts` 转为墙钟纳秒。只有 TCP 会话输出 TCP 字段；`txn_count`/`alert_count`/应用信息只出现在最终话单。`record_id`、`community_id`、`l7_proto` 字符串、设备和地理信息由 T28/T25 补齐。
+
 ## 需求对照与进度
 
-| 要求 | 第 1 部分状态 |
+| 要求 | 状态 |
 |---|---|
-| DP-FLOW-01 | 双向 IPv4/IPv6 五元组、首包方向；可选 VLAN/VNI 见接口申请 |
+| DP-FLOW-01 | 双向 IPv4/IPv6 五元组、首包方向及 SYN-ACK 首包纠正；可选 VLAN/VNI 见接口申请 |
 | DP-FLOW-02 / 03 | 支持按每 NUMA 2000 万分配；1000 万插入、反向查找、老化测试和每包微基准；100G 实际 CPS/容量及整机吞吐尚未实测 |
-| DP-FLOW-05 | TCP/UDP/ICMP/其它分别可配；按 TCP 状态细分和中间话单待第 2 部分 |
-| DP-FLOW-06 / 08 | 限定扫描的 LRU 淘汰、满表计数、按源令牌桶；TCP 半开优先待第 2 部分 |
-| DP-FLOW-04 / 07、DP-XDR-03、附录 A.2 | 双向包/字节数及起止 TSC 已记录；TCP、其余统计、session_id 和最终/中间话单待第 2 部分 |
+| DP-FLOW-04 | 第 2 部分：SYN/SYN-ACK/ACK/FIN/RST 跟踪，识别仅 SYN、半开、中途接入、FIN/RST 关闭 |
+| DP-FLOW-05 | 按协议分别可配；TCP 握手和关闭阶段有单独超时；中间话单周期可配 |
+| DP-FLOW-06 / 08 | 限定扫描 LRU 淘汰且半开优先；满表计数；按源令牌桶 |
+| DP-FLOW-07、DP-XDR-03、附录 A.2 | 第 2 部分：双向包数、字节数、载荷、TCP 标志、重传、乱序、RTT、零窗口、首包时延、session_id、最终和中间话单 |
 
-**已知限制**：T21 并行开发期间，PCAP 测试只对已有固定双向样本提供解码元数据桩；其 JSON 是内部会话状态，不是话单。当前 `probe-dp` 未装配 flow 阶段；主程序接线需每阶段上下文、timer、退出回调顺序，详见 [接口变更申请](../../docs/interface-change/T22-会话阶段接入.md)。
+**已知限制**：
 
-**下一步**：T22 第 2 部分，见 `docs/AI开发提示词.md` → “T22 dp/flow 会话管理” → “续接提示词（第 2 个会话）”。
+- 仍未接入 `probe-dp` 主程序。话单出口 `flow_record_sink` 需要输出模块（T25/T28）用预分配 buffer 和事件环实现，参见接口申请。
+- 无 TCP 时间戳/SACK 解析，重传和乱序用前沿与 RTT 阈值估计。
+- PCAP 回归仍使用固定样本解码桩，输出最终话单 JSON。
+
+**下一步**：T22 已完成。后续由 T25/T28 实现话单出口并装配主程序。
 
 ## 验证命令
 
@@ -141,7 +160,7 @@ TCP 序号及 SYN 占用一个序号依据 [RFC 9293 §3.4](https://www.rfc-edit
 
 ```sh
 tools/ci_local.sh
-meson test -C build/native --print-errorlogs flow-table flow-table-10m flow-pcap-json
+meson test -C build/native --print-errorlogs flow-table flow-session flow-table-10m flow-pcap-json
 meson test -C build/fuzz --print-errorlogs fuzz-flow-smoke
 build/fuzz/dp/flow/fuzz-flow -max_total_time=600 -max_len=256
 build/native/dp/flow/bench-flow
