@@ -71,6 +71,29 @@ static struct dp_flow *tcp(struct flow_worker *w, uint32_t id, uint64_t tsc, boo
     return meta.flow;
 }
 
+static struct dp_flow *tcp_fin_burst(struct flow_worker *w, uint32_t id, uint64_t tsc)
+{
+    const bool reverse[] = {false, true, false, false, true, false};
+    const uint8_t flags[] = {0x02U, 0x12U, 0x10U, 0x11U, 0x11U, 0x10U};
+    const uint32_t seq[] = {100U, 500U, 101U, 101U, 501U, 102U};
+    struct pkt_meta metas[RTE_DIM(flags)] = {0};
+    struct pkt_meta *queries[RTE_DIM(flags)];
+    struct flow_packet packets[RTE_DIM(flags)] = {0};
+
+    for (size_t i = 0U; i < RTE_DIM(flags); i++) {
+        flow_test_meta(&metas[i], id, tsc + i, reverse[i]);
+        metas[i].port_id = 3U;
+        queries[i] = &metas[i];
+        packets[i] = (struct flow_packet){.wire_len = 54U,
+                                          .seq = seq[i],
+                                          .window = 1000U,
+                                          .tcp_flags = flags[i],
+                                          .tcp_valid = 1U};
+    }
+    flow_worker_process_ex(w, queries, packets, RTE_DIM(flags));
+    return metas[0].flow;
+}
+
 static void handshake_fin(void **state)
 {
     struct capture c;
@@ -121,6 +144,35 @@ static void handshake_fin(void **state)
     assert_int_equal(flow_worker_stats(w)->final_records, 1U);
     flow_worker_flush(w);
     assert_int_equal(c.count, 1U);
+    assert_true(flow_worker_destroy(w));
+}
+
+static void closed_tuple_reconnects_on_syn(void **state)
+{
+    struct capture c;
+    struct flow_worker *w = make_worker(&c, 8U, FLOW_INTERIM_DISABLED, false);
+    struct dp_flow *old_flow;
+    struct dp_flow *new_flow;
+    uint64_t old_session_id;
+
+    (void)state;
+    assert_non_null(w);
+    old_flow = tcp_fin_burst(w, 20U, 1000U);
+    assert_non_null(old_flow);
+    old_session_id = old_flow->cl0.session_id;
+    new_flow = tcp(w, 20U, 2000U, false, 0x02U, 1000U, 0U);
+    assert_non_null(new_flow);
+    assert_int_equal(c.count, 1U);
+    assert_int_equal(c.records[0].session_id, old_session_id);
+    assert_int_equal(c.records[0].end_reason, FLOW_END_FIN);
+    assert_int_equal(c.records[0].tcp_state, FLOW_TCP_CLOSED);
+    assert_int_not_equal(new_flow->cl0.session_id, old_session_id);
+    (void)tcp(w, 20U, 3000U, true, 0x12U, 2000U, 0U);
+    (void)tcp(w, 20U, 4000U, false, 0x10U, 1001U, 0U);
+    flow_worker_flush(w);
+    assert_int_equal(c.count, 2U);
+    assert_int_equal(c.records[1].session_id, new_flow->cl0.session_id);
+    assert_int_equal(c.records[1].tcp_state, FLOW_TCP_ESTABLISHED);
     assert_true(flow_worker_destroy(w));
 }
 
@@ -446,6 +498,7 @@ int main(void)
 {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(handshake_fin),
+        cmocka_unit_test(closed_tuple_reconnects_on_syn),
         cmocka_unit_test(synack_first_and_rst),
         cmocka_unit_test(midstream_retrans_ooo),
         cmocka_unit_test(syn_timeout_and_half_open_eviction),

@@ -1096,6 +1096,19 @@ void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas
             }
             flow = NULL;
         }
+        if (flow != NULL && packets[pos].tcp_valid != 0U &&
+            (packets[pos].tcp_flags & (TCP_SYN | TCP_ACK)) == TCP_SYN) {
+            uint32_t id = (uint32_t)(flow - w->flows);
+            struct flow_node *node = &w->nodes[id];
+
+            if (node->timeout_class == 0U && node->tcp_state == TS_CLOSED) {
+                if (!flow_expire_hit(w, flow, i, n, matches, &hits)) {
+                    w->stats.not_created_expired_busy++;
+                    continue;
+                }
+                flow = NULL;
+            }
+        }
         if (flow == NULL) {
             flow = flow_create(w, metas[pos], &packets[pos], &keys[i], hashes[i], dirs[i],
                                &aging_budget);
