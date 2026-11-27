@@ -358,6 +358,13 @@ fuzzer_check() {
     python3 tests/pcap/decode/make_fixture.py --fuzz-corpus "$decode_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-decode-libfuzzer" \
         build/fuzz/tests/fuzz/fuzz-decode -runs=1000 "$decode_corpus_dir" || fuzz_status=1
+    local reasm_corpus_dir="build/fuzz/corpus-reasm-ci-$(date +%s)"
+    python3 tests/pcap/decode/make_part2.py --fuzz-corpus "$decode_corpus_dir" \
+        --reasm-corpus "$reasm_corpus_dir" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-decode-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-decode -runs=1000 "$decode_corpus_dir" || fuzz_status=1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-reasm-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-decode-reasm -runs=1000 "$reasm_corpus_dir" || fuzz_status=1
     local output_corpus_dir="build/fuzz/corpus-output-ci-$(date +%s)"
     python3 dp/output/fuzz_seed.py "$output_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-output-libfuzzer" \
