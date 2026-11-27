@@ -303,6 +303,7 @@ static bool shard_close(struct dp_pcap_writer *writer)
     writer->buffer_used = 0U;
     writer->file_offset = 0U;
     writer->shard_used = 0U;
+    writer->disk_extent = 0U;
     count(writer, WC_SHARDS, 1U);
     return true;
 }
@@ -328,6 +329,7 @@ static bool shard_open(struct dp_pcap_writer *writer)
     int flags = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC;
     int written;
 
+    writer->disk_extent = 0U;
     writer->shard_open_ns = realtime_ns();
     writer->shard_seq++;
     written = snprintf(writer->path, sizeof(writer->path), "%s/probe-%u-%020llu-%06u.pcapng.part",
