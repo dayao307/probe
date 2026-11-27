@@ -183,6 +183,14 @@ int main(int argc, char **argv)
             rte_eal_cleanup();
             return 1;
         }
+        if (hdr->caplen > UINT16_MAX || hdr->caplen > rte_pktmbuf_tailroom(m)) {
+            rte_pktmbuf_free(m);
+            fprintf(stderr, "packet caplen %u exceeds mbuf tailroom\n", hdr->caplen);
+            pcap_close(cap);
+            dp_filter_manager_destroy(&mgr);
+            rte_eal_cleanup();
+            return 1;
+        }
         void *dst = rte_pktmbuf_append(m, (uint16_t)hdr->caplen);
         if (dst == NULL) {
             rte_pktmbuf_free(m);
