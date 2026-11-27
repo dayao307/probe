@@ -1,8 +1,8 @@
-# dp/pcap：策略存储（T26 第 1 部分）
+# dp/pcap：策略存储（T26）
 
 本模块实现 DP-PCAP 的“告警触发 + 策略存储”：Worker 侧每会话预触发缓存（最近 N 个报文的 mbuf 引用）与
 存储策略判定，独立写盘线程把报文写成 PCAPNG 分片（`O_DIRECT` + 预分配），每片附一个定长二进制索引。
-第 2 部分负责索引入 ClickHouse、本地热区环形覆盖与网络存储迁移。
+独立归档进程处理已关闭的分片，写入 ClickHouse、回收热区容量，并按策略迁移到网络存储。
 
 ## 需求对照
 
@@ -10,8 +10,8 @@
 |---|---|---|
 | DP-PCAP-01 | PCAP/PCAPNG 存储，纳秒时间戳 | PCAPNG（SHB/IDB/EPB），IDB `if_tsresol=9`，时间戳为纳秒；libpcap 读回校验，Wireshark 可打开 |
 | DP-PCAP-02 | 写盘速率、不阻塞采集 | 独立写线程 + 每 Worker SPSC 环；环满丢弃并计数；x86 VM 实测 12.7 Gbps（1500 B） |
-| DP-PCAP-03 | 告警 / 规则 / 截断策略；环形覆盖 | 告警触发（含触发前缓存回放）、IOC、指定 IP/端口会话、过滤 `detect_store`、会话前 N 包、`snaplen` 截断、触发后包数/单会话字节上限；**环形覆盖在第 2 部分** |
-| DP-PCAP-04 | 时间 + 五元组 + session_id 索引 | 每分片 `.idx`：每包 80 B 记录（ns 时间、session_id、五元组、偏移、长度、原因）；**写入 ClickHouse 在第 2 部分** |
+| DP-PCAP-03 | 告警 / 规则 / 截断策略；环形覆盖 | 告警、IOC、指定会话、过滤规则及前 N 包存储，支持包长截断和会话限额。热区及温区按容量覆盖最老分片，温区归档可选原因与最小分片年龄 |
+| DP-PCAP-04 | 时间 + 五元组 + session_id 索引 | 每包定长索引经 RowBinary 入 ClickHouse，查询返回稳定的分片引用和报文偏移 |
 | DP-PCAP-05 | 回溯预览与下载 | 未涉及（依赖第 2 部分索引与 T5x 后端） |
 | DP-PCAP-06 | 加密与访问审计 | 未涉及 |
 
@@ -27,6 +27,9 @@ detect 等前序阶段 ──pkt_meta/flow──▶ dp_pcap_stage（Worker，热
                          每 Worker rte_ring（SP/SC，定长元素，非阻塞）
                                        ▼
                          dp_pcap_writer 线程：对齐缓冲 → PCAPNG 分片 + .idx
+                                       │ 分片关闭并改名
+                                       ▼
+                         probe-pcap-archive：ClickHouse 索引、热区覆盖、温区迁移及覆盖
 ```
 
 ### 设计决策
@@ -65,7 +68,59 @@ detect 等前序阶段 ──pkt_meta/flow──▶ dp_pcap_stage（Worker，热
 ### 索引格式（`.idx`，小端）
 
 - 头 64 B：`PRBPIDX1`、版本、记录长度 80、分片序号、实例号、分片打开时刻 ns、记录数（关闭时回填）。
+  偏移 40 的 32 位原因掩码在 bit 31 置位时有效。旧版保留字段为 0，归档进程扫描记录得到原因掩码。
 - 记录 80 B：`struct dp_pcap_index_record`（`dp_pcap.h`）。
+
+### 索引与分级存储
+
+- `probe-pcap-archive` 通过目录锁保证每个热区只有一个归档进程。它只领取正式命名的 `.pcapng` 分片，
+  校验配套索引的分片身份、记录数、EPB 长度和偏移范围。每批最多 8192 包，ClickHouse 同步确认全部批次后
+  持久化 `.indexed`。中断后整片重试，查询使用 `FINAL` 去重。
+- 热区默认 150 GiB，按已关闭 `.pcapng` 与 `.idx` 的逻辑字节数计量，超限时按打开时间淘汰最老分片。
+  温区配置独立容量。只有回收更旧的温区分片即可腾出足够空间时，才迁入待归档分片。
+  容量需给活跃分片预分配、元数据及临时文件预留余量。
+- 温区直接使用操作系统挂载好的目录。默认归档包含告警、IOC 或预触发记录的整片，混合分片保留全部报文。
+  `--warm-reasons` 可选 `first_n,alert,ioc,session,rule,pre_trigger` 的组合、`all` 或 `none`；
+  `--warm-after-seconds` 按分片**打开时间**计算最小年龄。写盘器关闭分片后才纳入归档。
+- 迁移前在热区写入并同步 `.moving`，温区临时文件逐个同步并改名，最后发布正式 PCAPNG；温区目录同步成功
+  才清理热副本。挂载不可用时其余热区分片仍可回收，待恢复的分片保留到挂载恢复后续传。
+- 淘汰前持久化 `.evict`，移除文件后同步向 ClickHouse 提交轻量删除。数据库不可用时仍可回收磁盘空间，
+  数据库恢复后重放删除请求。按偏移读取时应处理文件已淘汰的情况，ClickHouse 在后台合并时物理清理已删除行。
+
+### 部署与查询
+
+选择 ClickHouse 25.8 LTS，在目标库执行 `pcap_index.sql`。在 25.8.33.6 上，归档账号需要该表的
+`INSERT`、`ALTER DELETE` 和 `ALTER UPDATE(_row_exists)` 权限，后两项用于轻量删除。
+`--store` 为站点内唯一且稳定的存储 ID。
+在 **挂载就绪后** 于该存储独占的温区子目录创建 `.pcap-warm`，写入一行相同的存储 ID。服务每轮校验该文件，
+未挂载的本地占位目录应为空。写盘器与归档进程使用相同的热区目录。
+
+```sh
+printf '%s\n' sensor-01 > /mnt/pcap/sensor-01/.pcap-warm
+probe-pcap-archive --store sensor-01 --hot /data/pcap/sensor-01 \
+  --clickhouse 'https://clickhouse.example:8443/?database=probe' \
+  --warm /mnt/pcap/sensor-01 --warm-bytes 1099511627776
+```
+
+从服务环境读取 `PCAP_CH_USER` 与 `PCAP_CH_PASSWORD`。远程连接须使用 HTTPS，校验证书链和主机名，
+可通过 `SSL_CERT_FILE` 指定私有 CA 信任文件。HTTP 仅允许回环地址 `127.0.0.1` 和 `[::1]`。
+默认每 1 秒开始一次新扫描（前次完成后计时），
+`--once` 执行一轮并用非零退出码报告未完成的操作。仅使用热区时省略 `--warm` 和 `--warm-bytes`。
+
+```sql
+SELECT pcap_ref, block_len, session_id
+FROM pcap_index FINAL
+WHERE ts_ns >= 1700000000000000000 AND ts_ns < 1700003600000000000
+  AND ip_version = 4
+  AND src_ip = toIPv6('::ffff:10.0.0.1') AND dst_ip = toIPv6('::ffff:192.0.2.10')
+  AND src_port = 40000 AND dst_port = 80 AND l4_proto = 6
+ORDER BY ts_ns;
+```
+
+IPv4 统一映射为 `::ffff:a.b.c.d`，IPv6 保持本身的 16 字节地址，非 IP 报文的 `ip_version=0`。
+取到 `pcap://<store_id>/<shard>.pcapng#<packet_offset>` 后，用存储 ID 找对应目录，先尝试热区，再尝试
+温区，并按偏移读取 `block_len` 字节的 EPB。按会话查询可用 `session_id` 加时间范围。索引的
+`pcap_ref` 可供后续告警输出或查询方关联，告警表本身的回填接入见接口变更申请。
 
 ### 容量上限
 
@@ -89,10 +144,14 @@ detect 等前序阶段 ──pkt_meta/flow──▶ dp_pcap_stage（Worker，热
   `part1.store.jsonl` 逐字段比对，并要求两种调度存储的报文完全一致。
 - `bench-pcap-store`：缓存路径与触发入环路径 ns/包，写盘线程 Gbps（门禁阈值 1000 ns/包）。
 - `fuzz-pcap-store`：策略文本、PCAPNG 块链校验、EPB 编码回读。
+- `pcap-index-unit`（cmocka）与 `pcap-archive`：索引边界、实际分片的 RowBinary 逐字段回读和 EPB 定位、
+  批次重试、未关闭及损坏分片隔离、原因/年龄筛选、双区覆盖、挂载失效及迁移恢复。libFuzzer 同时覆盖索引头、
+  记录与分片名解析。
 
 ## 第三方依赖
 
-无新增（DPDK、libpcap、cmocka 均为既有依赖）。
+归档进程使用 libevent ≥ 2.1.12（BSD-3-Clause，含 `libevent_openssl`，复用既有 OpenSSL ≥ 3.0）。
+Ubuntu 安装 `libevent-dev`，openEuler 安装 `libevent-devel`。系统包已列入 `tools/bootstrap_deps.sh`。
 
 ## 已知限制
 
@@ -100,12 +159,13 @@ detect 等前序阶段 ──pkt_meta/flow──▶ dp_pcap_stage（Worker，热
 - 单 IDB（链路类型以太网）；隧道外层原样存储，不区分入口端口为不同接口。
 - 写线程单实例对应一个目录；多块盘需多实例。
 - 跨 Worker 不去重：同一会话的报文在 RSS 对称哈希下只会落在一个 Worker。
-- 热区环形覆盖、ClickHouse 索引、网络存储迁移、`pcap_ref` 回填、加密与审计未实现。
-- `.idx` 在分片关闭前记录数为 0（第 2 部分只导入已改名为 `.pcapng` 的分片）。
+- 硬挂载发生阻塞时，本轮归档进程可能等待文件系统 I/O；写盘和收包线程仍独立运行。部署时按峰值预留
+  热盘空间，可用独立卷或文件系统配额限制物理使用量。故障写入保留的 `.part` 需由运维检查后清理。
+- `fsync_on_close` 按写盘器参数配置。断电耐久性要求下应开启它，并为热区和温区使用支持目录同步的文件系统。
+- 告警表 `pcap_ref` 回填、生产主链装配、在线预览和下载、加密与审计仍待对应模块接入。一小时查询延迟需用
+  实际数据规模验证。
 
 ## 进度记录
 
-- 已完成：预触发缓存、五类存储策略、策略快照与文本解析、PCAPNG 编码、写盘线程（O_DIRECT/预分配/分片/
-  索引/降级）、单测、回归、双调度一致性、微基准、fuzz。
-- 未完成：第 2 部分全部内容（ClickHouse 索引、热区环形覆盖、NFS/iSCSI 迁移）。
-- 下一步：T26 第 2 部分，读取 `.idx` 写入 ClickHouse `pcap_index`，实现热区容量水位覆盖与迁移策略。
+- 已完成：预触发缓存与策略存储、独立写盘线程、ClickHouse 分片索引、热区覆盖和按策略向温区归档及覆盖。
+- 下一步：按主序列继续；下游接入见 `docs/interface-change/T26-PCAP策略标志.md`。

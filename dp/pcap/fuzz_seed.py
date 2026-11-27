@@ -15,6 +15,12 @@ def main() -> int:
     epb = struct.pack("<IIIIIII", 6, 36, 0, 0, 1, 4, 4) + b"abcd" + struct.pack("<I", 36)
     (out / "pcapng").write_bytes(b"\x01" + shb + idb + epb)
     (out / "epb").write_bytes(b"\x02" + bytes(range(64)))
+    header = struct.pack("<8sIIIH2xQQ24x", b"PRBPIDX1", 1, 80, 7, 2, 40, 0)
+    row = struct.pack("<QQQII16s16sHHBBBBHHI", 1, 2, 48, 36, 4,
+                      b"\x0a\x00\x00\x01", b"\x0a\x00\x00\x02", 123, 443, 4, 6, 0, 2, 0, 0, 4)
+    (out / "idx-head").write_bytes(b"\x03" + header)
+    (out / "idx-row").write_bytes(b"\x03" + row)
+    (out / "idx-name").write_bytes(b"\x03probe-2-00000000000000000040-000007.pcapng")
     return 0
 
 

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "dp_pcap.h"
+#include "pcap_archive.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
@@ -21,7 +22,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (size == 0U) {
         return 0;
     }
-    switch (data[0] % 3U) {
+    switch (data[0] % 4U) {
     case 0:
         if (dp_pcap_policy_parse((const char *)data + 1, size - 1U, &policy, error,
                                  sizeof(error))) {
@@ -36,7 +37,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     case 1:
         (void)dp_pcapng_validate(data + 1, size - 1U, &summary);
         break;
-    default:
+    case 2:
         caplen = (uint32_t)RTE_MIN(size - 1U, (size_t)DP_PCAP_MAX_SNAPLEN);
         pos = dp_pcapng_shb(file, sizeof(file), "fuzz");
         pos += dp_pcapng_idb(file + pos, sizeof(file) - pos, DP_PCAP_MAX_SNAPLEN, "fuzz0");
@@ -47,6 +48,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             abort();
         }
         break;
+    default: {
+        struct pcap_index_meta index;
+        struct dp_pcap_index_record row;
+        struct pcap_shard shard;
+        char name[PCAP_SHARD_NAME_SIZE + 16U] = {0};
+        memcpy(name, data + 1, RTE_MIN(size - 1U, sizeof(name) - 1U));
+        (void)pcap_shard_parse(name, ".pcapng", &shard);
+        if (size > DP_PCAP_INDEX_HEADER_SIZE) {
+            (void)pcap_index_decode_header(data + 1, size - 1U, &index);
+        }
+        if (size > DP_PCAP_INDEX_RECORD_SIZE) {
+            (void)pcap_index_decode_row(data + 1, (uint64_t)size << 12, 0, &row);
+        }
+        break;
+    }
     }
     return 0;
 }

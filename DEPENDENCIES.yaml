@@ -69,6 +69,16 @@ dependencies:
     license: Apache-2.0
     pkg_config: openssl
     linkage: shared
+  - name: libevent
+    version: ">=2.1.12"
+    license: BSD-3-Clause
+    pkg_config: libevent
+    linkage: shared
+    source_url: https://github.com/libevent/libevent/releases/tag/release-2.1.12-stable
+    packages:
+      apt: libevent-dev
+      dnf: libevent-devel
+    purpose: ClickHouse HTTP client with the libevent_openssl component
   - name: PyYAML
     version: system
     license: MIT
