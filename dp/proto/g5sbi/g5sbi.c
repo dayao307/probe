@@ -118,9 +118,16 @@ static void extract_sm_context_ref(const char *path, char *output, size_t capaci
     }
     anchor = strstr(path, "/sm-contexts/");
     if (anchor == NULL) {
+        anchor = strstr(path, "/pdu-sessions/");
+    }
+    if (anchor == NULL) {
         return;
     }
-    anchor += strlen("/sm-contexts/");
+    anchor = strchr(anchor + 1, '/');
+    if (anchor == NULL) {
+        return;
+    }
+    anchor++;
     end = strchr(anchor, '/');
     if (end == NULL) {
         end = anchor + strlen(anchor);
@@ -255,6 +262,14 @@ static uint8_t infer_procedure(const char *method, const char *path, yyjson_val 
             }
             if (post) {
                 return G5SBI_PROC_CREATE_SM_CONTEXT;
+            }
+        }
+        if (strstr(path, "/pdu-sessions") != NULL) {
+            if (strstr(path, "/modify") != NULL) {
+                return G5SBI_PROC_UPDATE_SM_CONTEXT;
+            }
+            if (strstr(path, "/release") != NULL) {
+                return G5SBI_PROC_RELEASE_SM_CONTEXT;
             }
         }
         if (strstr(path, "/ue-contexts") != NULL && post) {
