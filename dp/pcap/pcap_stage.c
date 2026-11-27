@@ -198,7 +198,8 @@ static inline bool rule_store(const struct pkt_meta *meta)
 }
 
 /* 触发类原因优先级：告警 > IOC > 指定会话 > 过滤规则。有会话条目时告警/IOC 只由带
- * PKT_META_F_PCAP_CANDIDATE 的触发包启动，避免 pipeline 下 flow 标志被后续报文提前置位。
+ * PKT_META_F_PCAP_CANDIDATE 的触发包启动，避免 pipeline 下 flow 标志被后续报文提前置位；
+ * T24 对 detect_store 报文同样置该位，此时按过滤决策归为 RULE。
  * Trigger priority; with a session entry alert/IOC start only on the flagged trigger packet. */
 static uint32_t trigger_reason(const struct dp_pcap_policy *policy, uint32_t policy_flags,
                                uint16_t flow_flags, bool session_match, bool filter_store,
@@ -211,7 +212,7 @@ static uint32_t trigger_reason(const struct dp_pcap_policy *policy, uint32_t pol
     if (stateful && !candidate) {
         alert = false;
         ioc = false;
-    } else if (candidate && !alert && !ioc) {
+    } else if (candidate && !alert && !ioc && !filter_store) {
         alert = true;
     }
     if ((enabled & (1U << DP_PCAP_REASON_ALERT)) != 0U && alert) {

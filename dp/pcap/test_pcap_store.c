@@ -11,6 +11,7 @@
 #include <cmocka.h>
 #include <pcap/pcap.h>
 
+#include "filter.h"
 #include "test_pcap_support.h"
 
 static struct rte_mempool *pool;
@@ -321,10 +322,24 @@ static void test_worker_session_rules(void **state)
     ((struct pkt_meta *)rte_mbuf_to_priv(m))->key.address.ipv4.dst = rte_cpu_to_be_32(0x0A0A0A0AU);
     dp_pcap_worker_process(&worker, &m, 1U);
     rte_pktmbuf_free(m);
+    m = pcap_test_packet(pool, &flows[5], 64U, 4U, 4U);
+    {
+        struct pkt_meta *meta = rte_mbuf_to_priv(m);
+        struct dp_filter_pkt_decision decision = {.action = DP_FILTER_ACT_DETECT_STORE,
+                                                  .flags = DP_FILTER_META_F_STORE};
+
+        meta->key.address.ipv4.dst = rte_cpu_to_be_32(0x0A0A0A0BU);
+        meta->flags |= PKT_META_F_PCAP_CANDIDATE; /* T24 detect_store 同样置位 */
+        dp_filter_meta_set(meta, &decision);
+    }
+    dp_pcap_worker_process(&worker, &m, 1U);
+    rte_pktmbuf_free(m);
     n = drain(ring, reqs, RTE_DIM(reqs));
-    assert_int_equal(n, 1);
+    assert_int_equal(n, 2);
     assert_int_equal(reqs[0].reason, DP_PCAP_REASON_SESSION);
     assert_int_equal(reqs[0].session_id, 0);
+    assert_int_equal(reqs[1].reason, DP_PCAP_REASON_RULE);
+    assert_int_equal(reqs[1].session_id, 1005U);
     free_reqs(reqs, n);
     assert_int_equal(worker.stats.suppressed, 1);
     assert_int_equal(worker.stats.cached, 1);

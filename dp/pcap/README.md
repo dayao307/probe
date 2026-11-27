@@ -42,7 +42,7 @@ detect 等前序阶段 ──pkt_meta/flow──▶ dp_pcap_stage（Worker，热
    会话条目自计数，RTC 与 pipeline 结果一致。
 5. **逐包触发点**：有会话条目时，告警/IOC 只由带 `PKT_META_F_PCAP_CANDIDATE` 的触发包启动（理由同上，
    flow 标志可能被后续报文提前置位）；触发包到来时按到达顺序回放缓存（原因 `pre_trigger`），之后该会话
-   报文沿用触发原因持续写入。已写入的报文（如前 N 包）不进缓存，回放不会重复。详见接口变更申请。
+   报文沿用触发原因持续写入。T24 对 `detect_store` 报文也置该位，本阶段读过滤决策将其归为 `rule`。已写入的报文（如前 N 包）不进缓存，回放不会重复。详见接口变更申请。
 6. **原因优先级**：告警 > IOC > 指定会话（PIN 位 / `DP_FLOW_F_PCAP` / IP·端口规则）> 过滤 `detect_store`
    > 前 N 包。`DP_PCAP_FLOW_SUPPRESS` 优先于一切，直接跳过。
 7. **策略快照**：`dp_pcap_policy` 为不可变快照，`dp_pcap_policy_store` 以 acquire/release 原子指针发布；

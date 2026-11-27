@@ -16,7 +16,8 @@
    - `DP_PCAP_FLOW_SUPPRESS (1U << 3)`：禁止存储（合规豁免）。
 2. 在 `dp/include/pkt_meta.h` 注释中明确 `PKT_META_F_PCAP_CANDIDATE`：检测阶段（T40/T41/IOC 匹配）在
    **产生告警或 IOC 命中的那个报文**上置位，同时在 flow 上置对应 `pcap_policy_flags` 位；PCAP 阶段以该报文
-   为触发点回放触发前缓存，之后该会话的报文按触发原因持续写入。
+   为触发点回放触发前缓存，之后该会话的报文按触发原因持续写入。T24 已对 `detect_store` 报文置该位，
+   PCAP 阶段读取过滤决策（`reserved[24..31]`）把这类报文归为“过滤规则存储”而非告警。
 3. 无需改动 `schema/fields.yaml`；`pcap_ref`（pb_id 246）由第 2 部分在索引入库后回填。
 
 ## 影响与过渡

@@ -20,7 +20,7 @@
 | 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
 | 10 | T25 | 第 1 部分已合入（#14） | 第 1 部分：#14 | 1 | 下一步 T25 第 2 部分；鲲鹏最终原生门禁待确认 |
 | 11 | T28 | 未开始 | — | 0 | |
-| 12 | T26 | 未开始 | — | 0 | |
+| 12 | T26 | 第 1 部分待评审（`feature/T26-part1`） | 第 1 部分：待创建 PR | 1 | 下一步 T26 第 2 部分 |
 | 13 | T27 | 未开始 | — | 0 | |
 | 14 | T30 | 未开始 | — | 0 | |
 | 15 | T31 | 未开始 | — | 0 | |
@@ -62,6 +62,15 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-11-27｜T26 第 1 部分交接
+
+- **任务/分片**：T26 第 1 部分（`feature/T26-part1`，基于 `origin/main` `101ce13`，按并行开发指令推进）。
+- **完成内容**：新增 `dp/pcap` 与 `dp_pcap_stage`：每会话预触发缓存（最近 N 个报文的 mbuf 引用，逐段引用计数、全局持有预算、空闲有界回收）；存储策略（告警触发含触发前缓存回放、IOC、指定 IP/端口会话与 PIN、过滤 `detect_store`、会话前 N 包，`snaplen` 截断、触发后包数与单会话字节上限、SUPPRESS）；不可变策略快照 acquire/release 发布与文本解析；独立写盘线程经每 Worker SPSC 环接收请求，写 PCAPNG 分片（纳秒时间戳、4 KiB 对齐 `O_DIRECT`、`posix_fallocate` 预分配、默认 256 MiB 轮转、`.part` 改名）与每片 80 B/包定长 `.idx` 索引；环满/写错误丢弃并计数，Worker 不阻塞。覆盖 cmocka、合成 PCAP 回归（RTC 逐字段 + pipeline 一致）、libpcap 读回、libFuzzer 与微基准，已接入 `tools/ci_local.sh`。
+- **未完成事项**：第 2 部分的索引写入 ClickHouse、本地热区环形覆盖、按策略迁移到 NFS/iSCSI 目录及 `pcap_ref` 回填；检测阶段（T40/T41）尚需按申请在触发包上置 `PKT_META_F_PCAP_CANDIDATE`；阶段尚未装配进 `probe-dp` 主链。
+- **验证**：见 PR 描述中 x86 与鲲鹏 `tools/ci_local.sh` 汇总。x86 微基准：缓存路径 40.0 ns/包、触发入环 33.7 ns/包、写盘线程 12.72 Gbps（1500 B）。
+- **接口变更申请**：`docs/interface-change/T26-PCAP策略标志.md`：申请正式定义 `dp_flow.cl3.pcap_policy_flags` 位（ALERT/IOC/PIN/SUPPRESS）并明确 `PKT_META_F_PCAP_CANDIDATE` 为逐包触发语义；模块内 `dp_pcap.h` 过渡，未修改 `dp/include/` 与 `schema/`。
+- **下一步**：T26 第 2 部分（`feature/T26-part2`）：读取 `.idx` 写入 ClickHouse、热区水位环形覆盖、迁移到网络存储；提示词位置：`docs/AI开发提示词.md` T26「续接提示词（第 2 个会话）」。
 
 ### 2026-11-27｜T25 第 1 部分交接
 
