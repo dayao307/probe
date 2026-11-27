@@ -1,4 +1,4 @@
-"""逐字段比较 T22 会话元数据（非最终话单）。"""
+"""逐字段比较 T22 最终会话话单。"""
 
 import json
 from pathlib import Path
