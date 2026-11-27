@@ -37,6 +37,17 @@ executable(
   install: false,
 )
 
+fuzz_decode_reasm = executable(
+  'fuzz-decode-reasm',
+  '../../dp/decode/fuzz_reasm.c',
+  decode_sources,
+  include_directories: decode_includes,
+  dependencies: dpdk_dep,
+  c_args: fuzzer_c_args + ['-fno-sanitize-recover=all'],
+  link_args: fuzzer_link_args,
+  install: false,
+)
+
 executable(
   'fuzz-packet',
   'fuzz_packet.c',
