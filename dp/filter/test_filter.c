@@ -901,7 +901,7 @@ static void test_acl_review_regressions(void **state)
     bad_rule.tcp_flags_mask = 0x02U;
     assert_false(dp_filter_rule_valid(&bad_rule));
 
-    struct dp_filter_rule rules[4];
+    struct dp_filter_rule rules[7];
     /* 规则 1：高优先级带 MAC 约束（src_mac=aa:bb:cc:dd:ee:ff -> DROP）。 */
     dp_filter_rule_init(&rules[0]);
     rules[0].rule_id = 501U;
@@ -943,11 +943,37 @@ static void test_acl_review_regressions(void **state)
     rules[3].tcp_flags = 0x00U;
     rules[3].tcp_flags_mask = 0x02U;
 
+    /* 规则 5-7：同优先级 120 平局裁决：无 MAC(505) < 有 MAC(506) < 无 MAC(507)，
+     * 即使 506 匹配 MAC，也必须确定性命中最早输入的 505。 */
+    dp_filter_rule_init(&rules[4]);
+    rules[4].rule_id = 505U;
+    rules[4].priority = 120U;
+    rules[4].action = DP_FILTER_ACT_DETECT_STORE;
+    rules[4].addr.ipv4.src_ip = 0x0A040000U;
+    rules[4].addr.ipv4.src_prefix = 16U;
+
+    dp_filter_rule_init(&rules[5]);
+    rules[5].rule_id = 506U;
+    rules[5].priority = 120U;
+    rules[5].action = DP_FILTER_ACT_DROP;
+    rules[5].addr.ipv4.src_ip = 0x0A040000U;
+    rules[5].addr.ipv4.src_prefix = 16U;
+    rules[5].has_src_mac = true;
+    memcpy(rules[5].src_mac, mac_a, 6U);
+    memset(rules[5].src_mac_mask, 0xFF, 6U);
+
+    dp_filter_rule_init(&rules[6]);
+    rules[6].rule_id = 507U;
+    rules[6].priority = 120U;
+    rules[6].action = DP_FILTER_ACT_DETECT;
+    rules[6].addr.ipv4.src_ip = 0x0A040000U;
+    rules[6].addr.ipv4.src_prefix = 16U;
+
     struct dp_filter_ruleset_spec spec;
     memset(&spec, 0, sizeof(spec));
     spec.default_action = DP_FILTER_ACT_DETECT;
     spec.acl_rules = rules;
-    spec.acl_rule_count = 4U;
+    spec.acl_rule_count = 7U;
     spec.socket_id = SOCKET_ID_ANY;
 
     char err[128] = {0};
@@ -962,7 +988,7 @@ static void test_acl_review_regressions(void **state)
     assert_true(dp_filter_worker_init(&worker, &mgr, 0U, DP_FILTER_STAGE_NONE, NULL));
     struct dp_stage_ctx ctx = {.user_data = &worker};
 
-    struct rte_mbuf *pkts[6];
+    struct rte_mbuf *pkts[7];
     /* 0: MAC 命中规则 501 (DROP) */
     pkts[0] = make_ipv4_pkt(0x0A010001U, 0x0A090001U, IPPROTO_TCP, 1000U, 80U, 0U, 0x02U, 0U, mac_a,
                             NULL);
@@ -980,9 +1006,12 @@ static void test_acl_review_regressions(void **state)
     /* 5: UDP 报文，不应命中 504，走默认 DETECT */
     pkts[5] =
         make_ipv4_pkt(0x0A030001U, 0x0A090001U, IPPROTO_UDP, 1000U, 53U, 0U, 0U, 0U, NULL, NULL);
+    /* 6: 同优先级 120 平局，应确定性命中最早输入的无 MAC 规则 505 (DETECT_STORE) */
+    pkts[6] = make_ipv4_pkt(0x0A040001U, 0x0A090001U, IPPROTO_TCP, 1000U, 80U, 0U, 0x02U, 0U, mac_a,
+                            NULL);
 
-    uint8_t next[6] = {0};
-    assert_int_equal(dp_filter_stage.process(&ctx, pkts, 6U, next), 6U);
+    uint8_t next[7] = {0};
+    assert_int_equal(dp_filter_stage.process(&ctx, pkts, 7U, next), 7U);
 
     struct dp_filter_pkt_decision dec;
     dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[0]), &dec);
@@ -1012,7 +1041,11 @@ static void test_acl_review_regressions(void **state)
     assert_int_equal(dec.match_source, DP_FILTER_SRC_DEFAULT);
     assert_int_equal(dec.action, DP_FILTER_ACT_DETECT);
 
-    for (unsigned int i = 0U; i < 6U; ++i) {
+    dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[6]), &dec);
+    assert_int_equal(dec.matched_rule_id, 505U);
+    assert_int_equal(dec.action, DP_FILTER_ACT_DETECT_STORE);
+
+    for (unsigned int i = 0U; i < 7U; ++i) {
         rte_pktmbuf_free(pkts[i]);
     }
     dp_filter_manager_destroy(&mgr);

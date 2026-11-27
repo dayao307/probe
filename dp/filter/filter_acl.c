@@ -270,6 +270,24 @@ static void fill_acl_entry(struct dp_filter_acl_entry *dst, const struct dp_filt
     dst->action = (uint8_t)src->action;
 }
 
+struct acl_rule_ref {
+    const struct dp_filter_rule *rule;
+    uint32_t order_idx;
+};
+
+static int cmp_acl_rule_ref(const void *a, const void *b)
+{
+    const struct acl_rule_ref *ra = (const struct acl_rule_ref *)a;
+    const struct acl_rule_ref *rb = (const struct acl_rule_ref *)b;
+    if (ra->rule->priority != rb->rule->priority) {
+        return ra->rule->priority > rb->rule->priority ? -1 : 1;
+    }
+    if (ra->order_idx != rb->order_idx) {
+        return ra->order_idx < rb->order_idx ? -1 : 1;
+    }
+    return 0;
+}
+
 static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint32_t total_count,
                                         uint32_t v4_count, uint64_t version, int socket_id,
                                         struct dp_filter_acl_entry **entries_out, char *err,
@@ -277,9 +295,11 @@ static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint
 {
     struct dp_filter_acl_entry *entries = calloc(v4_count, sizeof(*entries));
     struct dp_acl_rule_v4 *acl_rules = calloc(v4_count, sizeof(*acl_rules));
-    if (entries == NULL || acl_rules == NULL) {
+    struct acl_rule_ref *refs = calloc(v4_count, sizeof(*refs));
+    if (entries == NULL || acl_rules == NULL || refs == NULL) {
         free(entries);
         free(acl_rules);
+        free(refs);
         set_err(err, err_cap, "out of memory allocating IPv4 ACL buffers");
         return NULL;
     }
@@ -298,20 +318,32 @@ static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint
     if (ctx == NULL) {
         free(entries);
         free(acl_rules);
+        free(refs);
         set_err(err, err_cap, "rte_acl_create(v4) failed: %s", rte_strerror(rte_errno));
         return NULL;
     }
 
-    uint32_t idx = 0U;
+    uint32_t ref_n = 0U;
     for (uint32_t i = 0U; i < total_count; ++i) {
         const struct dp_filter_rule *r = &rules[i];
         if (r->ip_version != 4U || rule_has_mac(r)) {
             continue;
         }
-        fill_acl_entry(&entries[idx], r, i);
+        refs[ref_n].rule = r;
+        refs[ref_n].order_idx = i;
+        ref_n++;
+    }
+    qsort(refs, ref_n, sizeof(*refs), cmp_acl_rule_ref);
+
+    for (uint32_t idx = 0U; idx < ref_n; ++idx) {
+        const struct dp_filter_rule *r = refs[idx].rule;
+        fill_acl_entry(&entries[idx], r, refs[idx].order_idx);
         struct dp_acl_rule_v4 *ar = &acl_rules[idx];
         ar->data.category_mask = 1U;
-        ar->data.priority = (int32_t)r->priority;
+        /* 按 (priority 降序, order_idx 升序) 赋予严格唯一内部优先级，保证同优先级按输入序确定命中。
+         * / Assign strictly unique internal priority in (priority DESC, order_idx ASC) order so
+         * equal-priority ties deterministically resolve to the earliest rule. */
+        ar->data.priority = (int32_t)(ref_n - idx);
         ar->data.userdata = idx + 1U;
 
         uint8_t proto_val = (uint8_t)(r->proto & r->proto_mask);
@@ -349,8 +381,8 @@ static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint
 
         ar->field[7].value.u8 = (uint8_t)(r->port_id & r->port_mask);
         ar->field[7].mask_range.u8 = r->port_mask;
-        idx++;
     }
+    free(refs);
 
     int rc = rte_acl_add_rules(ctx, (const struct rte_acl_rule *)acl_rules, v4_count);
     free(acl_rules);
@@ -385,9 +417,11 @@ static struct rte_acl_ctx *build_acl_v6(const struct dp_filter_rule *rules, uint
 {
     struct dp_filter_acl_entry *entries = calloc(v6_count, sizeof(*entries));
     struct dp_acl_rule_v6 *acl_rules = calloc(v6_count, sizeof(*acl_rules));
-    if (entries == NULL || acl_rules == NULL) {
+    struct acl_rule_ref *refs = calloc(v6_count, sizeof(*refs));
+    if (entries == NULL || acl_rules == NULL || refs == NULL) {
         free(entries);
         free(acl_rules);
+        free(refs);
         set_err(err, err_cap, "out of memory allocating IPv6 ACL buffers");
         return NULL;
     }
@@ -406,20 +440,29 @@ static struct rte_acl_ctx *build_acl_v6(const struct dp_filter_rule *rules, uint
     if (ctx == NULL) {
         free(entries);
         free(acl_rules);
+        free(refs);
         set_err(err, err_cap, "rte_acl_create(v6) failed: %s", rte_strerror(rte_errno));
         return NULL;
     }
 
-    uint32_t idx = 0U;
+    uint32_t ref_n = 0U;
     for (uint32_t i = 0U; i < total_count; ++i) {
         const struct dp_filter_rule *r = &rules[i];
         if (r->ip_version != 6U || rule_has_mac(r)) {
             continue;
         }
-        fill_acl_entry(&entries[idx], r, i);
+        refs[ref_n].rule = r;
+        refs[ref_n].order_idx = i;
+        ref_n++;
+    }
+    qsort(refs, ref_n, sizeof(*refs), cmp_acl_rule_ref);
+
+    for (uint32_t idx = 0U; idx < ref_n; ++idx) {
+        const struct dp_filter_rule *r = refs[idx].rule;
+        fill_acl_entry(&entries[idx], r, refs[idx].order_idx);
         struct dp_acl_rule_v6 *ar = &acl_rules[idx];
         ar->data.category_mask = 1U;
-        ar->data.priority = (int32_t)r->priority;
+        ar->data.priority = (int32_t)(ref_n - idx);
         ar->data.userdata = idx + 1U;
 
         uint8_t proto_val = (uint8_t)(r->proto & r->proto_mask);
@@ -458,8 +501,8 @@ static struct rte_acl_ctx *build_acl_v6(const struct dp_filter_rule *rules, uint
 
         ar->field[13].value.u8 = (uint8_t)(r->port_id & r->port_mask);
         ar->field[13].mask_range.u8 = r->port_mask;
-        idx++;
     }
+    free(refs);
 
     int rc = rte_acl_add_rules(ctx, (const struct rte_acl_rule *)acl_rules, v6_count);
     free(acl_rules);
