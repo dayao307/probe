@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -80,15 +81,26 @@ def main(binary):
         else:
             raise RuntimeError("Kafka did not start within 30 seconds")
         futures = []
-        with concurrent.futures.ThreadPoolExecutor(4) as executor:
-            for codec in ("lz4", "zstd"):
-                session, alert = (f"{codec}-session", f"{codec}-alert")
+        with concurrent.futures.ThreadPoolExecutor(6) as executor:
+            for codec, outage in (("lz4", False), ("zstd", False), ("lz4", True)):
+                prefix = "outage" if outage else codec
+                session, alert = (f"{prefix}-session", f"{prefix}-alert")
                 for topic in (session, alert):
                     created = docker("exec", name, CLI + "kafka-topics.sh", "--create", "--topic",
                                      topic, "--partitions", "2", "--bootstrap-server", "127.0.0.1:9092")
                     if created.returncode != 0:
                         raise RuntimeError(created.stderr)
-                subprocess.run([binary, broker, codec, session, alert], check=True, timeout=15)
+                with tempfile.TemporaryDirectory() as spool:
+                    command = [binary, broker, codec, session, alert, spool]
+                    if outage:
+                        docker("pause", name, check=True)
+                        try:
+                            subprocess.run([*command, "offline"], check=True, timeout=40)
+                        finally:
+                            docker("unpause", name, check=True)
+                        subprocess.run([*command, "replay"], check=True, timeout=40)
+                    else:
+                        subprocess.run(command, check=True, timeout=40)
                 futures.append(executor.submit(verify, name, session, "0000000000000001", {
                     "device_id": "test", "link_tag": "lan", "ts": 1700000000123456789,
                     "up_bytes": 67, "record_type": "session", "schema_version": "1.0.0",
@@ -106,7 +118,7 @@ def main(binary):
         raise
     finally:
         docker("rm", "-f", "-v", name)
-    print("Kafka Docker: lz4/zstd, two topics, keys and JSON verified")
+    print("Kafka Docker: lz4/zstd, two topics, keys and JSON verified; outage replay acknowledged")
     return 0
 
 

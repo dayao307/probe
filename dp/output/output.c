@@ -20,11 +20,25 @@ struct dp_output {
     FILE *file;
     struct output_syslog *syslog;
     struct output_kafka *kafka;
+    struct output_clickhouse *clickhouse;
+    struct output_spool *spool;
+    struct output_ipfix *ipfix;
+    struct dp_output_plugin plugins[DP_OUTPUT_MAX_PLUGINS];
+    unsigned plugin_pending[DP_OUTPUT_MAX_PLUGINS];
+    size_t plugin_count;
     uint32_t file_mask;
     uint32_t syslog_mask;
     uint32_t kafka_mask;
+    uint32_t clickhouse_mask;
     unsigned pending_file;
 } __rte_cache_aligned;
+
+uint64_t output_now_ms(void)
+{
+    struct timespec now = {0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U;
+}
 
 static void flush_file(struct dp_output *output)
 {
@@ -33,6 +47,52 @@ static void flush_file(struct dp_output *output)
             output->stats.file_errors++;
         }
         output->pending_file = 0U;
+    }
+}
+
+static void flush_plugin(struct dp_output *output, size_t index)
+{
+    const struct dp_output_plugin *plugin = &output->plugins[index];
+    if (output->plugin_pending[index] != 0U) {
+        if (!plugin->flush(plugin->context)) {
+            output->stats.plugin_errors[index]++;
+        }
+        output->plugin_pending[index] = 0U;
+    }
+}
+
+static void flush_plugins(struct dp_output *output)
+{
+    for (size_t i = 0U; i < output->plugin_count; i++) {
+        flush_plugin(output, i);
+    }
+}
+
+static void send_binary(struct dp_output *output, const struct dp_event_slot *slot,
+                        const struct dp_output_json *json)
+{
+    const uint32_t mask = DP_OUTPUT_TYPE_MASK(json->type);
+    if ((output->clickhouse_mask & mask) != 0U) {
+        output_clickhouse_add(output->clickhouse, json->type, slot->data, slot->length);
+    }
+    if (output->ipfix != NULL && json->type == DP_EVENT_SESSION) {
+        output_ipfix_send(output->ipfix, slot->data, slot->length);
+    }
+    const struct dp_output_event_view event = {
+        .event = slot->data,
+        .length = slot->length,
+        .json = json,
+    };
+    for (size_t i = 0U; i < output->plugin_count; i++) {
+        const struct dp_output_plugin *plugin = &output->plugins[i];
+        if ((plugin->mask & mask) == 0U) {
+            continue;
+        }
+        if (!plugin->write(plugin->context, &event)) {
+            output->stats.plugin_errors[i]++;
+        } else if (plugin->flush != NULL && ++output->plugin_pending[i] >= FLUSH_INTERVAL) {
+            flush_plugin(output, i);
+        }
     }
 }
 
@@ -64,6 +124,10 @@ static bool sweep(struct dp_output *output)
         for (unsigned j = 0U; j < OUTPUT_BURST && dp_output_take(queue, &slot); j++) {
             struct dp_output_json json;
             const bool valid = dp_output_serialize(slot.data, slot.length, &json);
+            if (valid && (output->clickhouse != NULL || output->ipfix != NULL ||
+                          output->plugin_count != 0U)) {
+                send_binary(output, &slot, &json);
+            }
             dp_output_release(queue, &slot);
             progressed = true;
             if (!valid) {
@@ -77,6 +141,9 @@ static bool sweep(struct dp_output *output)
     }
     if (output->kafka != NULL) {
         output_kafka_poll(output->kafka);
+    }
+    if (output->clickhouse != NULL) {
+        output_clickhouse_poll(output->clickhouse, false);
     }
     return progressed;
 }
@@ -92,6 +159,19 @@ static void close_sinks(struct dp_output *output)
     if (output->kafka != NULL) {
         output_kafka_close(output->kafka);
     }
+    if (output->clickhouse != NULL) {
+        output_clickhouse_close(output->clickhouse);
+    }
+    output_spool_close(output->spool);
+    if (output->ipfix != NULL) {
+        output_ipfix_close(output->ipfix);
+    }
+    for (size_t i = output->plugin_count; i != 0U; i--) {
+        const struct dp_output_plugin *plugin = &output->plugins[i - 1U];
+        if (plugin->close != NULL) {
+            plugin->close(plugin->context);
+        }
+    }
 }
 
 static void *run(void *context)
@@ -105,12 +185,17 @@ static void *run(void *context)
     while (!atomic_load_explicit(&output->stopping, memory_order_acquire)) {
         if (!sweep(output)) {
             flush_file(output);
+            flush_plugins(output);
             (void)nanosleep(&idle, NULL);
         }
     }
     for (unsigned i = 0U; i < DP_EVENT_RING_MAX_CAPACITY / OUTPUT_BURST && sweep(output); i++) {
     }
     flush_file(output);
+    flush_plugins(output);
+    if (output->clickhouse != NULL) {
+        output_clickhouse_poll(output->clickhouse, true);
+    }
     close_sinks(output);
     return NULL;
 }
@@ -146,9 +231,24 @@ static bool open_sinks(struct dp_output *output, const struct dp_output_config *
     output->file_mask = config->file_mask;
     output->syslog_mask = config->syslog.mask;
     output->kafka_mask = config->kafka.mask;
+    output->clickhouse_mask = config->clickhouse.mask;
     if (((output->file_mask | output->syslog_mask | output->kafka_mask) & ~DP_OUTPUT_ALL_TYPES) !=
         0U) {
         return false;
+    }
+    if ((output->clickhouse_mask & ~(DP_OUTPUT_ALL_TYPES & ~DP_OUTPUT_TYPE_MASK(DP_EVENT_STAT))) !=
+        0U) {
+        return false;
+    }
+    if ((output->kafka_mask | output->clickhouse_mask) != 0U) {
+        const char *directory = config->spool.directory;
+        const uint64_t limit = config->spool.max_bytes;
+        output->spool =
+            output_spool_open(directory == NULL ? DP_OUTPUT_SPOOL_DEFAULT_DIRECTORY : directory,
+                              limit == 0U ? DP_OUTPUT_SPOOL_DEFAULT_BYTES : limit, &output->stats);
+        if (output->spool == NULL) {
+            return false;
+        }
     }
     if (output->file_mask != 0U && (output->file = open_file(config->file_path)) == NULL) {
         return false;
@@ -156,8 +256,31 @@ static bool open_sinks(struct dp_output *output, const struct dp_output_config *
     if (output->syslog_mask != 0U && (output->syslog = output_syslog_open(config)) == NULL) {
         return false;
     }
-    return output->kafka_mask == 0U ||
-           (output->kafka = output_kafka_open(config, &output->stats)) != NULL;
+    if (output->kafka_mask != 0U &&
+        (output->kafka = output_kafka_open(config, &output->stats, output->spool)) == NULL) {
+        return false;
+    }
+    if (output->clickhouse_mask != 0U && (output->clickhouse = output_clickhouse_open(
+                                              config, &output->stats, output->spool)) == NULL) {
+        return false;
+    }
+    if (config->ipfix.host != NULL &&
+        (output->ipfix = output_ipfix_open(config, &output->stats)) == NULL) {
+        return false;
+    }
+    if (config->plugin_count > DP_OUTPUT_MAX_PLUGINS ||
+        (config->plugin_count != 0U && config->plugins == NULL)) {
+        return false;
+    }
+    for (size_t i = 0U; i < config->plugin_count; i++) {
+        const struct dp_output_plugin *plugin = &config->plugins[i];
+        if (plugin->write == NULL || (plugin->mask & ~DP_OUTPUT_ALL_TYPES) != 0U ||
+            (plugin->open != NULL && !plugin->open(plugin->context))) {
+            return false;
+        }
+        output->plugins[output->plugin_count++] = *plugin;
+    }
+    return true;
 }
 
 struct dp_output *dp_output_start(const struct dp_output_config *config,

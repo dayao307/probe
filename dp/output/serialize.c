@@ -1,4 +1,4 @@
-#include "output.h"
+#include "rowbinary.h"
 
 #include <arpa/inet.h>
 #include <inttypes.h>
@@ -21,17 +21,19 @@ struct record_desc {
     const struct dp_xdr_field_desc *fields;
     const uint8_t *lookup;
     size_t lookup_size;
+    size_t count;
 };
 
-#define RECORD(id)                                                                                 \
+#define RECORD(id, upper)                                                                          \
     {                                                                                              \
         .name = #id, .fields = dp_xdr_##id##_fields, .lookup = id##_lookup,                        \
-        .lookup_size = sizeof(id##_lookup)                                                         \
+        .lookup_size = sizeof(id##_lookup), .count = DP_XDR_##upper##_FIELD_COUNT                  \
     }
 static const struct record_desc records[] = {
-    RECORD(session), RECORD(alert), RECORD(file), RECORD(http), RECORD(dns),
-    RECORD(tls),     RECORD(quic),  RECORD(mail), RECORD(ftp),  RECORD(smb),
-    RECORD(remote),  RECORD(db),    RECORD(auth), RECORD(dhcp), RECORD(basic),
+    RECORD(session, SESSION), RECORD(alert, ALERT), RECORD(file, FILE),     RECORD(http, HTTP),
+    RECORD(dns, DNS),         RECORD(tls, TLS),     RECORD(quic, QUIC),     RECORD(mail, MAIL),
+    RECORD(ftp, FTP),         RECORD(smb, SMB),     RECORD(remote, REMOTE), RECORD(db, DB),
+    RECORD(auth, AUTH),       RECORD(dhcp, DHCP),   RECORD(basic, BASIC),
 };
 
 static bool same_string(const struct dp_event_tlv *tlv, const char *str)
@@ -305,4 +307,172 @@ void dp_output_json_clear(struct dp_output_json *json)
 {
     free(json->data);
     *json = (struct dp_output_json){0};
+}
+
+_Static_assert(sizeof(records) / sizeof(records[0]) == OUTPUT_ROWBINARY_TABLES, "table count");
+
+const char *output_rowbinary_table(unsigned table)
+{
+    return table < OUTPUT_ROWBINARY_TABLES ? records[table].name : NULL;
+}
+
+static uint8_t *varuint(uint8_t *out, size_t value)
+{
+    while (value >= 128U) {
+        *out++ = (uint8_t)(value | 128U);
+        value >>= 7U;
+    }
+    *out++ = (uint8_t)value;
+    return out;
+}
+
+static uint8_t *binary_string(uint8_t *out, const void *data, size_t length)
+{
+    out = varuint(out, length);
+    if (data != NULL && length != 0U) {
+        memcpy(out, data, length);
+    }
+    return out + length;
+}
+
+static uint8_t *binary_list(uint8_t *out, const uint8_t *data, size_t length)
+{
+    if (data == NULL) {
+        return varuint(out, 0U);
+    }
+    size_t count = 0U;
+    for (size_t offset = 0U; offset < length; count++) {
+        if (length - offset < 2U) {
+            return NULL;
+        }
+        const size_t used = 2U + read_le(data + offset, 2U);
+        if (used > length - offset) {
+            return NULL;
+        }
+        offset += used;
+    }
+    out = varuint(out, count);
+    while (length != 0U) {
+        const size_t item_length = read_le(data, 2U);
+        out = binary_string(out, data + 2U, item_length);
+        data += 2U + item_length;
+        length -= 2U + item_length;
+    }
+    return out;
+}
+
+static uint8_t *binary_field(uint8_t *out, unsigned type, const uint8_t *data, size_t length)
+{
+    size_t width;
+    switch (type) {
+    case DP_XDR_TYPE_ENUM:
+    case DP_XDR_TYPE_STRING:
+    case DP_XDR_TYPE_BYTES:
+        return binary_string(out, data, length);
+    case DP_XDR_TYPE_LIST_STRING:
+        return binary_list(out, data, length);
+    case DP_XDR_TYPE_LIST_U16:
+        if (length % 2U != 0U) {
+            return NULL;
+        }
+        out = varuint(out, length / 2U);
+        width = length;
+        break;
+    case DP_XDR_TYPE_MAC:
+        if (data != NULL) {
+            if (length != 6U) {
+                return NULL;
+            }
+            char mac[18];
+            (void)snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", (unsigned)data[0],
+                           (unsigned)data[1], (unsigned)data[2], (unsigned)data[3],
+                           (unsigned)data[4], (unsigned)data[5]);
+            return binary_string(out, mac, sizeof(mac) - 1U);
+        }
+        return varuint(out, 0U);
+    case DP_XDR_TYPE_IP:
+        if (data != NULL && length == 4U) {
+            memset(out, 0, 10U);
+            out[10] = 255U;
+            out[11] = 255U;
+            memcpy(out + 12U, data, 4U);
+            return out + 16U;
+        }
+        width = 16U;
+        break;
+    case DP_XDR_TYPE_BOOL:
+    case DP_XDR_TYPE_U8:
+        width = 1U;
+        break;
+    case DP_XDR_TYPE_U16:
+        width = 2U;
+        break;
+    case DP_XDR_TYPE_U32:
+        width = 4U;
+        break;
+    case DP_XDR_TYPE_TS_NS:
+    case DP_XDR_TYPE_F64:
+    case DP_XDR_TYPE_I64:
+    case DP_XDR_TYPE_U64:
+        width = 8U;
+        break;
+    default:
+        return NULL;
+    }
+    if (data != NULL) {
+        if (length != width) {
+            return NULL;
+        }
+        memcpy(out, data, width);
+    } else {
+        memset(out, 0, width);
+    }
+    return out + width;
+}
+
+size_t output_rowbinary(const uint8_t *data, size_t length, uint8_t *row, unsigned *table)
+{
+    struct dp_event_header header;
+    struct dp_event_tlv tlvs[DP_EVENT_MAX_TLVS];
+    size_t count;
+    if (dp_event_header_decode(data, length, &header) != DP_EVENT_OK ||
+        dp_event_tlvs_decode(data + DP_EVENT_HEADER_SIZE, length - DP_EVENT_HEADER_SIZE, tlvs,
+                             DP_EVENT_MAX_TLVS, &count) != DP_EVENT_OK) {
+        return 0U;
+    }
+    const struct record_desc *record = select_record(header.type, tlvs, count);
+    if (record == NULL) {
+        return 0U;
+    }
+    const struct dp_event_tlv *values[FIELD_COUNT_MAX] = {0};
+    for (size_t i = 0U; i < count; i++) {
+        const size_t index = field_index(record, tlvs[i].field_id);
+        if (index >= record->count) {
+            return 0U;
+        }
+        values[index] = &tlvs[i];
+    }
+    uint8_t *out = row;
+    for (size_t i = 0U; i < record->count; i++) {
+        const struct dp_xdr_field_desc *field = &record->fields[i];
+        if (values[i] == NULL && i == RECORD_TYPE - DP_XDR_SESSION_FIELD_BASE) {
+            out = binary_string(out, record->name, strlen(record->name));
+        } else if (values[i] == NULL &&
+                   i == DP_XDR_SESSION_FIELD_SCHEMA_VERSION - DP_XDR_SESSION_FIELD_BASE) {
+            out = binary_string(out, DP_XDR_SCHEMA_VERSION, sizeof(DP_XDR_SCHEMA_VERSION) - 1U);
+        } else if (values[i] == NULL && header.session_id != 0U &&
+                   i == DP_XDR_SESSION_FIELD_SESSION_ID - DP_XDR_SESSION_FIELD_BASE) {
+            char id[17];
+            (void)snprintf(id, sizeof(id), "%016" PRIx64, header.session_id);
+            out = binary_string(out, id, sizeof(id) - 1U);
+        } else {
+            out = binary_field(out, field->type, values[i] == NULL ? NULL : values[i]->value,
+                               values[i] == NULL ? 0U : values[i]->length);
+            if (out == NULL) {
+                return 0U;
+            }
+        }
+    }
+    *table = (unsigned)(record - records);
+    return (size_t)(out - row);
 }
