@@ -37,6 +37,7 @@ enum tcp_track { TS_NONE, TS_SYN_SENT, TS_SYN_RCVD, TS_EST, TS_MID, TS_CLOSED };
 #define TB_RTT_CLIENT (1U << 8)
 #define TB_RTT_SERVER (1U << 9)
 #define TB_ZW0 (1U << 10)
+#define TB_FIRST_RESP_VALID (1U << 5)
 #define TCP_FIN 0x01U
 #define TCP_SYN 0x02U
 #define TCP_RST 0x04U
@@ -63,7 +64,7 @@ struct flow_node {
     uint8_t tcp_flags;
 };
 
-/* 会话统计扩展，时间为相对首包的微秒（饱和）。 / Session statistics; times are saturated
+/* 会话统计扩展，时间为相对首包的 32 位回绕微秒。 / Session times are wrapping 32-bit
  * microseconds relative to the first packet. */
 struct flow_ext {
     uint64_t payload[2];
@@ -406,11 +407,12 @@ static uint64_t wheel_due(const struct flow_worker *w, uint32_t id)
 static uint32_t rel_us(const struct flow_worker *w, const struct dp_flow *flow, uint64_t tsc)
 {
     uint64_t delta = tsc > flow->cl0.first_tsc ? tsc - flow->cl0.first_tsc : 0U;
+    uint64_t seconds = delta / w->hz;
+    uint64_t remainder = delta % w->hz;
+    uint32_t whole_us = (uint32_t)seconds * UINT32_C(1000000);
+    uint32_t fractional_us = (uint32_t)((remainder * w->us_mult) >> 32U);
 
-    if (delta != 0U && delta > UINT64_MAX / w->us_mult) {
-        return UINT32_MAX;
-    }
-    return (uint32_t)RTE_MIN((delta * w->us_mult) >> 32U, (uint64_t)UINT32_MAX);
+    return whole_us + fractional_us;
 }
 
 static uint8_t record_tcp_state(const struct flow_node *node, uint8_t l4_proto)
@@ -483,8 +485,10 @@ static void build_record(struct flow_worker *w, uint32_t id, const struct pkt_fl
         r->rtt_valid |= 2U;
     }
     if ((node->tcp_bits & (TB_PAY0 | (TB_PAY0 << 1U))) == (TB_PAY0 | (TB_PAY0 << 1U)) &&
-        ext->first_payload_us[1] >= ext->first_payload_us[0]) {
-        r->first_resp_ms = (ext->first_payload_us[1] - ext->first_payload_us[0]) / 1000U;
+        (node->tcp_bits & TB_FIRST_RESP_VALID) != 0U) {
+        uint32_t response_us = (uint32_t)(ext->first_payload_us[1] - ext->first_payload_us[0]);
+
+        r->first_resp_ms = response_us / 1000U;
         r->first_resp_valid = 1U;
     }
     client_key(key, node->origin, &r->key);
@@ -976,6 +980,9 @@ static void flow_touch(struct flow_worker *w, struct dp_flow *flow, struct pkt_m
     if (payload != 0U) {
         w->ext[id].payload[direction] += payload;
         if ((w->nodes[id].tcp_bits & paid) == 0U) {
+            if (direction == 1U && (w->nodes[id].tcp_bits & TB_PAY0) != 0U) {
+                w->nodes[id].tcp_bits |= TB_FIRST_RESP_VALID;
+            }
             w->nodes[id].tcp_bits |= paid;
             w->ext[id].first_payload_us[direction] = rel_us(w, flow, flow->cl0.last_tsc);
         }

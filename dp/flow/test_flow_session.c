@@ -53,6 +53,18 @@ static struct flow_worker *make_worker(struct capture *c, uint32_t capacity, uin
     return flow_worker_create(name, &params);
 }
 
+static struct flow_worker *make_long_worker(struct capture *c, const char *name)
+{
+    struct flow_worker_params params = flow_test_params(8U);
+
+    memset(c, 0, sizeof(*c));
+    params.tsc_hz = HZ;
+    params.tcp_timeout = FLOW_TIMEOUT_MAX;
+    params.interim_interval = FLOW_INTERIM_DISABLED;
+    params.sink = (struct flow_record_sink){capture_ready, capture_emit, c};
+    return flow_worker_create(name, &params);
+}
+
 static struct dp_flow *tcp(struct flow_worker *w, uint32_t id, uint64_t tsc, bool reverse,
                            uint8_t flags, uint32_t seq, uint32_t payload)
 {
@@ -230,6 +242,49 @@ static void midstream_retrans_ooo(void **state)
     assert_int_equal(r->zero_win_cnt, 1U);
     assert_int_equal(r->rtt_valid, 0U);
     assert_int_equal(r->first_resp_valid, 0U);
+    assert_true(flow_worker_destroy(w));
+}
+
+static void long_session_retrans_ooo_wrap(void **state)
+{
+    struct capture c;
+    struct flow_worker *w = make_long_worker(&c, "flow-wrap-sequence");
+    uint64_t t0 = SEC(1);
+
+    (void)state;
+    assert_non_null(w);
+    (void)tcp(w, 16U, t0, false, 0x18U, 1000U, 100U);
+    (void)tcp(w, 16U, t0 + SEC(59U * 60U), false, 0x10U, 1100U, 0U);
+    flow_worker_tick(w, t0 + SEC(59U * 60U), UINT32_MAX);
+    (void)tcp(w, 16U, t0 + SEC(80U * 60U), false, 0x18U, 1200U, 100U);
+    (void)tcp(w, 16U, t0 + SEC(80U * 60U + 1U), false, 0x18U, 1100U, 100U);
+    (void)tcp(w, 16U, t0 + SEC(80U * 60U + 2U), false, 0x18U, 1400U, 100U);
+    (void)tcp(w, 16U, t0 + SEC(80U * 60U + 2U) + 1000U, false, 0x18U, 1300U, 100U);
+    flow_worker_flush(w);
+    assert_int_equal(c.count, 1U);
+    assert_int_equal(c.records[0].retrans_pkts, 1U);
+    assert_int_equal(c.records[0].ooo_pkts, 1U);
+    assert_true(flow_worker_destroy(w));
+}
+
+static void first_response_wrap(void **state)
+{
+    struct capture c;
+    struct flow_worker *w = make_long_worker(&c, "flow-wrap-first-response");
+    uint64_t t0 = SEC(1);
+
+    (void)state;
+    assert_non_null(w);
+    (void)tcp(w, 17U, t0, false, 0x02U, 100U, 0U);
+    (void)tcp(w, 17U, t0 + 500U, true, 0x12U, 500U, 0U);
+    (void)tcp(w, 17U, t0 + 800U, false, 0x10U, 101U, 0U);
+    (void)tcp(w, 17U, t0 + SEC(59U * 60U), false, 0x18U, 101U, 10U);
+    flow_worker_tick(w, t0 + SEC(59U * 60U), UINT32_MAX);
+    (void)tcp(w, 17U, t0 + SEC(80U * 60U), true, 0x18U, 501U, 10U);
+    flow_worker_flush(w);
+    assert_int_equal(c.count, 1U);
+    assert_int_equal(c.records[0].first_resp_valid, 1U);
+    assert_int_equal(c.records[0].first_resp_ms, 1260000U);
     assert_true(flow_worker_destroy(w));
 }
 
@@ -564,6 +619,8 @@ int main(void)
         cmocka_unit_test(closed_tuple_reconnects_on_syn),
         cmocka_unit_test(synack_first_and_rst),
         cmocka_unit_test(midstream_retrans_ooo),
+        cmocka_unit_test(long_session_retrans_ooo_wrap),
+        cmocka_unit_test(first_response_wrap),
         cmocka_unit_test(syn_timeout_and_half_open_eviction),
         cmocka_unit_test(interim_records),
         cmocka_unit_test(first_udp_interim_deadline),
