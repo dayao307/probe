@@ -1,74 +1,217 @@
-#include <inttypes.h>
+#include <arpa/inet.h>
+#include <event2/buffer.h>
+#include <event2/bufferevent_ssl.h>
+#include <event2/dns.h>
+#include <event2/event.h>
+#include <event2/http.h>
+#include <openssl/ssl.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pcap_archive.h"
 
-static size_t discard_body(char *data, size_t size, size_t count, void *arg)
+struct pcap_ch_http {
+    struct evhttp_uri *uri;
+    struct event_base *base;
+    struct evdns_base *dns;
+    SSL_CTX *tls;
+    const char *user;
+    const char *password;
+    char host[256];
+    int port;
+};
+
+struct pcap_ch_response {
+    struct event_base *base;
+    int status;
+    bool has_body;
+};
+
+void pcap_ch_destroy(struct pcap_clickhouse *ch)
 {
-    (void)data;
-    if (size != 0 && count != 0) {
-        *(bool *)arg = true;
+    struct pcap_ch_http *http = ch->http;
+    SSL_CTX_free(http->tls);
+    if (http->dns != NULL) {
+        evdns_base_free(http->dns, 0);
     }
-    return size * count;
+    if (http->base != NULL) {
+        event_base_free(http->base);
+    }
+    if (http->uri != NULL) {
+        evhttp_uri_free(http->uri);
+    }
+    free(http);
+    ch->http = NULL;
 }
 
 bool pcap_ch_init(struct pcap_clickhouse *ch, const char *endpoint, const char *user,
                   const char *password)
 {
-    ch->endpoint = endpoint;
-    ch->curl = curl_easy_init();
-    if (ch->curl == NULL) {
+    struct pcap_ch_http *http = calloc(1, sizeof(*http));
+    if (http == NULL) {
         return false;
     }
-    if (user != NULL) {
-        curl_easy_setopt(ch->curl, CURLOPT_USERNAME, user);
-        curl_easy_setopt(ch->curl, CURLOPT_PASSWORD, password != NULL ? password : "");
+    ch->http = http;
+    http->uri = evhttp_uri_parse(endpoint);
+    if (http->uri == NULL) {
+        pcap_ch_destroy(ch);
+        return false;
     }
-#if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(ch->curl, CURLOPT_PROTOCOLS_STR, "http,https");
-#else
-    curl_easy_setopt(ch->curl, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-#endif
-    curl_easy_setopt(ch->curl, CURLOPT_POST, 1L);
-    curl_easy_setopt(ch->curl, CURLOPT_CONNECTTIMEOUT_MS, 2000L);
-    curl_easy_setopt(ch->curl, CURLOPT_TIMEOUT_MS, 15000L);
-    curl_easy_setopt(ch->curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(ch->curl, CURLOPT_WRITEFUNCTION, discard_body);
+    const char *host = evhttp_uri_get_host(http->uri);
+    const bool tls = strcmp(evhttp_uri_get_scheme(http->uri), "https") == 0;
+    http->port = evhttp_uri_get_port(http->uri);
+    if (http->port < 0) {
+        http->port = tls ? 443 : 80;
+    }
+    size_t length = host != NULL ? strlen(host) : 0;
+    if (length == 0 || length >= sizeof(http->host) || http->port == 0 ||
+        evhttp_uri_get_userinfo(http->uri) != NULL) {
+        pcap_ch_destroy(ch);
+        return false;
+    }
+    /* Host 头保留 IPv6 方括号，DNS 和证书校验使用裸地址。 */
+    if (host[0] == '[' && length > 2 && host[length - 1] == ']') {
+        ++host;
+        length -= 2;
+    }
+    memcpy(http->host, host, length);
+    http->user = user;
+    http->password = password != NULL ? password : "";
+    http->base = event_base_new();
+    if (http->base != NULL) {
+        http->dns = evdns_base_new(http->base, 1);
+    }
+    if (tls) {
+        http->tls = SSL_CTX_new(TLS_client_method());
+    }
+    if (http->dns == NULL ||
+        (tls && (http->tls == NULL || SSL_CTX_set_default_verify_paths(http->tls) != 1))) {
+        pcap_ch_destroy(ch);
+        return false;
+    }
+    if (tls) {
+        SSL_CTX_set_verify(http->tls, SSL_VERIFY_PEER, NULL);
+    }
     return true;
 }
 
-void pcap_ch_destroy(struct pcap_clickhouse *ch) { curl_easy_cleanup(ch->curl); }
-
-static bool post(struct pcap_clickhouse *ch, const char *query, const void *data, size_t size)
+static struct bufferevent *tls_stream(const struct pcap_ch_http *http)
 {
-    char *escaped = curl_easy_escape(ch->curl, query, 0);
-    char url[4096];
-    long status = 0;
-    bool has_body = false;
-    CURLcode result;
+    SSL *ssl = SSL_new(http->tls);
+    if (ssl == NULL) {
+        return NULL;
+    }
+    struct bufferevent *stream = NULL;
+    uint8_t address[16];
+    const char *host = http->host;
+    bool ip = inet_pton(AF_INET, host, address) == 1 || inet_pton(AF_INET6, host, address) == 1;
+    if (ip ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), host) == 1
+           : SSL_set1_host(ssl, host) == 1 && SSL_set_tlsext_host_name(ssl, host) == 1) {
+        stream = bufferevent_openssl_socket_new(http->base, -1, ssl, BUFFEREVENT_SSL_CONNECTING,
+                                                BEV_OPT_CLOSE_ON_FREE);
+    }
+    if (stream == NULL) {
+        SSL_free(ssl);
+    }
+    return stream;
+}
+
+static void receive_response(struct evhttp_request *request, void *arg)
+{
+    struct pcap_ch_response *response = arg;
+    if (request != NULL) {
+        response->status = evhttp_request_get_response_code(request);
+        response->has_body = evbuffer_get_length(evhttp_request_get_input_buffer(request)) != 0;
+    }
+    (void)event_base_loopbreak(response->base);
+}
+
+static void request_deadline(evutil_socket_t fd, short events, void *arg)
+{
+    (void)fd;
+    (void)events;
+    (void)event_base_loopbreak(arg);
+}
+
+static bool request_target(const struct evhttp_uri *uri, const char *query, char *out, size_t size)
+{
+    const char *path = evhttp_uri_get_path(uri);
+    const char *params = evhttp_uri_get_query(uri);
+    char *escaped = evhttp_uriencode(query, -1, 0);
     if (escaped == NULL) {
         return false;
     }
-    /* Base URL 可附带 database，DML 等待服务端处理完成后再接收响应状态。 */
-    int len =
-        snprintf(url, sizeof(url), "%s%clightweight_deletes_sync=1&wait_end_of_query=1&query=%s",
-                 ch->endpoint, strchr(ch->endpoint, '?') == NULL ? '?' : '&', escaped);
-    curl_free(escaped);
-    if (len < 0 || (size_t)len >= sizeof(url)) {
+    /* 保留 database 等参数，并等待 ClickHouse 同步完成 DML。 */
+    int len = snprintf(out, size, "%s?%s%slightweight_deletes_sync=1&wait_end_of_query=1&query=%s",
+                       path != NULL && path[0] != '\0' ? path : "/", params != NULL ? params : "",
+                       params != NULL && params[0] != '\0' ? "&" : "", escaped);
+    free(escaped);
+    return len > 0 && (size_t)len < size;
+}
+
+static bool set_request_headers(struct evhttp_request *request, const struct pcap_ch_http *http,
+                                size_t size)
+{
+    struct evkeyvalq *headers = evhttp_request_get_output_headers(request);
+    char host[272];
+    char length[32];
+    (void)snprintf(host, sizeof(host), "%s:%d", evhttp_uri_get_host(http->uri), http->port);
+    (void)snprintf(length, sizeof(length), "%zu", size);
+    return evhttp_add_header(headers, "Host", host) == 0 &&
+           evhttp_add_header(headers, "Connection", "close") == 0 &&
+           evhttp_add_header(headers, "Content-Length", length) == 0 &&
+           evhttp_add_header(headers, "Content-Type", "application/octet-stream") == 0 &&
+           (http->user == NULL ||
+            (evhttp_add_header(headers, "X-ClickHouse-User", http->user) == 0 &&
+             evhttp_add_header(headers, "X-ClickHouse-Key", http->password) == 0));
+}
+
+static bool post(struct pcap_clickhouse *ch, const char *query, const void *data, size_t size)
+{
+    const struct pcap_ch_http *http = ch->http;
+    char target[4096];
+    if (!request_target(http->uri, query, target, sizeof(target))) {
         return false;
     }
-    curl_easy_setopt(ch->curl, CURLOPT_URL, url);
-    curl_easy_setopt(ch->curl, CURLOPT_POSTFIELDS, size == 0 ? "" : data);
-    curl_easy_setopt(ch->curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)size);
-    curl_easy_setopt(ch->curl, CURLOPT_WRITEDATA, &has_body);
-    result = curl_easy_perform(ch->curl);
-    curl_easy_getinfo(ch->curl, CURLINFO_RESPONSE_CODE, &status);
-    if (result != CURLE_OK || status != 200 || has_body) {
-        fprintf(stderr, "ClickHouse request failed: %s, HTTP %ld\n", curl_easy_strerror(result),
-                status);
+    struct bufferevent *stream = http->tls != NULL ? tls_stream(http) : NULL;
+    if (http->tls != NULL && stream == NULL) {
         return false;
     }
-    return true;
+    struct evhttp_connection *connection = evhttp_connection_base_bufferevent_new(
+        http->base, http->dns, stream, http->host, (uint16_t)http->port);
+    if (connection == NULL) {
+        if (stream != NULL) {
+            bufferevent_free(stream);
+        }
+        return false;
+    }
+    evhttp_connection_set_max_headers_size(connection, 32 * 1024);
+    evhttp_connection_set_max_body_size(connection, 64 * 1024);
+    struct pcap_ch_response response = {.base = http->base};
+    struct evhttp_request *request = evhttp_request_new(receive_response, &response);
+    struct event *deadline = evtimer_new(http->base, request_deadline, http->base);
+    const struct timeval timeout = {.tv_sec = 15};
+    bool ok =
+        request != NULL && deadline != NULL && evtimer_add(deadline, &timeout) == 0 &&
+        set_request_headers(request, http, size) &&
+        (size == 0 || evbuffer_add(evhttp_request_get_output_buffer(request), data, size) == 0);
+    if (ok) {
+        /* 由调用方统一释放，包括同步提交失败或达到总超时的情况。 */
+        evhttp_request_own(request);
+        ok = evhttp_make_request(connection, request, EVHTTP_REQ_POST, target) == 0 &&
+             event_base_dispatch(http->base) == 0 && response.status == 200 && !response.has_body;
+    }
+    if (deadline != NULL) {
+        event_free(deadline);
+    }
+    evhttp_connection_free(connection);
+    if (request != NULL) {
+        evhttp_request_free(request);
+    }
+    if (!ok) {
+        fprintf(stderr, "ClickHouse request failed: HTTP %d\n", response.status);
+    }
+    return ok;
 }
 
 static uint8_t *put_string(uint8_t *dst, const char *string)

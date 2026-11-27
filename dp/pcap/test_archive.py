@@ -5,7 +5,9 @@ import contextlib
 import http.server
 import ipaddress
 import json
+import os
 import shutil
+import ssl
 import struct
 import subprocess
 import sys
@@ -25,6 +27,7 @@ class ClickHouse(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.requests = []
         self.responses = []
+        self.credentials = None
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -32,10 +35,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         params = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         assert params["wait_end_of_query"] == ["1"]
         assert params["lightweight_deletes_sync"] == ["1"]
+        if self.server.credentials is not None:
+            assert self.headers["X-ClickHouse-User"] == self.server.credentials[0]
+            assert self.headers["X-ClickHouse-Key"] == self.server.credentials[1]
         payload = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.requests.append((params["query"][0], payload))
         status, error = self.server.responses.pop(0) if self.server.responses else (200, b"")
         self.send_response(status)
+        self.send_header("Content-Length", str(len(error)))
         self.end_headers()
         self.wfile.write(error)
 
@@ -44,12 +51,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def mock_clickhouse():
+def mock_clickhouse(context=None):
     with ClickHouse() as server:
+        scheme = "http"
+        if context is not None:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            server.credentials = ("archive-test", "local-test")
+            scheme = "https"
         loop = threading.Thread(target=server.serve_forever, daemon=True)
         loop.start()
         try:
-            yield server, f"http://127.0.0.1:{server.server_port}/?database=test"
+            yield server, f"{scheme}://127.0.0.1:{server.server_port}/?database=test"
         finally:
             server.shutdown()
             loop.join()
@@ -59,9 +71,9 @@ def command(tool, url, hot, *opts):
     return [tool, "--once", "--hot", str(hot), "--store", STORE, "--clickhouse", url, *opts]
 
 
-def run(tool, url, hot, *opts, success=True):
+def run(tool, url, hot, *opts, success=True, env=None):
     result = subprocess.run(command(tool, url, hot, *opts), capture_output=True, text=True,
-                            timeout=90, check=False)
+                            timeout=90, check=False, env=env)
     assert result.returncode == (0 if success else 1), result.stderr
 
 
@@ -223,6 +235,27 @@ def retention_and_recovery(tool, work, server, url):
     assert newest.with_suffix(".pcapng").exists()
 
 
+def tls_identity(tool, work):
+    key, cert = work / "test.key", work / "test.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-subj", "/CN=pcap-test",
+                    "-addext", "subjectAltName=DNS:localhost",
+                    "-days", "1", "-keyout", key, "-out", cert],
+                   check=True, capture_output=True, timeout=30)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    hot = work / "tls"
+    hot.mkdir()
+    shard = make_shard(hot, 1, 2)
+    with mock_clickhouse(context) as (server, url):
+        user, password = server.credentials
+        env = dict(os.environ, SSL_CERT_FILE=str(cert), PCAP_CH_USER=user, PCAP_CH_PASSWORD=password)
+        run(tool, url, hot, success=False, env=env)
+        assert not server.requests and not shard.with_suffix(".indexed").exists()
+        run(tool, url.replace("127.0.0.1", "localhost"), hot, env=env)
+        assert len(server.requests) == 1 and shard.with_suffix(".indexed").exists()
+
+
 def main():
     tool, writer, fixture, expected = sys.argv[1:]
     with mock_clickhouse() as (server, url), tempfile.TemporaryDirectory() as temp:
@@ -230,6 +263,7 @@ def main():
         writer_roundtrip(tool, writer, fixture, expected, work, server, url)
         retry_and_validate(tool, work, server, url)
         retention_and_recovery(tool, work, server, url)
+        tls_identity(tool, work)
 
 
 if __name__ == "__main__":

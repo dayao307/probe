@@ -171,14 +171,14 @@ int main(int argc, char **argv)
     int status = EXIT_FAILURE;
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
         perror("Cannot lock hot storage");
-    } else if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-        fputs("Cannot initialize libcurl\n", stderr);
     } else {
         archive.batch = malloc(PCAP_INDEX_BATCH * PCAP_INDEX_MAX_ROW);
         if (archive.batch != NULL && pcap_ch_init(&archive.ch, endpoint, getenv("PCAP_CH_USER"),
                                                   getenv("PCAP_CH_PASSWORD"))) {
             const struct sigaction action = {.sa_handler = stop_archive};
-            if (sigaction(SIGTERM, &action, NULL) == 0 && sigaction(SIGINT, &action, NULL) == 0) {
+            const struct sigaction ignore = {.sa_handler = SIG_IGN};
+            if (sigaction(SIGTERM, &action, NULL) == 0 && sigaction(SIGINT, &action, NULL) == 0 &&
+                sigaction(SIGPIPE, &ignore, NULL) == 0) {
                 do {
                     bool ok = pcap_archive_step(&archive);
                     if (!ok) {
@@ -193,10 +193,9 @@ int main(int argc, char **argv)
             }
             pcap_ch_destroy(&archive.ch);
         } else {
-            fputs("Cannot allocate PCAP archive resources\n", stderr);
+            fputs("Cannot initialize PCAP archive or ClickHouse HTTP client\n", stderr);
         }
         free(archive.batch);
-        curl_global_cleanup();
     }
     if (lock >= 0) {
         (void)close(lock);

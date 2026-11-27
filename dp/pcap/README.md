@@ -100,7 +100,8 @@ probe-pcap-archive --store sensor-01 --hot /data/pcap/sensor-01 \
   --warm /mnt/pcap/sensor-01 --warm-bytes 1099511627776
 ```
 
-从服务环境读取 `PCAP_CH_USER` 与 `PCAP_CH_PASSWORD`。默认每 1 秒开始一次新扫描（前次完成后计时），
+从服务环境读取 `PCAP_CH_USER` 与 `PCAP_CH_PASSWORD`。HTTPS 校验证书链和主机名，可通过
+`SSL_CERT_FILE` 指定私有 CA 信任文件。默认每 1 秒开始一次新扫描（前次完成后计时），
 `--once` 执行一轮并用非零退出码报告未完成的操作。仅使用热区时省略 `--warm` 和 `--warm-bytes`。
 
 ```sql
@@ -146,8 +147,8 @@ IPv4 统一映射为 `::ffff:a.b.c.d`，IPv6 保持本身的 16 字节地址，�
 
 ## 第三方依赖
 
-归档进程使用 libcurl ≥ 7.81.0（curl license，MIT/X 派生）；Ubuntu 安装 `libcurl4-openssl-dev`，
-openEuler 安装 `libcurl-devel`。`tools/bootstrap_deps.sh` 已包含这两个系统包。
+归档进程使用 libevent ≥ 2.1.12（BSD-3-Clause，含 `libevent_openssl`，复用既有 OpenSSL ≥ 3.0）。
+Ubuntu 安装 `libevent-dev`，openEuler 安装 `libevent-devel`。系统包已列入 `tools/bootstrap_deps.sh`。
 
 ## 已知限制
 

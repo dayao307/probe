@@ -2,7 +2,6 @@
 #define DP_PCAP_ARCHIVE_H
 
 #include <stdio.h>
-#include <curl/curl.h>
 
 #include "dp_pcap.h"
 
@@ -27,8 +26,7 @@ struct pcap_index_meta {
 };
 
 struct pcap_clickhouse {
-    CURL *curl;
-    const char *endpoint;
+    struct pcap_ch_http *http;
 };
 
 struct pcap_archive {

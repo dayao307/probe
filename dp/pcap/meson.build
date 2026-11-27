@@ -16,14 +16,18 @@ pcap_store_dep = declare_dependency(
 )
 
 if cross_configure_only
-  pcap_curl_dep = declare_dependency()
+  pcap_http_deps = []
 else
-  pcap_curl_dep = dependency('libcurl', version: '>=7.81.0', static: false)
+  pcap_http_deps = [
+    dependency('libevent', version: '>=2.1.12', static: false),
+    dependency('libevent_openssl', version: '>=2.1.12', static: false),
+    dependency('openssl', version: '>=3.0', static: false),
+  ]
 endif
 pcap_archive_tool = executable(
   'probe-pcap-archive',
   'pcap_archive_main.c', 'pcap_archive.c', 'pcap_index.c', 'pcap_clickhouse.c',
-  dependencies: [pcap_store_dep, pcap_curl_dep],
+  dependencies: [pcap_store_dep] + pcap_http_deps,
   c_args: pcap_store_args,
   install: true,
 )
@@ -34,7 +38,7 @@ if not cross_configure_only
     dependencies: [pcap_store_dep, cmocka_dep, pcap_dep], c_args: pcap_store_args)
   test('pcap-store-unit', pcap_store_unit, timeout: 180)
   pcap_index_unit = executable('test-pcap-index', 'test_pcap_index.c', 'pcap_index.c',
-    dependencies: [pcap_store_dep, pcap_curl_dep, cmocka_dep], c_args: pcap_store_args)
+    dependencies: [pcap_store_dep, cmocka_dep], c_args: pcap_store_args)
   test('pcap-index-unit', pcap_index_unit, timeout: 180)
 
   pcap_store_tool = executable('probe-pcap-store', 'pcap_regress.c',
@@ -62,7 +66,7 @@ if get_option('fuzzing') and not cross_configure_only
     'pcap_policy.c',
     'pcapng.c',
     'pcap_index.c',
-    dependencies: [dpdk_dep, pcap_curl_dep],
+    dependencies: [dpdk_dep],
     include_directories: pcap_store_includes,
     c_args: pcap_store_fuzz_flags + pcap_store_args + ['-fno-pie'],
     link_args: pcap_store_fuzz_flags + ['-no-pie'],

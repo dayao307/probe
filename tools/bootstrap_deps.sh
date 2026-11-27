@@ -59,7 +59,7 @@ if [ "${PROBE_SKIP_PACKAGES:-0}" != "1" ]; then
         as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             build-essential autoconf automake autoconf-archive libtool pkg-config ragel \
             python3 python3-dev python3-pip python3-pyelftools python3-yaml \
-            libnuma-dev libpcap-dev libelf-dev libssl-dev libcurl4-openssl-dev libbsd-dev libpciaccess-dev \
+            libnuma-dev libpcap-dev libelf-dev libssl-dev libevent-dev libbsd-dev libpciaccess-dev \
             libcmocka-dev clang clang-format clang-tidy llvm ninja-build cmake \
             libjson-c-dev libyaml-dev libjansson-dev libmagic-dev libcap-ng-dev \
             libboost-dev zlib1g-dev liblz4-dev libzstd-dev libudev-dev \
@@ -74,7 +74,7 @@ if [ "${PROBE_SKIP_PACKAGES:-0}" != "1" ]; then
             boost-devel ragel libyaml-devel jansson-devel file-devel libcap-ng-devel numactl-devel \
             python3 python3-devel python3-pip \
             python3-pyelftools python3-pyyaml libnuma-devel libpcap-devel elfutils-libelf-devel \
-            openssl-devel libcurl-devel libbsd-devel libpciaccess-devel libcmocka-devel \
+            openssl-devel libevent-devel libbsd-devel libpciaccess-devel libcmocka-devel \
             clang clang-tools-extra llvm meson ninja-build cmake zlib-devel \
             lz4-devel libzstd-devel systemd-devel json-c-devel curl xz
         if ! pkg-config --exists libhs && dnf -q list --available vectorscan-devel >/dev/null 2>&1; then
