@@ -35,6 +35,9 @@ if not cross_configure_only
   test('tcp-reasm-schedules', reasm_pcap,
        args: [reasm_fixture / 'part1.pcap', 'linux', 'compare'],
        timeout: 300)
+  test('tcp-reasm-part2-schedules', reasm_pcap,
+       args: [reasm_fixture / 'part2.pcap', 'first', 'part2-compare'],
+       timeout: 300)
 
   reasm_bench = executable('bench-reasm', 'bench_reasm.c',
                            dependencies: [tcp_reasm_dep, decode_dep, pcap_dep])

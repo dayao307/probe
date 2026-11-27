@@ -14,14 +14,23 @@
 #define REASM_PCAP_MAX_PACKETS 4096U
 #define REASM_PCAP_MAX_STREAM 256U
 
+#define PART2_FLOW_MAX_BYTES 12U
+#define PART2_GLOBAL_MAX_BYTES 24U
+#define PART2_GAP_TIMEOUT_US UINT64_C(2000000)
+#define PART2_INSPECT_DEPTH 16U
+
 static const char *const policies[] = {"first", "last", "bsd", "linux", "windows"};
 
 struct stream {
     uint32_t length;
+    uint32_t pkt_length;
     uint16_t retransmits;
     uint16_t out_of_order;
     uint32_t alerts;
+    uint32_t gaps;
+    uint64_t gap_bytes;
     uint8_t data[REASM_PCAP_MAX_STREAM];
+    uint8_t pkt_data[REASM_PCAP_MAX_STREAM];
 };
 
 struct summary {
@@ -49,6 +58,7 @@ struct run {
     struct dp_decode_worker decode;
     struct tcp_reasm_stage_state reasm;
     struct summary *summary;
+    bool part2;
     bool failed;
 };
 
@@ -157,13 +167,27 @@ static void deliver(void *opaque, struct dp_flow *flow, uint8_t dir, const uint8
     struct run *run = opaque;
     struct stream *stream = select_stream(run, flow, dir);
     struct detect_buf buf;
-    if (stream == NULL || mode != TCP_REASM_STREAM || !tcp_reasm_detect_buf(&buf, 1U, data, len) ||
-        len > sizeof(stream->data) - stream->length) {
+    if (stream == NULL || !tcp_reasm_detect_buf(&buf, 1U, data, len)) {
         run->failed = true;
         return;
     }
-    memcpy(stream->data + stream->length, buf.data, buf.length);
-    stream->length += buf.length;
+    if (mode == TCP_REASM_STREAM) {
+        if (len > sizeof(stream->data) - stream->length) {
+            run->failed = true;
+            return;
+        }
+        memcpy(stream->data + stream->length, buf.data, buf.length);
+        stream->length += buf.length;
+    } else if (run->part2) {
+        if (len > sizeof(stream->pkt_data) - stream->pkt_length) {
+            run->failed = true;
+            return;
+        }
+        memcpy(stream->pkt_data + stream->pkt_length, buf.data, buf.length);
+        stream->pkt_length += buf.length;
+    } else {
+        run->failed = true;
+    }
 }
 
 static void inconsistent(void *opaque, struct dp_flow *flow, uint8_t dir, uint32_t seq,
@@ -177,7 +201,17 @@ static void inconsistent(void *opaque, struct dp_flow *flow, uint8_t dir, uint32
     }
 }
 
-static bool run_rtc(struct run *run, struct rte_mbuf *packet)
+static void on_gap(void *opaque, struct dp_flow *flow, uint8_t dir, uint32_t seq, uint32_t len)
+{
+    (void)seq;
+    struct stream *stream = select_stream(opaque, flow, dir);
+    if (stream != NULL) {
+        ++stream->gaps;
+        stream->gap_bytes += len;
+    }
+}
+
+static bool run_rtc(struct run *run, struct rte_mbuf *packet, uint64_t ts_us)
 {
     static const struct dp_stage stages[] = {
         {.name = "decode", .process = rtc_decode},
@@ -190,6 +224,10 @@ static bool run_rtc(struct run *run, struct rte_mbuf *packet)
         dp_stage_run_rtc(&ctx, stages, RTE_DIM(stages), &packet, 1U, &result) == DP_STAGE_OK &&
         result.completed == 1U;
     rte_pktmbuf_free(packet);
+    if (ok && run->part2) {
+        struct dp_stage_ctx tctx = {.user_data = &run->reasm};
+        dp_tcp_reasm_stage.timer(&tctx, ts_us);
+    }
     return ok;
 }
 
@@ -220,20 +258,39 @@ static bool setup_pipeline(struct run *run, _Atomic bool *stop)
     return true;
 }
 
-static bool run_pipeline(struct rte_mbuf *packet)
+static bool run_pipeline(struct run *run, struct rte_mbuf *packet, uint64_t ts_us)
 {
-    dp_pipe_ingest(dp_pipeline_core(&pipeline, 0U, 0U), &packet, 1U, 0U, 0U);
+    dp_pipe_ingest(dp_pipeline_core(&pipeline, 0U, 0U), &packet, 1U, 0U, ts_us);
     const uint32_t bound = dp_pipe_core_poll_once(dp_pipeline_core(&pipeline, 1U, 0U));
     const uint32_t assembled = dp_pipe_core_poll_once(dp_pipeline_core(&pipeline, 2U, 0U));
+    if (bound == 1U && assembled == 1U && run->part2) {
+        dp_tcp_reasm_stage.timer(&dp_pipeline_core(&pipeline, 2U, 0U)->ctx, ts_us);
+    }
     return bound == 1U && assembled == 1U;
 }
 
 static bool read_capture(const char *path, enum tcp_reasm_policy policy, bool use_pipeline,
-                         struct summary *summary)
+                         bool part2, struct summary *summary)
 {
-    struct run run = {.summary = summary};
-    const struct tcp_reasm_config config = {128U, REASM_PCAP_MAX_FLOWS, 0U, policy, SOCKET_ID_ANY};
-    const struct tcp_reasm_output output = {deliver, inconsistent, &run};
+    struct run run = {.summary = summary, .part2 = part2};
+    struct tcp_reasm_config config = {
+        .segment_capacity = 128U,
+        .state_capacity = REASM_PCAP_MAX_FLOWS,
+        .policy = policy,
+        .socket_id = SOCKET_ID_ANY,
+    };
+    if (part2) {
+        config.flow_max_bytes = PART2_FLOW_MAX_BYTES;
+        config.global_max_bytes = PART2_GLOBAL_MAX_BYTES;
+        config.gap_timeout_tsc = PART2_GAP_TIMEOUT_US;
+        config.inspect_depth_bytes = PART2_INSPECT_DEPTH;
+    }
+    const struct tcp_reasm_output output = {
+        .deliver = deliver,
+        .inconsistent = inconsistent,
+        .opaque = &run,
+        .gap = part2 ? on_gap : NULL,
+    };
     char error[PCAP_ERRBUF_SIZE];
     pcap_t *capture = pcap_open_offline(path, error);
     if (capture == NULL) {
@@ -272,9 +329,15 @@ static bool read_capture(const char *path, enum tcp_reasm_policy policy, bool us
                 break;
             }
             memcpy(dst, data, header->caplen);
-            pkt_meta_init(pkt_meta_from_mbuf(packet));
+            struct pkt_meta *meta = pkt_meta_from_mbuf(packet);
+            pkt_meta_init(meta);
+            const uint64_t ts_us =
+                (uint64_t)header->ts.tv_sec * UINT64_C(1000000) + (uint64_t)header->ts.tv_usec;
+            meta->timestamp_tsc = ts_us;
             ++summary->packets;
-            if (!(use_pipeline ? run_pipeline(packet) : run_rtc(&run, packet)) || run.failed) {
+            if (!(use_pipeline ? run_pipeline(&run, packet, ts_us)
+                               : run_rtc(&run, packet, ts_us)) ||
+                run.failed) {
                 break;
             }
         }
@@ -311,17 +374,30 @@ static bool read_capture(const char *path, enum tcp_reasm_policy policy, bool us
     return ok;
 }
 
-static void print_summary(const struct summary *summary)
+static void print_hex(const uint8_t *data, uint32_t len)
+{
+    for (uint32_t n = 0; n < len; ++n) {
+        printf("%02x", data[n]);
+    }
+}
+
+static void print_summary(const struct summary *summary, bool part2)
 {
     for (uint32_t i = 0; i < summary->flows; ++i) {
         for (uint8_t dir = 0; dir < 2U; ++dir) {
             const struct stream *s = &summary->streams[i][dir];
             printf("{\"flow\":%u,\"dir\":%u,\"length\":%u,\"hex\":\"", i + 1U, dir, s->length);
-            for (uint32_t n = 0; n < s->length; ++n) {
-                printf("%02x", s->data[n]);
+            print_hex(s->data, s->length);
+            if (part2) {
+                printf("\",\"pkt_length\":%u,\"pkt_hex\":\"", s->pkt_length);
+                print_hex(s->pkt_data, s->pkt_length);
+                printf("\",\"retransmits\":%u,\"out_of_order\":%u,\"alerts\":%u,\"gaps\":%u,"
+                       "\"gap_bytes\":%" PRIu64 "}\n",
+                       s->retransmits, s->out_of_order, s->alerts, s->gaps, s->gap_bytes);
+            } else {
+                printf("\",\"retransmits\":%u,\"out_of_order\":%u,\"alerts\":%u}\n", s->retransmits,
+                       s->out_of_order, s->alerts);
             }
-            printf("\",\"retransmits\":%u,\"out_of_order\":%u,\"alerts\":%u}\n", s->retransmits,
-                   s->out_of_order, s->alerts);
         }
     }
     const struct tcp_reasm_stats *s = &summary->stats;
@@ -330,17 +406,29 @@ static void print_summary(const struct summary *summary)
            ",\"ooo_queued\":%" PRIu64 ",\"retransmit\":%" PRIu64 ",\"overlap\":%" PRIu64
            ",\"overlap_inconsistent\":%" PRIu64 ",\"seg_pool_exhausted\":%" PRIu64
            ",\"state_pool_exhausted\":%" PRIu64 ",\"direction_limit\":%" PRIu64
-           ",\"ref_limit\":%" PRIu64 ",\"delivered_bytes\":%" PRIu64 "}\n",
+           ",\"ref_limit\":%" PRIu64 ",\"delivered_bytes\":%" PRIu64,
            summary->packets, summary->flows, summary->fin, summary->rst, summary->invalid,
            s->segments, s->in_order_fast, s->ooo_queued, s->retransmit, s->overlap,
            s->overlap_inconsistent, s->seg_pool_exhausted, s->state_pool_exhausted,
            s->direction_limit, s->ref_limit, s->delivered_bytes);
+    if (part2) {
+        printf(",\"flow_mem_limit\":%" PRIu64 ",\"global_mem_limit\":%" PRIu64
+               ",\"degraded_flows\":%" PRIu64 ",\"bypass_packets\":%" PRIu64 ",\"gaps\":%" PRIu64
+               ",\"gap_bytes\":%" PRIu64 ",\"depth_reached\":%" PRIu64 ",\"depth_skipped\":%" PRIu64
+               "}\n",
+               s->flow_mem_limit, s->global_mem_limit, s->degraded_flows, s->bypass_packets,
+               s->gaps, s->gap_bytes, s->depth_reached, s->depth_skipped);
+    } else {
+        printf("}\n");
+    }
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 3 || argc > 4) {
-        fprintf(stderr, "Usage: %s <ethernet.pcap> <policy> [rtc|pipeline3|compare]\n", argv[0]);
+        fprintf(stderr,
+                "Usage: %s <ethernet.pcap> <policy> [rtc|pipeline3|compare|part2|part2-compare]\n",
+                argv[0]);
         return 1;
     }
     unsigned policy = 0U;
@@ -350,23 +438,25 @@ int main(int argc, char **argv)
         }
     }
     const char *mode = argc == 4 ? argv[3] : "rtc";
-    const bool compare = strcmp(mode, "compare") == 0;
+    const bool part2 = strcmp(mode, "part2") == 0 || strcmp(mode, "part2-compare") == 0;
+    const bool compare = strcmp(mode, "compare") == 0 || strcmp(mode, "part2-compare") == 0;
     const bool use_pipeline = strcmp(mode, "pipeline3") == 0;
-    if (policy == RTE_DIM(policies) || (!compare && !use_pipeline && strcmp(mode, "rtc") != 0) ||
+    if (policy == RTE_DIM(policies) ||
+        (!part2 && !compare && !use_pipeline && strcmp(mode, "rtc") != 0) ||
         reasm_test_eal_init(argv[0]) < 0) {
         return 1;
     }
     struct summary summary;
     memset(&summary, 0, sizeof(summary));
-    bool ok = read_capture(argv[1], (enum tcp_reasm_policy)policy, use_pipeline, &summary);
+    bool ok = read_capture(argv[1], (enum tcp_reasm_policy)policy, use_pipeline, part2, &summary);
     if (ok && compare) {
         struct summary other;
         memset(&other, 0, sizeof(other));
-        ok = read_capture(argv[1], (enum tcp_reasm_policy)policy, true, &other) &&
+        ok = read_capture(argv[1], (enum tcp_reasm_policy)policy, true, part2, &other) &&
              memcmp(&summary, &other, sizeof(summary)) == 0;
     }
     if (ok) {
-        print_summary(&summary);
+        print_summary(&summary, part2);
     } else {
         fprintf(stderr, "Reassembly capture failed or schedule results differ\n");
     }
