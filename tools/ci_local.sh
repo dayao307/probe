@@ -354,6 +354,11 @@ fuzzer_check() {
     python3 tests/pcap/decode/make_fixture.py --fuzz-corpus "$decode_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-decode-libfuzzer" \
         build/fuzz/tests/fuzz/fuzz-decode -runs=1000 "$decode_corpus_dir" || fuzz_status=1
+    local filter_corpus_dir="build/fuzz/corpus-filter-ci-$(date +%s)"
+    mkdir -p "$filter_corpus_dir"
+    cp dp/filter/part1.rules "$filter_corpus_dir/" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-filter-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-filter -runs=1000 "$filter_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
