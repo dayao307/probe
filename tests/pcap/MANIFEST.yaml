@@ -1466,3 +1466,13 @@ samples:
   sha256: b5acee699e6ebb3fc55836753488b8677db02af7e94f5df7dc7fde27a44491da
   size_bytes: 1462
   expected_points: VLAN、QinQ、MPLS、PPPoE、LLC/SNAP、IPv4/IPv6、扩展头及传输头；检查边界、偏移、五元组和丢弃原因
+- file: tests/pcap/reasm/part1.pcap
+  kind: support
+  category: t23-reasm
+  name: T23 第 1 部分 TCP 重组回归
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T23-part1/tests/pcap/reasm/make_fixture.py
+  license: 项目自有
+  sha256: 814c7430cb630f77c2123fc688b62c142f7fa2a9b547dcefdce653920b9e54d4
+  size_bytes: 1728
+  expected_points: 双向、乱序、重传、五种目标重叠策略、序号回绕和中途接入；比较流字节、告警与计数

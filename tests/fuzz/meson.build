@@ -49,6 +49,18 @@ fuzz_decode_reasm = executable(
 )
 
 executable(
+  'fuzz-tcp-reasm',
+  'fuzz_tcp_reasm.c',
+  tcp_reasm_sources,
+  '../../dp/core/detect_buf.c',
+  include_directories: tcp_reasm_includes,
+  dependencies: dpdk_dep,
+  c_args: fuzzer_c_args + ['-fno-sanitize-recover=all'],
+  link_args: fuzzer_link_args,
+  install: false,
+)
+
+executable(
   'fuzz-packet',
   'fuzz_packet.c',
   c_args: fuzzer_c_args,
