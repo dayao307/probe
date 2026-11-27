@@ -21,6 +21,22 @@ fuzz_decode = executable(
   install: false,
 )
 
+# T24：过滤规则文本解析与负载不均衡边界模糊测试。
+executable(
+  'fuzz-filter',
+  '../../dp/filter/fuzz_filter.c',
+  '../../dp/filter/filter_parse.c',
+  '../../dp/filter/filter_acl.c',
+  '../../dp/filter/filter_bpf.c',
+  '../../dp/filter/filter_elephant.c',
+  '../../dp/core/flow.c',
+  include_directories: filter_includes,
+  dependencies: [dpdk_dep, pcap_dep],
+  c_args: fuzzer_c_args + ['-fno-sanitize-recover=all'],
+  link_args: fuzzer_link_args,
+  install: false,
+)
+
 fuzz_decode_reasm = executable(
   'fuzz-decode-reasm',
   '../../dp/decode/fuzz_reasm.c',
