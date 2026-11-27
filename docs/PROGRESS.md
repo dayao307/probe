@@ -16,9 +16,9 @@
 | 5 | T20 | 已合入 | 第 1 部分：#5；第 2 部分：#6；第 3 部分：#7；第 4 部分：#8 | 4 | 四个分片均已合入 main；过载检测、分级降级状态机与 probe-cli 基础命令已实现 |
 | 6 | T21 | 已合入 | 第 1 部分：#9；第 2 部分：#12 | 2 | 隧道解封装、分片重组/逃逸事件、内层重分发已合入；主入口装配见接口变更申请 |
 | 7 | T22 | 待评审 | 第 1 部分：#10 | 1 | Worker 流表、双向键、老化、淘汰和限速；下一步 T22 第 2 部分 |
-| 8 | T23 | 待评审 | 第 1 部分：#11（已合入）；第 2 部分：feature/T23-part2 | 2 | 第 2 部分缺口处理、单会话/全局内存上限、降级计数与检测深度控制已完成，x86 与鲲鹏原生均 0 FAIL，等待评审合入 |
+| 8 | T23 | 已合并 | 第 1 部分：#11；第 2 部分：#17 | 2 | 第 2 部分缺口处理、单会话/全局内存上限、降级计数与检测深度控制已合入，x86 与鲲鹏原生均 0 FAIL |
 | 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
-| 10 | T25 | 未开始 | — | 0 | |
+| 10 | T25 | 第 1 部分已合入（#14） | 第 1 部分：#14 | 1 | 下一步 T25 第 2 部分；鲲鹏最终原生门禁待确认 |
 | 11 | T28 | 未开始 | — | 0 | |
 | 12 | T26 | 未开始 | — | 0 | |
 | 13 | T27 | 未开始 | — | 0 | |
@@ -65,7 +65,7 @@
 
 ### 2026-11-27｜T23 第 2 部分交接
 
-- **任务/分片**：T23 第 2 部分（`feature/T23-part2`，基于 `origin/main` `ed76851`）。
+- **任务/分片**：T23 第 2 部分（`feature/T23-part2`，PR #17，基于 `origin/main` `ed76851`）。
 - **完成内容**：
   - 缺口处理（DP-TCP-03）：新增 Worker 活跃缺口链表、`gap_timeout_tsc` 超时跳过与 `gap_window_bytes` 乱序窗口跳过，累计 `gap_count` / `gap_bytes` / `gap_timeouts` / `gap_window_skips`；在交付后续连续数据前调用 `output.gap` 回调通知解析器重同步（无回调时方向降级为逐包并累计 `gap_no_cb_degrades`）。
   - 内存预算与降级（DP-TCP-02）：新增单会话字节上限 `flow_max_bytes`（默认 `DP_MEMPOOL_MAX_FLOW_BYTES` = 1 MiB）与跨 Worker 无锁 C11 原子全局预算 `struct tcp_reasm_budget` / `global_max_bytes`（默认 `DP_MEMPOOL_MAX_REASSEMBLY_BYTES` = 16 GiB）；超限时清空双方向缓存、归还预算、释放状态并切换逐包哨兵句柄，累计 `flow_mem_limit` / `global_mem_limit` / `degraded_flows` / `degraded_packets`。
@@ -76,8 +76,16 @@
   - x86_64 `tools/ci_local.sh`：21 通过、6 跳过、0 失败；微基准按序 24.67 ns/包、乱序 31.07 ns/包。
   - 鲲鹏 920（aarch64）原生 `tools/ci_local.sh`：20 通过、5 跳过、0 失败（含原生 cmocka、ASan/UBSan、libFuzzer 1000 次与 Vectorscan 5.4.11）；微基准按序 50.71 ns/包、乱序 82.15 ns/包，RTC 调度开销 2.94%（< 3%），pipeline 每跳 12.81 ns（< 20 ns）。
 - **接口变更申请**：沿用并跟踪 `docs/interface-change/T23-重组缺口回调.md`（申请在 `dp/include/proto_parser.h` 增加 `gap` 通知回调）；未修改 `dp/include/` 与 `schema/`。
-- **下一步**：T23 已完成，待本 PR 评审合并后按主序列推进下一未完成任务：**T25（`dp/output` 输出）**（若 T22 第 2 部分尚未合入则同步关注 T22 第 2 部分）；提示词位置：`docs/AI开发提示词.md` → `## T25 dp/output 输出`（以及 `## T22 dp/flow 会话管理` → 续接提示词）。
+- **下一步**：T23 已完成，主序列下一未完成分片为 **T25 第 2 部分（`feature/T25-part2`）**（以及并行中的 T22 第 2 部分）；提示词位置：`docs/AI开发提示词.md` → `## T25 dp/output 输出`「续接提示词（第 2 个会话）」。
 
+### 2026-11-27｜T25 第 1 部分交接
+
+- **任务/分片**：T25 第 1 部分（`feature/T25-part1`，基于 `origin/main` `cbc3131`）。
+- **完成内容**：新增 `dp/output`：每 Worker 预分配 SPSC 事件环与回收环；输出线程轮转消费并使用 T12 生成描述符进行 yyjson 序列化；按事件类型路由到 JSON Lines、RFC 5424/3164 Syslog（UDP/TCP/TLS）和 Kafka（lz4/zstd、按会话键分区、支持 SASL/TLS 配置）。覆盖 cmocka、固定 PCAP 双调度逐字段回归、TLS 校验证书身份、Docker Kafka 消费回验、libFuzzer 和输出吞吐微基准。
+- **未完成事项**：ClickHouse RowBinary、磁盘溢出与断点续传、优先级丢弃与计数、IPFIX 和公开目的地插件接口属于第 2 部分；生产者及 T28 全局话单标识未接入。鲲鹏最终原生门禁待确认，不以 qemu-user 代替。
+- **验证**：x86 `tools/ci_local.sh` 通过 21 项、跳过 6 项、失败 0 项，输出微基准 1,835,380 条/秒；新增 C 实现行覆盖率 87.26%。aarch64 全项目交叉编译通过，qemu-user 5 个 cmocka 用例通过、21 条 RTC/pipeline3 PCAP 输出一致，模拟微基准 248,359 条/秒。
+- **接口变更申请**：`docs/interface-change/T25-统计与状态事件.md`（统计指标、设备状态的 T11/T12 合同）；未修改冻结的 `dp/include/` 或 `schema/`。
+- **下一步**：T25 第 2 部分（`feature/T25-part2`）；提示词位置：`docs/AI开发提示词.md` T25「续接提示词（第 2 个会话）」。
 ### 2026-11-27｜T23 第 1 部分交接
 
 - **任务/分片**：T23 第 1 部分（feature/T23-part1，基于 origin/main cbc3131）。

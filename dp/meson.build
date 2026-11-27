@@ -82,6 +82,7 @@ probe_dp = executable(
 
 subdir('decode')
 subdir('filter')
+subdir('output')
 
 if mpm_dep.found() and not cross_configure_only
   executable(
