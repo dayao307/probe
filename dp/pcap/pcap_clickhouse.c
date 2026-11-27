@@ -75,6 +75,11 @@ bool pcap_ch_init(struct pcap_clickhouse *ch, const char *endpoint, const char *
         length -= 2;
     }
     memcpy(http->host, host, length);
+    if (!tls && strcmp(http->host, "127.0.0.1") != 0 && strcmp(http->host, "::1") != 0) {
+        fputs("ClickHouse requires HTTPS outside loopback\n", stderr);
+        pcap_ch_destroy(ch);
+        return false;
+    }
     http->user = user;
     http->password = password != NULL ? password : "";
     http->base = event_base_new();

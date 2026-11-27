@@ -256,6 +256,12 @@ def tls_identity(tool, work):
         assert len(server.requests) == 1 and shard.with_suffix(".indexed").exists()
 
 
+def reject_remote_http(tool, work):
+    hot = work / "transport"
+    hot.mkdir()
+    run(tool, "http://192.0.2.1:8123/", hot, success=False)
+
+
 def main():
     tool, writer, fixture, expected = sys.argv[1:]
     with mock_clickhouse() as (server, url), tempfile.TemporaryDirectory() as temp:
@@ -263,6 +269,7 @@ def main():
         writer_roundtrip(tool, writer, fixture, expected, work, server, url)
         retry_and_validate(tool, work, server, url)
         retention_and_recovery(tool, work, server, url)
+        reject_remote_http(tool, work)
         tls_identity(tool, work)
 
 

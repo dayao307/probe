@@ -100,8 +100,9 @@ probe-pcap-archive --store sensor-01 --hot /data/pcap/sensor-01 \
   --warm /mnt/pcap/sensor-01 --warm-bytes 1099511627776
 ```
 
-从服务环境读取 `PCAP_CH_USER` 与 `PCAP_CH_PASSWORD`。HTTPS 校验证书链和主机名，可通过
-`SSL_CERT_FILE` 指定私有 CA 信任文件。默认每 1 秒开始一次新扫描（前次完成后计时），
+从服务环境读取 `PCAP_CH_USER` 与 `PCAP_CH_PASSWORD`。远程连接须使用 HTTPS，校验证书链和主机名，
+可通过 `SSL_CERT_FILE` 指定私有 CA 信任文件。HTTP 仅允许回环地址 `127.0.0.1` 和 `[::1]`。
+默认每 1 秒开始一次新扫描（前次完成后计时），
 `--once` 执行一轮并用非零退出码报告未完成的操作。仅使用热区时省略 `--warm` 和 `--warm-bytes`。
 
 ```sql
