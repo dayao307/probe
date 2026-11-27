@@ -115,32 +115,30 @@ static void *run(void *context)
     return NULL;
 }
 
-static bool open_file(struct dp_output *output, const char *path)
+static FILE *open_file(const char *path)
 {
     if (path == NULL) {
-        return false;
+        return NULL;
     }
     const int fd = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0640);
     if (fd < 0) {
-        return false;
+        return NULL;
     }
     struct stat st;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
         char last;
         if (st.st_size > 0 && (pread(fd, &last, 1U, st.st_size - 1) != 1 ||
                                (last != '\n' && write(fd, "\n", 1U) != 1))) {
-            output->stats.file_errors++;
-            output->file_mask = 0U;
             (void)close(fd);
-            return true;
+            return NULL;
         }
-        output->file = fdopen(fd, "a");
-        if (output->file != NULL) {
-            return true;
+        FILE *file = fdopen(fd, "a");
+        if (file != NULL) {
+            return file;
         }
     }
     (void)close(fd);
-    return false;
+    return NULL;
 }
 
 static bool open_sinks(struct dp_output *output, const struct dp_output_config *config)
@@ -152,7 +150,7 @@ static bool open_sinks(struct dp_output *output, const struct dp_output_config *
         0U) {
         return false;
     }
-    if (output->file_mask != 0U && !open_file(output, config->file_path)) {
+    if (output->file_mask != 0U && (output->file = open_file(config->file_path)) == NULL) {
         return false;
     }
     if (output->syslog_mask != 0U && (output->syslog = output_syslog_open(config)) == NULL) {

@@ -1,8 +1,10 @@
 #include <arpa/inet.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -176,6 +178,44 @@ static void test_file_append(void **state)
     assert_int_equal(fclose(file), 0);
 }
 
+static void test_file_append_separator_failure(void **state)
+{
+    (void)state;
+    char path[] = "/tmp/probe-output-append-failure-XXXXXX";
+    const char existing[] = "{\"old\":true}";
+    int fd = mkstemp(path);
+    assert_true(fd >= 0);
+    assert_int_equal(write(fd, existing, sizeof(existing) - 1U), sizeof(existing) - 1U);
+    assert_int_equal(close(fd), 0);
+
+    struct sample_queue queue;
+    assert_true(sample_queue_init(&queue));
+    struct dp_output_queue *queues[] = {&queue.queue};
+    const struct dp_output_config config = {
+        .file_mask = DP_OUTPUT_TYPE_MASK(DP_EVENT_SESSION),
+        .file_path = path,
+    };
+
+    struct rlimit saved_limit;
+    assert_int_equal(getrlimit(RLIMIT_FSIZE, &saved_limit), 0);
+    struct rlimit limit = saved_limit;
+    limit.rlim_cur = sizeof(existing) - 1U;
+    struct sigaction ignore = {.sa_handler = SIG_IGN}, saved_action;
+    assert_int_equal(sigemptyset(&ignore.sa_mask), 0);
+    assert_int_equal(sigaction(SIGXFSZ, &ignore, &saved_action), 0);
+    const int set_limit = setrlimit(RLIMIT_FSIZE, &limit);
+    struct dp_output *output = set_limit == 0 ? dp_output_start(&config, queues, 1U) : NULL;
+    const int restore_limit = setrlimit(RLIMIT_FSIZE, &saved_limit);
+    const int restore_action = sigaction(SIGXFSZ, &saved_action, NULL);
+    const bool started = output != NULL;
+    dp_output_stop(output, NULL);
+    assert_int_equal(unlink(path), 0);
+    assert_int_equal(set_limit, 0);
+    assert_int_equal(restore_limit, 0);
+    assert_int_equal(restore_action, 0);
+    assert_false(started);
+}
+
 static void test_worker_and_sinks(void **state)
 {
     bool tcp = state != NULL && *state != NULL;
@@ -267,6 +307,7 @@ int main(void)
         cmocka_unit_test(test_syslog_headers),
         cmocka_unit_test_prestate(test_file_append, "{\"old\":true}"),
         cmocka_unit_test_prestate(test_file_append, "{\"old\":true}\n"),
+        cmocka_unit_test(test_file_append_separator_failure),
         cmocka_unit_test(test_worker_and_sinks),
         cmocka_unit_test_prestate(test_worker_and_sinks, "tcp"),
     };
