@@ -2,7 +2,7 @@
 #define _DEFAULT_SOURCE
 #endif
 
-#include "decode.h"
+#include "reasm.h"
 
 #include <string.h>
 
@@ -77,6 +77,26 @@ static bool duplicate(struct dp_decode_worker *worker, const struct rte_mbuf *mb
     return false;
 }
 
+static enum dp_decode_drop reassemble(struct dp_decode_worker *worker, struct rte_mbuf **slot,
+                                      struct pkt_meta **meta, struct dp_decode_detail *d)
+{
+    struct dp_decode_resume resume;
+    switch (dp_reasm_insert(worker, slot, *meta, d, &resume)) {
+    case DP_REASM_HELD:
+        return DP_DECODE_FRAG_HELD;
+    case DP_REASM_DONE:
+        break;
+    default:
+        return DP_DECODE_DROP_FRAGMENT;
+    }
+    *meta = pkt_meta_from_mbuf(*slot);
+    enum dp_decode_drop result = dp_decode_packet_detail(*slot, *meta, d, &resume);
+    if (result == DP_DECODE_OK && d->fragmented) {
+        worker->counters.reasm_nested++;
+    }
+    return result;
+}
+
 static uint16_t decode_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                uint8_t *next)
 {
@@ -85,13 +105,16 @@ static uint16_t decode_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packe
         return 0U;
     }
     struct dp_decode_worker *worker = ctx->user_data;
+    uint16_t dest[DP_MAX_BURST];
+    uint32_t moving = 0U;
+    uint64_t now = 0U;
     worker->counters.packets += count;
     for (uint16_t i = 0; i < count; ++i) {
-        struct rte_mbuf *mbuf = packets[i];
         enum dp_decode_drop result = DP_DECODE_DROP_TRUNCATED;
-        if (mbuf != NULL) {
-            struct pkt_meta *meta = pkt_meta_from_mbuf(mbuf);
-            result = dp_decode_packet(mbuf, meta, NULL);
+        if (packets[i] != NULL) {
+            struct pkt_meta *meta = pkt_meta_from_mbuf(packets[i]);
+            struct dp_decode_detail detail;
+            result = dp_decode_packet_detail(packets[i], meta, &detail, NULL);
             if (result == DP_DECODE_OK && (meta->flags & PKT_META_F_CKSUM_ERROR) != 0U) {
                 worker->counters.checksum_errors++;
                 if (worker->drop_bad_checksum) {
@@ -100,22 +123,50 @@ static uint16_t decode_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packe
             }
             if (result == DP_DECODE_OK && worker->entries != NULL &&
                 (meta->flags & PKT_META_F_CKSUM_ERROR) == 0U &&
-                duplicate(worker, mbuf, meta->timestamp_tsc)) {
+                duplicate(worker, packets[i], meta->timestamp_tsc)) {
                 meta->flags |= PKT_META_F_DUPLICATE;
                 result = DP_DECODE_DROP_DUPLICATE;
             }
+            now = meta->timestamp_tsc;
+            if (result == DP_DECODE_OK && detail.fragmented && worker->reasm.entries != NULL) {
+                result = reassemble(worker, &packets[i], &meta, &detail);
+            }
             meta->drop_reason = (uint16_t)result;
+            if (result == DP_DECODE_OK && (meta->flags & PKT_META_F_TUNNEL) != 0U) {
+                worker->counters.tunnels[meta->tunnel_type]++;
+                if (worker->redist != NULL) {
+                    dest[i] =
+                        dp_decode_redist_target(meta->symmetric_hash, worker->redist->workers);
+                    if (dest[i] != worker->index) {
+                        moving |= 1U << i;
+                    }
+                }
+            }
         }
         next[i] = result == DP_DECODE_OK ? DP_NEXT_CONTINUE : DP_NEXT_DROP;
-        if (result != DP_DECODE_OK) {
+        if (result != DP_DECODE_OK && result != DP_DECODE_FRAG_HELD) {
             worker->counters.dropped[result]++;
         }
     }
+    if (moving != 0U) {
+        dp_decode_redist_send(worker, packets, next, dest, count, moving);
+    }
+    if (worker->reasm.entries != NULL) {
+        dp_decode_reasm_expire(worker, now, 2U);
+    }
     return count;
+}
+
+static void decode_timer(struct dp_stage_ctx *ctx, uint64_t now_tsc)
+{
+    if (ctx != NULL) {
+        dp_decode_reasm_expire(ctx->user_data, now_tsc, 64U);
+    }
 }
 
 const struct dp_stage dp_decode_stage = {
     .name = "decode",
     .process = decode_process,
+    .timer = decode_timer,
     .flags = DP_STAGE_F_MULTI_INSTANCE,
 };
