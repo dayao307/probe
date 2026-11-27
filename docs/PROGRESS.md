@@ -14,10 +14,10 @@
 | 3 | T11 | 已合并 | #3 | 未记录 | 阶段 1 收口第 3 项；用户确认合并，接口按此版本冻结 |
 | 4 | T12 | 已合并 | #4 | 未记录 | 阶段 1 收口第 4 项；用户确认合并，schema 按此版本冻结 |
 | 5 | T20 | 已合入 | 第 1 部分：#5；第 2 部分：#6；第 3 部分：#7；第 4 部分：#8 | 4 | 四个分片均已合入 main；过载检测、分级降级状态机与 probe-cli 基础命令已实现 |
-| 6 | T21 | 待评审 | 第 1 部分：feature/T21-part1 | 1 | 第 1 部分已完成，等待评审合入后启动第 2 部分 |
+| 6 | T21 | 已合入 | 第 1 部分：#9；第 2 部分：#12 | 2 | 隧道解封装、分片重组/逃逸事件、内层重分发已合入；主入口装配见接口变更申请 |
 | 7 | T22 | 待评审 | 第 1 部分：#10 | 1 | Worker 流表、双向键、老化、淘汰和限速；下一步 T22 第 2 部分 |
 | 8 | T23 | 待评审 | 第 1 部分：feature/T23-part1 | 1 | 第 1 部分已完成，等待评审合入；鲲鹏原生验证待补 |
-| 9 | T24 | 未开始 | — | 0 | |
+| 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
 | 10 | T25 | 未开始 | — | 0 | |
 | 11 | T28 | 未开始 | — | 0 | |
 | 12 | T26 | 未开始 | — | 0 | |
@@ -72,6 +72,34 @@
 - **接口变更申请**：docs/interface-change/T23-重组缺口回调.md：申请解析器缺口回调，以及可选的重组策略配置和统计 ID；未修改 dp/include/ 与 schema/。
 - **下一步**：T23 第 2 部分（feature/T23-part2），实现缺口处理、单会话与全局内存上限、降级计数和检测深度控制；提示词位置：docs/AI开发提示词.md T23「续接提示词（第 2 个会话）」。
 
+### 2026-11-27｜T24 交接（dp/filter 过滤与分流）
+
+- **任务/分片**：T24（`feature/T24-dp-filter`，PR #13，基于 `origin/main`，按用户并行开发指令推进）。
+- **完成内容**：
+  - 新增 `dp/filter` 模块与 `dp_filter_stage`（支持 RTC 与 pipeline 双调度）：
+    - `filter_acl.c`：IPv4/IPv6 双栈 `rte_acl`（五元组 CIDR/端口范围、VLAN 存在位与掩码、TCP 标志自动限定 TCP、端口掩码）+ 独立优先级排序 MAC 约束规则表，支持 64K+ 软件规则（上限 128K）。
+    - `filter_bpf.c`：`pcap_open_dead` + `pcap_compile` → `rte_bpf_convert` → `rte_bpf_load` / `rte_bpf_exec_burst` 批量执行，冷路径有界校验与释放。
+    - `filter_hw.c`：`rte_flow` 能力探测（`rte_flow_validate`）、硬件规则/大象流下沉（上限 4K）及不支持/失败时自动退回软件过滤；支持 ops 注入用于无物理网口 CI 单测。
+    - `filter_elephant.c`：大象流默认 1 MB 阈值识别旁路为 `STATS_ONLY`、无锁 SPSC 候选环（256 槽、C11 acquire/release）、核间负载不均衡监测（默认 30% 阈值）。
+    - `filter_mgr.c`：不可变规则集快照 + `_Atomic` acquire/release 原子热切换 + `dp_rcu_domain` 宽限期延迟回收。
+    - `filter_parse.c`：有界文本规则解析器；`filter_stage.c`：热路径零 malloc/锁/syscall/日志，`STATS_ONLY` 支持跳过检测阶段，`DETECT_STORE` 置 `PKT_META_F_PCAP_CANDIDATE`。
+  - 测试与门禁：cmocka 单测（含 64,000 条 ACL 构建/匹配/热更新 ≤ 5 s、多线程 RCU 并发热切换与 MAC/VLAN0/TCP flags 回归）、21 包 PCAP JSONL 逐字段回归、RTC vs pipeline3 一致性测试、libFuzzer `fuzz-filter`、64K ACL 热路径微基准；已接入 `tools/ci_local.sh`。
+- **未完成事项**：`dp_filter_stage` 尚未装配至 `probe-dp` 主阶段链（待 T21 第 2 部分、T22 合入后统一集成）；鲲鹏 hns3 实卡 `rte_flow` 下沉待 T02/T71 接线后验证。
+- **验证**：
+  - x86 `tools/ci_local.sh`：20 通过、6 跳过、0 失败；64K ACL 微基准构建 972.96 ms、匹配 31.63 ns/包（31.61 Mpps）。
+  - 鲲鹏 920 原生 `tools/ci_local.sh`：17 通过、5 跳过、2 失败（原生构建与 7/7 cmocka 单测、clang-format、clang-tidy、134 样本 PCAP、net_pcap 三模式、ASan/UBSan 7/7 + PCAP、libFuzzer 含 `fuzz-filter` 均通过；`bench-rtc`/`bench-pipeline` 因同机 T23/T25 并行 CI 争抢抖动，本分支未改动 `dp/core` 调度热路径，单独复测 `bench-pipeline` 已通过；64K ACL 微基准构建 1141.14 ms、匹配 27.87 ns/包 / 35.87 Mpps）。
+- **接口变更申请**：`docs/interface-change/T24-过滤元数据.md`：申请正式分配 `pkt_meta->reserved[24..31]` 为过滤决策区及 `drop_reason` 的 `0x2400..0x24FF` 编码区间；当前通过 `dp/filter/filter.h` 模块内适配层过渡，未修改 `dp/include/` 与 `schema/`。
+- **下一步**：T25（`dp/output` 输出与 XDR 写盘）；提示词位置：`docs/AI开发提示词.md` 的 T25 小节（分支 `feature/T25-dp-output`）。
+
+### 2026-11-27｜T21 第 2 部分交接
+
+- **任务/分片**：T21 第 2 部分（feature/T21-part2，基于 origin/main cbc3131）。
+- **完成内容**：dp/decode 新增 GRE、ERSPAN I/II/III、VXLAN、GTP-U、IP-in-IP、IPv6-in-IPv4/IPv6、Geneve 解封装，最多 8 层（第 9 层计超限丢弃），五元组、载荷与对称哈希取最内层，逐层类型/偏移/ID 经 `dp_decode_packet_detail()` 提供。新增 Worker 独占四路组相联 IPv4/IPv6 分片重组表（容量、片数、超时可配，淘汰/超时/停机释放），外层分片重组后继续解封装；重叠一致、重叠冲突、末片长度矛盾生成逃逸事件（Worker 本地有界队列）。pipeline 模式直接按内层哈希分发；RTC 模式新增 workers×workers SPSC ring 重分发矩阵。新增 39 包隧道/分片/逃逸 PCAP 逐字段回归、`test-decode-reasm` 单测、`fuzz-decode-reasm` harness，并接入 `tools/ci_local.sh`。
+- **未完成事项**：T20 主入口尚未装配解码阶段、重组表与重分发矩阵；逃逸事件尚未写入公共事件环；重组/重分发参数尚无 dp/conf 配置项（均属其他任务目录，见接口变更申请）。鲲鹏 hns3 线速未验证。
+- **验证**：x86 `tools/ci_local.sh` 20 通过、6 跳过、0 失败；鲲鹏见 PR #12 描述（pipeline 级间微基准受同机并行 CI 干扰）。
+- **接口变更申请**：docs/interface-change/T21-隧道重组事件.md：申请公开隧道类型枚举、新增分片逃逸事件类型、增加重组/重分发配置项并由主入口装配；本分片未修改 dp/include/、schema/ 与 dp/core。
+- **下一步**：T22 第 1 部分已由 #10 合入，继续 T22 第 2 部分（`feature/T22-part2`），提示词见 `docs/AI开发提示词.md` 的 T22 小节第 2 会话。
+
 ### 2026-11-27｜T22 第 1 部分交接
 
 - **任务/分片**：T22 第 1 部分（`feature/T22-part1`，基于 `origin/main` `b796f6b`）。按用户更新后的安排并行开发；开工时 T20 第 4 部分已在 main、T21 第 1 部分尚未合入。
@@ -80,7 +108,6 @@
 - **验证**（基于 `93cee2d`）：x86 `tools/ci_local.sh` 为 20 通过、6 跳过、0 失败，含 ASan/UBSan 与 1000 万会话用例；鲲鹏 920 原生 `tools/ci_local.sh` 为 19 通过、5 跳过、0 失败。鲲鹏跳过项：未安装 `clickhouse-local`（ClickHouse DDL）、aarch64 Meson configure（由原生构建覆盖）、话单完整性/out_seq（待 T28）、热路径性能基准（待 T71）、Suricata 夜间对照。另用鲲鹏 920 配置交叉编译 DPDK 24.11.3，QEMU aarch64 上 7 项 cmocka 用例全部通过（含 1000 万会话）。
 - **接口变更申请**：[`T22-会话阶段接入.md`](interface-change/T22-会话阶段接入.md)，阶段上下文/定时器/停止顺序及可选 VLAN/VNI 键；未修改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：T22 第 2 部分（`feature/T22-part2`），提示词见 `docs/AI开发提示词.md` 的 T22 小节第 2 会话。
-
 ### 2026-11-26｜T21 第 1 部分交接
 
 - **任务/分片**：T21 第 1 部分（feature/T21-part1，基于 origin/main b796f6b）。
