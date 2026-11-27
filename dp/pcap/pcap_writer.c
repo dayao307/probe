@@ -247,6 +247,12 @@ static void close_fds(struct dp_pcap_writer *writer)
 static void enter_error(struct dp_pcap_writer *writer)
 {
     count(writer, WC_WRITE_ERRORS, 1U);
+    /* 释放未写部分的预分配空间，避免磁盘满时废弃分片持续占满。 / Release unused preallocation. */
+    if (writer->fd >= 0) {
+        if (ftruncate(writer->fd, (off_t)writer->file_offset) != 0) {
+            count(writer, WC_WRITE_ERRORS, 1U);
+        }
+    }
     close_fds(writer);
     writer->buffer_used = 0U;
     writer->index_count = 0U;
