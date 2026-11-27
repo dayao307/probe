@@ -98,3 +98,4 @@ if mpm_dep.found() and not cross_configure_only
 endif
 
 subdir('flow')
+subdir('pcap')

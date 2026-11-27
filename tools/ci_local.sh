@@ -377,6 +377,10 @@ fuzzer_check() {
     python3 dp/output/fuzz_seed.py "$output_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-output-libfuzzer" \
         build/fuzz/dp/output/fuzz-output -runs=1000 "$output_corpus_dir" || fuzz_status=1
+    local pcap_store_corpus_dir="build/fuzz/corpus-pcap-store-ci-$(date +%s)"
+    python3 dp/pcap/fuzz_seed.py "$pcap_store_corpus_dir" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-pcap-store-libfuzzer" \
+        build/fuzz/dp/pcap/fuzz-pcap-store -runs=1000 "$pcap_store_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
@@ -422,6 +426,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
         build/native/dp/flow/bench-reasm tests/pcap/reasm/part1.pcap
     run_gate "单输出线程微基准（≥ 5 万条/秒）" \
         build/native/dp/output/bench-output tests/pcap/decode/part1.pcap
+    run_gate "PCAP 策略存储热路径与写盘微基准（< 1000 ns/包）" \
+        build/native/dp/pcap/bench-pcap-store
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else
