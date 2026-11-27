@@ -88,7 +88,12 @@ static bool run(struct rte_mempool *pool, const struct sample samples[2], bool r
 {
     struct dp_flow flow = {0};
     uint64_t bytes = 0U;
-    const struct tcp_reasm_config config = {16U, 1U, 0U, TCP_REASM_FIRST, SOCKET_ID_ANY};
+    const struct tcp_reasm_config config = {
+        .segment_capacity = 16U,
+        .state_capacity = 1U,
+        .policy = TCP_REASM_FIRST,
+        .socket_id = SOCKET_ID_ANY,
+    };
     const struct tcp_reasm_output output = {.deliver = deliver, .opaque = &bytes};
     struct tcp_reasm_stage_state state = {.worker = tcp_reasm_worker_create(&config, &output)};
     struct rte_mbuf *a = rte_pktmbuf_alloc(pool);

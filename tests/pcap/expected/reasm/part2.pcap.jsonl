@@ -1,0 +1,4 @@
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":4,"protocol":"TCP","src_ip":"192.0.2.1","src_port":20001}
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":4,"protocol":"TCP","src_ip":"192.0.2.1","src_port":20002}
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":4,"protocol":"TCP","src_ip":"192.0.2.1","src_port":20003}
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":3,"protocol":"TCP","src_ip":"192.0.2.1","src_port":20004}
