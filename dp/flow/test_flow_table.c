@@ -168,7 +168,7 @@ static void expired_hash_hit(void **state)
     assert_non_null(a.flow);
     assert_ptr_equal(b.flow, a.flow);
     assert_int_equal(b.direction, PKT_DIR_S2C);
-    assert_int_equal(a.flow->cl0.first_tsc, 3610U);
+    assert_int_equal(a.flow != NULL ? a.flow->cl0.first_tsc : 0U, 3610U);
     assert_int_equal(flow_worker_stats(worker)->created, 2U);
     assert_int_equal(flow_worker_stats(worker)->expired, 1U);
     teardown(worker);
