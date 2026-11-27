@@ -564,7 +564,8 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
     if (doc == NULL) {
         size_t json_offset = 0U;
         size_t json_len = 0U;
-        if (!locate_json_object(body, body_len, &json_offset, &json_len)) {
+        if (body_len < 2U || body[0] != '-' || body[1] != '-' ||
+            !locate_json_object(body, body_len, &json_offset, &json_len)) {
             return -1;
         }
         doc = yyjson_read((const char *)body + json_offset, json_len, 0);
