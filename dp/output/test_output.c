@@ -123,6 +123,48 @@ static void test_syslog_headers(void **state)
                      0U);
 }
 
+static void test_file_append(void **state)
+{
+    const char *existing = *state;
+    char path[] = "/tmp/probe-output-append-XXXXXX";
+    int fd = mkstemp(path);
+    assert_true(fd >= 0);
+    size_t length = strlen(existing);
+    assert_int_equal(write(fd, existing, length), length);
+    assert_int_equal(close(fd), 0);
+
+    struct sample_queue queue;
+    assert_true(sample_queue_init(&queue));
+    struct dp_output_queue *queues[] = {&queue.queue};
+    const struct dp_output_config config = {
+        .file_mask = DP_OUTPUT_TYPE_MASK(DP_EVENT_SESSION),
+        .file_path = path,
+    };
+    struct dp_output *output = dp_output_start(&config, queues, 1U);
+    assert_non_null(output);
+    uint8_t event[SAMPLE_SIZE];
+    const uint32_t len = sample_session(event, 1U, 123U);
+    assert_true(dp_output_submit(&queue.queue, event, len));
+    struct dp_output_stats stats;
+    dp_output_stop(output, &stats);
+    assert_int_equal(stats.processed, 1U);
+    assert_int_equal(stats.file_errors, 0U);
+
+    FILE *file = fopen(path, "r");
+    assert_non_null(file);
+    assert_int_equal(unlink(path), 0);
+    char line[512];
+    assert_non_null(fgets(line, sizeof(line), file));
+    assert_string_equal(line, "{\"old\":true}\n");
+    assert_non_null(fgets(line, sizeof(line), file));
+    yyjson_doc *doc = yyjson_read(line, strlen(line), 0);
+    assert_non_null(doc);
+    assert_int_equal(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(doc), "up_bytes")), 123U);
+    yyjson_doc_free(doc);
+    assert_int_equal(fgetc(file), EOF);
+    assert_int_equal(fclose(file), 0);
+}
+
 static void test_worker_and_sinks(void **state)
 {
     bool tcp = state != NULL && *state != NULL;
@@ -212,6 +254,8 @@ int main(void)
         cmocka_unit_test(test_queue),
         cmocka_unit_test(test_json),
         cmocka_unit_test(test_syslog_headers),
+        cmocka_unit_test_prestate(test_file_append, "{\"old\":true}"),
+        cmocka_unit_test_prestate(test_file_append, "{\"old\":true}\n"),
         cmocka_unit_test(test_worker_and_sinks),
         cmocka_unit_test_prestate(test_worker_and_sinks, "tcp"),
     };
