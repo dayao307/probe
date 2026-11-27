@@ -7,9 +7,9 @@ from pathlib import Path
 
 
 def main():
-    binary, capture, baseline = sys.argv[1:]
+    binary, *options, capture, baseline = sys.argv[1:]
     reference = [json.loads(line) for line in Path(baseline).read_text().splitlines()]
-    output = subprocess.check_output([binary, capture], text=True)
+    output = subprocess.check_output([binary, *options, capture], text=True)
     packets = [json.loads(line) for line in output.splitlines()]
     if len(reference) != len(packets):
         raise SystemExit(f"Packet count mismatch: {len(packets)} != {len(reference)}")
