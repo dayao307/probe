@@ -13,7 +13,7 @@
 #include "test_support.h"
 
 #define HZ UINT64_C(1000000)
-#define SEC(x) ((uint64_t)(x) * HZ)
+#define SEC(x) ((uint64_t)(x) * (HZ))
 #define MAX_RECORDS 16U
 
 struct capture {
