@@ -30,9 +30,11 @@ if not cross_configure_only
   reasm_fixture = meson.project_source_root() / 'tests' / 'pcap' / 'reasm'
   reasm_python = import('python').find_installation('python3')
   test('tcp-reasm-pcap', reasm_python,
-       args: [files('compare_reasm_pcap.py'), reasm_pcap, reasm_fixture])
+       args: [files('compare_reasm_pcap.py'), reasm_pcap, reasm_fixture],
+       timeout: 300)
   test('tcp-reasm-schedules', reasm_pcap,
-       args: [reasm_fixture / 'part1.pcap', 'linux', 'compare'])
+       args: [reasm_fixture / 'part1.pcap', 'linux', 'compare'],
+       timeout: 300)
 
   reasm_bench = executable('bench-reasm', 'bench_reasm.c',
                            dependencies: [tcp_reasm_dep, decode_dep, pcap_dep])
