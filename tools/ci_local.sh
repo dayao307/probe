@@ -354,6 +354,9 @@ fuzzer_check() {
     python3 tests/pcap/decode/make_fixture.py --fuzz-corpus "$decode_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-decode-libfuzzer" \
         build/fuzz/tests/fuzz/fuzz-decode -runs=1000 "$decode_corpus_dir" || fuzz_status=1
+    local reasm_corpus_dir="build/fuzz/corpus-reasm-ci-$(date +%s)"
+    python3 tests/pcap/reasm/make_fixture.py --fuzz-corpus "$reasm_corpus_dir" || return 1
+    build/fuzz/tests/fuzz/fuzz-tcp-reasm -runs=1000 "$reasm_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
@@ -395,6 +398,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "net_pcap 收包→计数→退出与三模式一致性（rtc/pipeline2/pipeline3）" netpcap_check
     run_gate "RTC 调度开销微基准（< 3%）" rtc_bench_check
     run_gate "pipeline 级间调度开销微基准（每跳 < 20 ns/包）" pipeline_bench_check
+    run_gate "TCP 重组按序与乱序微基准" \
+        build/native/dp/flow/bench-reasm tests/pcap/reasm/part1.pcap
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else
