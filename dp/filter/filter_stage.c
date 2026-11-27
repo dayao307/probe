@@ -63,39 +63,134 @@ static uint8_t extract_tcp_flags(const struct rte_mbuf *mbuf, const struct pkt_m
     return flag_ptr != NULL ? *flag_ptr : 0U;
 }
 
-static bool match_mac_entry(const struct rte_mbuf *mbuf, uint16_t l2_off,
-                            const struct dp_filter_acl_entry *entry)
+static bool ipv4_cidr_match(uint32_t pkt_ip_host, uint32_t rule_ip_host, uint8_t prefix)
 {
-    if (entry->has_mac == 0U) {
+    if (prefix == 0U) {
         return true;
     }
-    if ((uint32_t)l2_off + 12U > mbuf->pkt_len) {
+    if (prefix >= 32U) {
+        return pkt_ip_host == rule_ip_host;
+    }
+    uint32_t mask = ~((UINT32_C(1) << (32U - prefix)) - 1U);
+    return (pkt_ip_host & mask) == (rule_ip_host & mask);
+}
+
+static bool ipv6_cidr_match(const uint8_t pkt[16], const uint8_t rule[16], uint8_t prefix)
+{
+    uint32_t full = (uint32_t)prefix / 8U;
+    uint32_t rem = (uint32_t)prefix % 8U;
+    if (full > 0U && memcmp(pkt, rule, full) != 0) {
         return false;
     }
-    uint8_t scratch[12];
-    const uint8_t *macs = rte_pktmbuf_read(mbuf, l2_off, 12U, scratch);
-    if (macs == NULL) {
+    if (rem > 0U && full < 16U) {
+        uint8_t mask = (uint8_t)(0xFFU << (8U - rem));
+        if ((pkt[full] & mask) != (rule[full] & mask)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool match_mac_rule(const struct rte_mbuf *mbuf, const struct pkt_meta *meta,
+                           const uint8_t *macs, bool has_macs, uint16_t vlan_host,
+                           uint8_t tcp_flags, const struct dp_filter_rule *r)
+{
+    if (!has_macs) {
         return false;
     }
     /* Ethernet 帧头前 6 字节为目的 MAC，后 6 字节为源 MAC。 /
      * Ethernet header layout: bytes [0..5] dst MAC, bytes [6..11] src MAC. */
-    if ((entry->has_mac & (1U << 1)) != 0U) {
+    if (r->has_dst_mac) {
         for (unsigned int i = 0U; i < 6U; ++i) {
-            if ((macs[i] & entry->dst_mac_mask[i]) !=
-                (entry->dst_mac[i] & entry->dst_mac_mask[i])) {
+            if ((macs[i] & r->dst_mac_mask[i]) != (r->dst_mac[i] & r->dst_mac_mask[i])) {
                 return false;
             }
         }
     }
-    if ((entry->has_mac & (1U << 0)) != 0U) {
+    if (r->has_src_mac) {
         for (unsigned int i = 0U; i < 6U; ++i) {
-            if ((macs[6U + i] & entry->src_mac_mask[i]) !=
-                (entry->src_mac[i] & entry->src_mac_mask[i])) {
+            if ((macs[6U + i] & r->src_mac_mask[i]) != (r->src_mac[i] & r->src_mac_mask[i])) {
                 return false;
             }
         }
     }
+    if ((meta->key.l4_proto & r->proto_mask) != (r->proto & r->proto_mask)) {
+        return false;
+    }
+    uint16_t sport = rte_be_to_cpu_16(meta->key.src_port);
+    uint16_t dport = rte_be_to_cpu_16(meta->key.dst_port);
+    if (sport < r->src_port_min || sport > r->src_port_max || dport < r->dst_port_min ||
+        dport > r->dst_port_max) {
+        return false;
+    }
+    if (r->vlan_mask != 0U) {
+        uint16_t vmask = (uint16_t)(DP_FILTER_VLAN_PRESENT_BIT | r->vlan_mask);
+        uint16_t vwant = (uint16_t)(DP_FILTER_VLAN_PRESENT_BIT | (r->vlan_id & r->vlan_mask));
+        if ((vlan_host & vmask) != vwant) {
+            return false;
+        }
+    }
+    if ((tcp_flags & r->tcp_flags_mask) != (r->tcp_flags & r->tcp_flags_mask)) {
+        return false;
+    }
+    if (((uint8_t)(meta->port_id & 0xFFU) & r->port_mask) != (r->port_id & r->port_mask)) {
+        return false;
+    }
+    if (r->ip_version == 4U) {
+        uint32_t src_host = rte_be_to_cpu_32(meta->key.address.ipv4.src);
+        uint32_t dst_host = rte_be_to_cpu_32(meta->key.address.ipv4.dst);
+        if (!ipv4_cidr_match(src_host, r->addr.ipv4.src_ip, r->addr.ipv4.src_prefix) ||
+            !ipv4_cidr_match(dst_host, r->addr.ipv4.dst_ip, r->addr.ipv4.dst_prefix)) {
+            return false;
+        }
+    } else {
+        if (!ipv6_cidr_match(meta->key.address.ipv6.src, r->addr.ipv6.src_ip,
+                             r->addr.ipv6.src_prefix) ||
+            !ipv6_cidr_match(meta->key.address.ipv6.dst, r->addr.ipv6.dst_ip,
+                             r->addr.ipv6.dst_prefix)) {
+            return false;
+        }
+    }
+    (void)mbuf;
     return true;
+}
+
+static const struct dp_filter_mac_rule *
+find_best_mac_rule(const struct rte_mbuf *mbuf, const struct pkt_meta *meta,
+                   const struct dp_filter_mac_rule *mac_rules, uint32_t mac_count,
+                   const struct dp_filter_acl_entry *best_acl)
+{
+    if (mac_count == 0U || mac_rules == NULL) {
+        return NULL;
+    }
+    if (best_acl != NULL && (mac_rules[0].rule.priority < best_acl->priority ||
+                             (mac_rules[0].rule.priority == best_acl->priority &&
+                              mac_rules[0].order_idx > best_acl->order_idx))) {
+        return NULL;
+    }
+
+    uint8_t mac_scratch[12];
+    const uint8_t *macs = NULL;
+    bool has_macs = false;
+    if ((uint32_t)meta->offsets.outer_l2 + 12U <= mbuf->pkt_len) {
+        macs = rte_pktmbuf_read(mbuf, meta->offsets.outer_l2, 12U, mac_scratch);
+        has_macs = macs != NULL;
+    }
+    uint16_t vlan_host = rte_be_to_cpu_16(extract_vlan_be(mbuf, meta->offsets.outer_l2));
+    uint8_t tcp_flags = extract_tcp_flags(mbuf, meta);
+
+    for (uint32_t k = 0U; k < mac_count; ++k) {
+        const struct dp_filter_mac_rule *mr = &mac_rules[k];
+        if (best_acl != NULL &&
+            (mr->rule.priority < best_acl->priority ||
+             (mr->rule.priority == best_acl->priority && mr->order_idx > best_acl->order_idx))) {
+            break;
+        }
+        if (match_mac_rule(mbuf, meta, macs, has_macs, vlan_host, tcp_flags, &mr->rule)) {
+            return mr;
+        }
+    }
+    return NULL;
 }
 
 static uint16_t filter_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
@@ -288,20 +383,39 @@ static uint16_t filter_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packe
             }
         } else {
             bool resolved = false;
+            const struct dp_filter_acl_entry *best_acl = NULL;
             if (acl_match_idx[i] > 0U) {
-                const struct dp_filter_acl_entry *entry =
-                    acl_match_ver[i] == 4U ? &rs->v4_entries[acl_match_idx[i] - 1U]
-                                           : &rs->v6_entries[acl_match_idx[i] - 1U];
-                if (match_mac_entry(m, meta->offsets.outer_l2, entry)) {
-                    dec.matched_rule_id = entry->rule_id;
-                    dec.action = entry->action;
-                    dec.match_source = DP_FILTER_SRC_ACL;
-                    resolved = true;
-                    if (acl_match_ver[i] == 4U) {
-                        worker->counters.acl_v4_hits++;
-                    } else {
-                        worker->counters.acl_v6_hits++;
-                    }
+                best_acl = acl_match_ver[i] == 4U ? &rs->v4_entries[acl_match_idx[i] - 1U]
+                                                  : &rs->v6_entries[acl_match_idx[i] - 1U];
+            }
+            const struct dp_filter_mac_rule *best_mac = NULL;
+            if (meta->key.ip_version == 4U && rs->v4_mac_count > 0U) {
+                best_mac =
+                    find_best_mac_rule(m, meta, rs->v4_mac_rules, rs->v4_mac_count, best_acl);
+            } else if (meta->key.ip_version == 6U && rs->v6_mac_count > 0U) {
+                best_mac =
+                    find_best_mac_rule(m, meta, rs->v6_mac_rules, rs->v6_mac_count, best_acl);
+            }
+
+            if (best_mac != NULL) {
+                dec.matched_rule_id = best_mac->rule.rule_id;
+                dec.action = (uint8_t)best_mac->rule.action;
+                dec.match_source = DP_FILTER_SRC_ACL;
+                resolved = true;
+                if (meta->key.ip_version == 4U) {
+                    worker->counters.acl_v4_hits++;
+                } else {
+                    worker->counters.acl_v6_hits++;
+                }
+            } else if (best_acl != NULL) {
+                dec.matched_rule_id = best_acl->rule_id;
+                dec.action = best_acl->action;
+                dec.match_source = DP_FILTER_SRC_ACL;
+                resolved = true;
+                if (acl_match_ver[i] == 4U) {
+                    worker->counters.acl_v4_hits++;
+                } else {
+                    worker->counters.acl_v6_hits++;
                 }
             }
             if (!resolved && bpf_matched[i]) {

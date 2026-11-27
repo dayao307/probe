@@ -170,12 +170,16 @@ struct dp_filter_bpf_prog {
  * Compact action metadata indexed by 1-based ACL rule result. */
 struct dp_filter_acl_entry {
     uint32_t rule_id;
+    uint32_t priority;
+    uint32_t order_idx;
     uint8_t action;
-    uint8_t has_mac; /* bit 0: src_mac, bit 1: dst_mac */
-    uint8_t src_mac[6];
-    uint8_t src_mac_mask[6];
-    uint8_t dst_mac[6];
-    uint8_t dst_mac_mask[6];
+};
+
+/* 带 MAC 约束的独立规则项（按优先级降序、输入顺序升序排列）。 /
+ * Standalone MAC-constrained rule sorted by descending priority, ascending input order. */
+struct dp_filter_mac_rule {
+    struct dp_filter_rule rule;
+    uint32_t order_idx;
 };
 
 /* 不可变规则集快照（构建完成后只读，经 RCU 原子发布）。 /
@@ -190,6 +194,10 @@ struct dp_filter_ruleset {
     uint32_t v4_count;
     struct dp_filter_acl_entry *v6_entries;
     uint32_t v6_count;
+    struct dp_filter_mac_rule *v4_mac_rules;
+    uint32_t v4_mac_count;
+    struct dp_filter_mac_rule *v6_mac_rules;
+    uint32_t v6_mac_count;
     struct dp_filter_bpf_prog bpf_progs[DP_FILTER_MAX_BPF_RULES];
     uint32_t bpf_count;
 };

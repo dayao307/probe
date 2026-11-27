@@ -215,21 +215,59 @@ bool dp_filter_rule_valid(const struct dp_filter_rule *rule)
     return true;
 }
 
-static void fill_acl_entry(struct dp_filter_acl_entry *dst, const struct dp_filter_rule *src)
+static bool rule_has_mac(const struct dp_filter_rule *rule)
+{
+    return rule->has_src_mac || rule->has_dst_mac;
+}
+
+static int cmp_mac_rule(const void *a, const void *b)
+{
+    const struct dp_filter_mac_rule *ra = (const struct dp_filter_mac_rule *)a;
+    const struct dp_filter_mac_rule *rb = (const struct dp_filter_mac_rule *)b;
+    if (ra->rule.priority != rb->rule.priority) {
+        return ra->rule.priority > rb->rule.priority ? -1 : 1;
+    }
+    if (ra->order_idx != rb->order_idx) {
+        return ra->order_idx < rb->order_idx ? -1 : 1;
+    }
+    return 0;
+}
+
+static struct dp_filter_mac_rule *build_mac_rules(const struct dp_filter_rule *rules,
+                                                  uint32_t total_count, uint8_t ip_ver,
+                                                  uint32_t mac_count, char *err, size_t err_cap)
+{
+    struct dp_filter_mac_rule *out = calloc(mac_count, sizeof(*out));
+    if (out == NULL) {
+        set_err(err, err_cap, "out of memory allocating MAC rule table");
+        return NULL;
+    }
+    uint32_t idx = 0U;
+    for (uint32_t i = 0U; i < total_count; ++i) {
+        const struct dp_filter_rule *r = &rules[i];
+        if (r->ip_version != ip_ver || !rule_has_mac(r)) {
+            continue;
+        }
+        out[idx].rule = *r;
+        if (out[idx].rule.tcp_flags_mask != 0U && out[idx].rule.proto_mask == 0U) {
+            out[idx].rule.proto = IPPROTO_TCP;
+            out[idx].rule.proto_mask = 0xFFU;
+        }
+        out[idx].order_idx = i;
+        idx++;
+    }
+    qsort(out, mac_count, sizeof(*out), cmp_mac_rule);
+    return out;
+}
+
+static void fill_acl_entry(struct dp_filter_acl_entry *dst, const struct dp_filter_rule *src,
+                           uint32_t order_idx)
 {
     memset(dst, 0, sizeof(*dst));
     dst->rule_id = src->rule_id;
+    dst->priority = src->priority;
+    dst->order_idx = order_idx;
     dst->action = (uint8_t)src->action;
-    if (src->has_src_mac) {
-        dst->has_mac |= 1U << 0;
-        memcpy(dst->src_mac, src->src_mac, 6U);
-        memcpy(dst->src_mac_mask, src->src_mac_mask, 6U);
-    }
-    if (src->has_dst_mac) {
-        dst->has_mac |= 1U << 1;
-        memcpy(dst->dst_mac, src->dst_mac, 6U);
-        memcpy(dst->dst_mac_mask, src->dst_mac_mask, 6U);
-    }
 }
 
 static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint32_t total_count,
@@ -267,10 +305,10 @@ static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint
     uint32_t idx = 0U;
     for (uint32_t i = 0U; i < total_count; ++i) {
         const struct dp_filter_rule *r = &rules[i];
-        if (r->ip_version != 4U) {
+        if (r->ip_version != 4U || rule_has_mac(r)) {
             continue;
         }
-        fill_acl_entry(&entries[idx], r);
+        fill_acl_entry(&entries[idx], r, i);
         struct dp_acl_rule_v4 *ar = &acl_rules[idx];
         ar->data.category_mask = 1U;
         ar->data.priority = (int32_t)r->priority;
@@ -375,10 +413,10 @@ static struct rte_acl_ctx *build_acl_v6(const struct dp_filter_rule *rules, uint
     uint32_t idx = 0U;
     for (uint32_t i = 0U; i < total_count; ++i) {
         const struct dp_filter_rule *r = &rules[i];
-        if (r->ip_version != 6U) {
+        if (r->ip_version != 6U || rule_has_mac(r)) {
             continue;
         }
-        fill_acl_entry(&entries[idx], r);
+        fill_acl_entry(&entries[idx], r, i);
         struct dp_acl_rule_v6 *ar = &acl_rules[idx];
         ar->data.category_mask = 1U;
         ar->data.priority = (int32_t)r->priority;
@@ -477,6 +515,8 @@ struct dp_filter_ruleset *dp_filter_ruleset_build(const struct dp_filter_ruleset
 
     uint32_t v4_count = 0U;
     uint32_t v6_count = 0U;
+    uint32_t v4_mac_count = 0U;
+    uint32_t v6_mac_count = 0U;
     for (uint32_t i = 0U; i < spec->acl_rule_count; ++i) {
         if (!dp_filter_rule_valid(&spec->acl_rules[i])) {
             set_err(err, err_cap, "invalid ACL rule at index %u (id=%u)", i,
@@ -484,9 +524,17 @@ struct dp_filter_ruleset *dp_filter_ruleset_build(const struct dp_filter_ruleset
             return NULL;
         }
         if (spec->acl_rules[i].ip_version == 4U) {
-            v4_count++;
+            if (rule_has_mac(&spec->acl_rules[i])) {
+                v4_mac_count++;
+            } else {
+                v4_count++;
+            }
         } else {
-            v6_count++;
+            if (rule_has_mac(&spec->acl_rules[i])) {
+                v6_mac_count++;
+            } else {
+                v6_count++;
+            }
         }
     }
 
@@ -517,6 +565,24 @@ struct dp_filter_ruleset *dp_filter_ruleset_build(const struct dp_filter_ruleset
             return NULL;
         }
         rs->v6_count = v6_count;
+    }
+    if (v4_mac_count > 0U) {
+        rs->v4_mac_rules =
+            build_mac_rules(spec->acl_rules, spec->acl_rule_count, 4U, v4_mac_count, err, err_cap);
+        if (rs->v4_mac_rules == NULL) {
+            dp_filter_ruleset_destroy(rs);
+            return NULL;
+        }
+        rs->v4_mac_count = v4_mac_count;
+    }
+    if (v6_mac_count > 0U) {
+        rs->v6_mac_rules =
+            build_mac_rules(spec->acl_rules, spec->acl_rule_count, 6U, v6_mac_count, err, err_cap);
+        if (rs->v6_mac_rules == NULL) {
+            dp_filter_ruleset_destroy(rs);
+            return NULL;
+        }
+        rs->v6_mac_count = v6_mac_count;
     }
 
     for (uint32_t i = 0U; i < spec->bpf_rule_count; ++i) {
@@ -551,6 +617,8 @@ void dp_filter_ruleset_destroy(struct dp_filter_ruleset *ruleset)
     }
     free(ruleset->v4_entries);
     free(ruleset->v6_entries);
+    free(ruleset->v4_mac_rules);
+    free(ruleset->v6_mac_rules);
     for (uint32_t i = 0U; i < ruleset->bpf_count; ++i) {
         dp_filter_bpf_unload(&ruleset->bpf_progs[i]);
     }

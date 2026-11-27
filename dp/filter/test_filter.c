@@ -876,6 +876,148 @@ static void test_rule_text_parser(void **state)
     assert_false(dp_filter_parse_text(bad_text, strlen(bad_text), &parsed, err, sizeof(err)));
 }
 
+/* 构造带显式 VLAN 0（802.1Q TCI=0）标签的 IPv4 TCP 报文。 */
+static struct rte_mbuf *make_ipv4_vlan0_pkt(uint32_t src_ip_host, uint32_t dst_ip_host,
+                                            uint16_t sport, uint16_t dport)
+{
+    struct rte_mbuf *m = make_ipv4_pkt(src_ip_host, dst_ip_host, IPPROTO_TCP, sport, dport, 1U,
+                                       0x02U, 0U, NULL, NULL);
+    uint8_t *buf = rte_pktmbuf_mtod(m, uint8_t *);
+    /* 将 TCI 清零，使 802.1Q 标签保留但 VID=0。 */
+    buf[14] = 0U;
+    buf[15] = 0U;
+    return m;
+}
+
+static void test_acl_review_regressions(void **state)
+{
+    (void)state;
+
+    struct dp_filter_rule bad_rule;
+    dp_filter_rule_init(&bad_rule);
+    bad_rule.proto = IPPROTO_UDP;
+    bad_rule.proto_mask = 0xFFU;
+    bad_rule.tcp_flags = 0x00U;
+    bad_rule.tcp_flags_mask = 0x02U;
+    assert_false(dp_filter_rule_valid(&bad_rule));
+
+    struct dp_filter_rule rules[4];
+    /* 规则 1：高优先级带 MAC 约束（src_mac=aa:bb:cc:dd:ee:ff -> DROP）。 */
+    dp_filter_rule_init(&rules[0]);
+    rules[0].rule_id = 501U;
+    rules[0].priority = 200U;
+    rules[0].action = DP_FILTER_ACT_DROP;
+    rules[0].addr.ipv4.src_ip = 0x0A010000U;
+    rules[0].addr.ipv4.src_prefix = 16U;
+    rules[0].has_src_mac = true;
+    const uint8_t mac_a[6] = {0xAAU, 0xBBU, 0xCCU, 0xDDU, 0xEEU, 0xFFU};
+    const uint8_t mac_b[6] = {0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U};
+    memcpy(rules[0].src_mac, mac_a, 6U);
+    memset(rules[0].src_mac_mask, 0xFF, 6U);
+
+    /* 规则 2：低优先级同子网无 MAC 约束（STATS_ONLY），MAC 不匹配时应命中此规则。 */
+    dp_filter_rule_init(&rules[1]);
+    rules[1].rule_id = 502U;
+    rules[1].priority = 100U;
+    rules[1].action = DP_FILTER_ACT_STATS_ONLY;
+    rules[1].addr.ipv4.src_ip = 0x0A010000U;
+    rules[1].addr.ipv4.src_prefix = 16U;
+
+    /* 规则 3：vlan=0/0x0fff -> DROP，仅匹配带 VLAN 0 标签的帧，不匹配无标签帧。 */
+    dp_filter_rule_init(&rules[2]);
+    rules[2].rule_id = 503U;
+    rules[2].priority = 150U;
+    rules[2].action = DP_FILTER_ACT_DROP;
+    rules[2].addr.ipv4.src_ip = 0x0A020000U;
+    rules[2].addr.ipv4.src_prefix = 16U;
+    rules[2].vlan_id = 0U;
+    rules[2].vlan_mask = 0x0FFFU;
+
+    /* 规则 4：未写 proto=tcp 的 tcp_flags=0x00/0x02 -> DROP，仅匹配非 SYN TCP，不匹配 UDP。 */
+    dp_filter_rule_init(&rules[3]);
+    rules[3].rule_id = 504U;
+    rules[3].priority = 150U;
+    rules[3].action = DP_FILTER_ACT_DROP;
+    rules[3].addr.ipv4.src_ip = 0x0A030000U;
+    rules[3].addr.ipv4.src_prefix = 16U;
+    rules[3].tcp_flags = 0x00U;
+    rules[3].tcp_flags_mask = 0x02U;
+
+    struct dp_filter_ruleset_spec spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.default_action = DP_FILTER_ACT_DETECT;
+    spec.acl_rules = rules;
+    spec.acl_rule_count = 4U;
+    spec.socket_id = SOCKET_ID_ANY;
+
+    char err[128] = {0};
+    struct dp_filter_ruleset *rs = dp_filter_ruleset_build(&spec, 1U, err, sizeof(err));
+    assert_non_null(rs);
+
+    struct dp_filter_manager mgr;
+    assert_true(dp_filter_manager_init(&mgr, 1U));
+    assert_true(dp_filter_manager_swap(&mgr, rs, NULL, err, sizeof(err)));
+
+    struct dp_filter_worker worker;
+    assert_true(dp_filter_worker_init(&worker, &mgr, 0U, DP_FILTER_STAGE_NONE, NULL));
+    struct dp_stage_ctx ctx = {.user_data = &worker};
+
+    struct rte_mbuf *pkts[6];
+    /* 0: MAC 命中规则 501 (DROP) */
+    pkts[0] = make_ipv4_pkt(0x0A010001U, 0x0A090001U, IPPROTO_TCP, 1000U, 80U, 0U, 0x02U, 0U, mac_a,
+                            NULL);
+    /* 1: MAC 不匹配 501，应回退命中低优先级 502 (STATS_ONLY) */
+    pkts[1] = make_ipv4_pkt(0x0A010001U, 0x0A090001U, IPPROTO_TCP, 1000U, 80U, 0U, 0x02U, 0U, mac_b,
+                            NULL);
+    /* 2: 带 VLAN 0 标签，应命中 503 (DROP) */
+    pkts[2] = make_ipv4_vlan0_pkt(0x0A020001U, 0x0A090001U, 1000U, 80U);
+    /* 3: 无 VLAN 标签，不应命中 503，走默认 DETECT */
+    pkts[3] =
+        make_ipv4_pkt(0x0A020001U, 0x0A090001U, IPPROTO_TCP, 1000U, 80U, 0U, 0x02U, 0U, NULL, NULL);
+    /* 4: 非 SYN TCP（ACK=0x10），应命中 504 (DROP) */
+    pkts[4] =
+        make_ipv4_pkt(0x0A030001U, 0x0A090001U, IPPROTO_TCP, 1000U, 80U, 0U, 0x10U, 0U, NULL, NULL);
+    /* 5: UDP 报文，不应命中 504，走默认 DETECT */
+    pkts[5] =
+        make_ipv4_pkt(0x0A030001U, 0x0A090001U, IPPROTO_UDP, 1000U, 53U, 0U, 0U, 0U, NULL, NULL);
+
+    uint8_t next[6] = {0};
+    assert_int_equal(dp_filter_stage.process(&ctx, pkts, 6U, next), 6U);
+
+    struct dp_filter_pkt_decision dec;
+    dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[0]), &dec);
+    assert_int_equal(dec.matched_rule_id, 501U);
+    assert_int_equal(dec.action, DP_FILTER_ACT_DROP);
+    assert_int_equal(next[0], DP_NEXT_DROP);
+
+    dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[1]), &dec);
+    assert_int_equal(dec.matched_rule_id, 502U);
+    assert_int_equal(dec.action, DP_FILTER_ACT_STATS_ONLY);
+    assert_int_equal(next[1], DP_NEXT_CONTINUE);
+
+    dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[2]), &dec);
+    assert_int_equal(dec.matched_rule_id, 503U);
+    assert_int_equal(dec.action, DP_FILTER_ACT_DROP);
+    assert_int_equal(next[2], DP_NEXT_DROP);
+
+    dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[3]), &dec);
+    assert_int_equal(dec.match_source, DP_FILTER_SRC_DEFAULT);
+    assert_int_equal(dec.action, DP_FILTER_ACT_DETECT);
+
+    dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[4]), &dec);
+    assert_int_equal(dec.matched_rule_id, 504U);
+    assert_int_equal(dec.action, DP_FILTER_ACT_DROP);
+
+    dp_filter_meta_get(pkt_meta_from_mbuf_const(pkts[5]), &dec);
+    assert_int_equal(dec.match_source, DP_FILTER_SRC_DEFAULT);
+    assert_int_equal(dec.action, DP_FILTER_ACT_DETECT);
+
+    for (unsigned int i = 0U; i < 6U; ++i) {
+        rte_pktmbuf_free(pkts[i]);
+    }
+    dp_filter_manager_destroy(&mgr);
+}
+
 int main(void)
 {
     char arg0[] = "test-filter";
@@ -908,6 +1050,7 @@ int main(void)
         cmocka_unit_test(test_whitelist_and_elephant_bypass),
         cmocka_unit_test(test_imbalance_monitor),
         cmocka_unit_test(test_rule_text_parser),
+        cmocka_unit_test(test_acl_review_regressions),
     };
     int rc = cmocka_run_group_tests(tests, NULL, NULL);
     rte_eal_cleanup();
