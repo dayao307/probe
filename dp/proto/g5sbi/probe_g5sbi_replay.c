@@ -10,6 +10,7 @@
 struct replay_output {
     FILE *tlv;
     unsigned records;
+    bool write_failed;
 };
 
 static void usage(FILE *stream)
@@ -56,6 +57,8 @@ static void write_tlv(void *user, const struct g5sbi_signal *signal, const uint8
     (void)signal;
     if (fwrite(frame, 1U, frame_len, output->tlv) == frame_len) {
         output->records++;
+    } else {
+        output->write_failed = true;
     }
 }
 
@@ -210,6 +213,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "Failed to parse HTTP/2 stream\n");
         goto out;
     }
+    if (fflush(output.tlv) != 0 || output.write_failed) {
+        fprintf(stderr, "Failed to write TLV log\n");
+        goto out;
+    }
     if (write_users(users_path, g5sbi_observer_users(observer)) != 0) {
         fprintf(stderr, "Failed to write user nodes\n");
         goto out;
@@ -218,8 +225,9 @@ int main(int argc, char **argv)
     rc = 0;
 
 out:
-    if (output.tlv != NULL) {
-        (void)fclose(output.tlv);
+    if (output.tlv != NULL && fclose(output.tlv) != 0 && rc == 0) {
+        fprintf(stderr, "Failed to close TLV log\n");
+        rc = 1;
     }
     g5sbi_observer_free(observer);
     free(c2s);
