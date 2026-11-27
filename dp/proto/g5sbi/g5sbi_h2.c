@@ -621,11 +621,26 @@ static int process_frame(struct g5sbi_h2_parser *parser, uint8_t direction,
     struct h2_stream_state *stream;
 
     if (parser->frame_type == H2_TYPE_DATA) {
+        const uint8_t *body = parser->payload;
+        size_t body_len = parser->frame_payload_len;
+
         stream = stream_get(parser, parser->frame_stream_id, true);
         if (stream == NULL || parser->frame_stream_id == 0U) {
             return -1;
         }
-        if (append_body(parser, stream, parser->payload, parser->frame_payload_len) != 0) {
+        if ((parser->frame_flags & H2_FLAG_PADDED) != 0U) {
+            uint8_t pad_len;
+            if (body_len == 0U) {
+                return -1;
+            }
+            pad_len = body[0];
+            if ((size_t)pad_len + 1U > body_len) {
+                return -1;
+            }
+            body++;
+            body_len -= (size_t)pad_len + 1U;
+        }
+        if (append_body(parser, stream, body, body_len) != 0) {
             return -1;
         }
         if ((parser->frame_flags & H2_FLAG_END_STREAM) != 0U) {
