@@ -89,8 +89,9 @@ detect 等前序阶段 ──pkt_meta/flow──▶ dp_pcap_stage（Worker，热
 
 ### 部署与查询
 
-选择 ClickHouse 25.8 LTS（本模块实测版本），在目标库执行 `pcap_index.sql`，授予归档账号 INSERT 和
-DELETE 所需权限（ClickHouse 的轻量删除权限为 `ALTER DELETE`）。`--store` 为站点内唯一且稳定的存储 ID。
+选择 ClickHouse 25.8 LTS，在目标库执行 `pcap_index.sql`。在 25.8.33.6 上，归档账号需要该表的
+`INSERT`、`ALTER DELETE` 和 `ALTER UPDATE(_row_exists)` 权限，后两项用于轻量删除。
+`--store` 为站点内唯一且稳定的存储 ID。
 在 **挂载就绪后** 于该存储独占的温区子目录创建 `.pcap-warm`，写入一行相同的存储 ID。服务每轮校验该文件，
 未挂载的本地占位目录应为空。写盘器与归档进程使用相同的热区目录。
 
