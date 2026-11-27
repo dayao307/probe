@@ -18,7 +18,7 @@
 | 7 | T22 | 待评审 | 第 1 部分：#10；第 2 部分：feature/T22-part2 | 2 | 第 1 部分已合入；第 2 部分 TCP 状态机、RTT/重传/乱序、session_id、最终/中间话单待评审 |
 | 8 | T23 | 待评审 | 第 1 部分：feature/T23-part1 | 1 | 第 1 部分已完成，等待评审合入；鲲鹏原生验证待补 |
 | 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
-| 10 | T25 | 未开始 | — | 0 | |
+| 10 | T25 | 第 1 部分已合入（#14） | 第 1 部分：#14 | 1 | 下一步 T25 第 2 部分；鲲鹏最终原生门禁待确认 |
 | 11 | T28 | 未开始 | — | 0 | |
 | 12 | T26 | 未开始 | — | 0 | |
 | 13 | T27 | 未开始 | — | 0 | |
@@ -69,7 +69,16 @@
 - **完成内容**：新增 TCP 状态机（SYN/SYN-ACK/ACK/FIN/RST、仅 SYN、半开、中途接入、SYN-ACK 首包方向纠正，握手和关闭阶段单独超时）。新增 RTT 双向测量、重传、乱序、零窗口、载荷和首包时延统计，计数饱和。建表时用每 Worker 的 session_id 生成器生成 ID，秒数单调，序号耗尽时借用下一秒。`flow_release()` 是唯一释放出口：关闭 CAS 提交成功后输出一条最终话单；出口未就绪时推迟老化和淘汰，停机冲刷计入丢弃。长连接按 `interim_interval`（默认 300 s）输出中间话单，支持累计或增量口径。满表时半开会话优先淘汰。`flow_record_encode()` 按 schema 字段 ID 编为 `DP_EVENT_SESSION` TLV 事件。新增 `test-flow-session`（8 项）、最终话单 PCAP 逐字段回归、fuzz 不变量（最终话单数 = 结束会话数）。
 - **未完成事项**：话单出口（预分配 buffer 池和事件环）由 T25/T28 实现，主程序装配仍待接口申请；`record_id`、`community_id`、`l7_proto` 字符串和设备字段由输出侧补齐；暂不解析 TCP 时间戳/SACK。
 - **接口变更申请**：补充 [T22-会话阶段接入](interface-change/T22-会话阶段接入.md) 第 3、4 项，内容为话单出口、实例号/lcore/启动 TSC 配置，以及 `dp_flow.cl1` TCP 统计字段由哪个阶段填写。本分片未修改 `dp/include/` 和 `schema/`。
-- **下一步**：T22 完成。按序号进入 T25 dp/output（`docs/AI开发提示词.md` → “T25 dp/output 输出”）；T23 第 1 部分合入后，可并行做 T23 第 2 部分。
+- **下一步**：T22 完成。下一个任务 T23 第 2 部分（`feature/T23-part2`，第 1 部分 #11 已合入 main），提示词位置：`docs/AI开发提示词.md` → “T23 dp/flow TCP 重组” → “续接提示词（第 2 个会话）”。
+
+### 2026-11-27｜T25 第 1 部分交接
+
+- **任务/分片**：T25 第 1 部分（`feature/T25-part1`，基于 `origin/main` `cbc3131`）。
+- **完成内容**：新增 `dp/output`：每 Worker 预分配 SPSC 事件环与回收环；输出线程轮转消费并使用 T12 生成描述符进行 yyjson 序列化；按事件类型路由到 JSON Lines、RFC 5424/3164 Syslog（UDP/TCP/TLS）和 Kafka（lz4/zstd、按会话键分区、支持 SASL/TLS 配置）。覆盖 cmocka、固定 PCAP 双调度逐字段回归、TLS 校验证书身份、Docker Kafka 消费回验、libFuzzer 和输出吞吐微基准。
+- **未完成事项**：ClickHouse RowBinary、磁盘溢出与断点续传、优先级丢弃与计数、IPFIX 和公开目的地插件接口属于第 2 部分；生产者及 T28 全局话单标识未接入。鲲鹏最终原生门禁待确认，不以 qemu-user 代替。
+- **验证**：x86 `tools/ci_local.sh` 通过 21 项、跳过 6 项、失败 0 项，输出微基准 1,835,380 条/秒；新增 C 实现行覆盖率 87.26%。aarch64 全项目交叉编译通过，qemu-user 5 个 cmocka 用例通过、21 条 RTC/pipeline3 PCAP 输出一致，模拟微基准 248,359 条/秒。
+- **接口变更申请**：`docs/interface-change/T25-统计与状态事件.md`（统计指标、设备状态的 T11/T12 合同）；未修改冻结的 `dp/include/` 或 `schema/`。
+- **下一步**：T25 第 2 部分（`feature/T25-part2`）；提示词位置：`docs/AI开发提示词.md` T25「续接提示词（第 2 个会话）」。
 
 ### 2026-11-27｜T23 第 1 部分交接
 
