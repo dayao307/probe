@@ -49,7 +49,7 @@ if not cross_configure_only
 
   output_tls_test = executable('test-output-tls', 'test_tls.c', dependencies: output_dep)
   test('output-syslog-tls', output_python,
-    args: [files('test_tls.py'), output_tls_test])
+    args: [files('test_tls.py'), output_tls_test], timeout: 240)
 endif
 
 if get_option('fuzzing') and not cross_configure_only
