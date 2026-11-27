@@ -5,10 +5,14 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cmocka.h>
+#include <librdkafka/rdkafka.h>
+#include <librdkafka/rdkafka_mock.h>
 
+#include "sinks.h"
 #include "spool.h"
 #include "test_fixture.h"
 
@@ -261,11 +265,71 @@ static void test_ipfix_plugin(void **state)
     assert_int_equal(close(fd), 0);
 }
 
+static void test_kafka_replay_window(void **state)
+{
+    (void)state;
+    rd_kafka_conf_t *conf = rd_kafka_conf_new();
+    assert_int_equal(rd_kafka_conf_set(conf, "log_level", "0", NULL, 0U), RD_KAFKA_CONF_OK);
+    rd_kafka_t *client = rd_kafka_new(RD_KAFKA_PRODUCER, conf, NULL, 0U);
+    assert_non_null(client);
+    rd_kafka_mock_cluster_t *cluster = rd_kafka_mock_cluster_new(client, 1);
+    assert_non_null(cluster);
+    assert_int_equal(rd_kafka_mock_topic_create(cluster, "replay", 1, 1),
+                     RD_KAFKA_RESP_ERR_NO_ERROR);
+    assert_int_equal(rd_kafka_mock_broker_set_rtt(cluster, 1, 100), RD_KAFKA_RESP_ERR_NO_ERROR);
+    char path[] = "/tmp/probe-output-replay-XXXXXX";
+    assert_non_null(mkdtemp(path));
+    struct dp_output_stats stats = {0};
+    struct output_spool *spool = output_spool_open(path, 64U * 4096U, &stats);
+    assert_non_null(spool);
+    const struct dp_output_config config = {
+        .kafka =
+            {
+                .mask = DP_OUTPUT_TYPE_MASK(DP_EVENT_SESSION),
+                .brokers = rd_kafka_mock_cluster_bootstraps(cluster),
+                .topics = {[DP_EVENT_SESSION] = "replay"},
+            },
+    };
+    struct output_kafka *sink = output_kafka_open(&config, &stats, spool);
+    assert_non_null(sink);
+    const struct output_spool_record record = {
+        .destination = OUTPUT_DEST_KAFKA,
+        .type = DP_EVENT_SESSION,
+        .key = 1U,
+        .count = 1U,
+        .length = 2U,
+    };
+    for (unsigned i = 0; i < 64U; i++) {
+        assert_true(output_spool_put(spool, record, "{}"));
+    }
+    const uint64_t deadline = output_now_ms() + 2200U;
+    const struct timespec pause = {.tv_nsec = 1000000L};
+    while (stats.spool_pending != 0U && output_now_ms() < deadline) {
+        output_kafka_poll(sink);
+        (void)nanosleep(&pause, NULL);
+    }
+    const uint64_t pending = stats.spool_pending;
+    output_kafka_close(sink);
+    struct output_spool_entry *entry;
+    while ((entry = output_spool_next(spool, OUTPUT_DEST_KAFKA)) != NULL) {
+        assert_true(output_spool_ack(spool, entry));
+    }
+    output_spool_close(spool);
+    rd_kafka_mock_cluster_destroy(cluster);
+    rd_kafka_destroy(client);
+    char lock[sizeof(path) + 6U];
+    (void)snprintf(lock, sizeof(lock), "%s/.lock", path);
+    assert_int_equal(unlink(lock), 0);
+    assert_int_equal(rmdir(path), 0);
+    assert_int_equal(pending, 0U);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_spool),
         cmocka_unit_test(test_ipfix_plugin),
+        cmocka_unit_test(test_kafka_replay_window),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

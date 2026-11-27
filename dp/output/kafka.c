@@ -6,19 +6,21 @@
 
 #include <librdkafka/rdkafka.h>
 
+#define KAFKA_REPLAY_WINDOW 64U
+
 struct output_kafka {
     rd_kafka_t *client;
     rd_kafka_topic_t *topics[DP_EVENT_STAT + 1U];
     struct dp_output_stats *stats;
     struct output_spool *spool;
-    struct output_spool_entry *replay;
     size_t inflight;
+    size_t replay_inflight;
     uint64_t retry_ms;
 };
 
 struct kafka_delivery {
     struct output_spool_record record;
-    bool replay;
+    struct output_spool_entry *replay;
 };
 
 static void delivered(rd_kafka_t *client, const rd_kafka_message_t *msg, void *opaque)
@@ -34,12 +36,12 @@ static void delivered(rd_kafka_t *client, const rd_kafka_message_t *msg, void *o
         sink->stats->kafka_errors++;
         sink->retry_ms = output_now_ms() + 1000U;
     }
-    if (delivery->replay) {
-        output_spool_pin(sink->replay, false);
+    if (delivery->replay != NULL) {
+        sink->replay_inflight--;
+        output_spool_pin(delivery->replay, false);
         if (ok) {
-            (void)output_spool_ack(sink->spool, sink->replay);
+            (void)output_spool_ack(sink->spool, delivery->replay);
         }
-        sink->replay = NULL;
     } else if (!ok) {
         (void)output_spool_put(sink->spool, delivery->record, msg->payload);
     }
@@ -106,7 +108,7 @@ struct output_kafka *output_kafka_open(const struct dp_output_config *config,
 }
 
 static bool produce(struct output_kafka *sink, struct output_spool_record record, const void *data,
-                    bool replay)
+                    struct output_spool_entry *replay)
 {
     struct kafka_delivery *delivery = malloc(sizeof(*delivery));
     if (delivery == NULL || sink->topics[record.type] == NULL) {
@@ -139,7 +141,7 @@ void output_kafka_send(struct output_kafka *sink, const struct dp_output_json *j
         .key = json->session_id,
     };
     if (output_spool_next(sink->spool, OUTPUT_DEST_KAFKA) != NULL ||
-        !produce(sink, record, json->data, false)) {
+        !produce(sink, record, json->data, NULL)) {
         (void)output_spool_put(sink->spool, record, json->data);
     }
 }
@@ -147,21 +149,26 @@ void output_kafka_send(struct output_kafka *sink, const struct dp_output_json *j
 void output_kafka_poll(struct output_kafka *sink)
 {
     (void)rd_kafka_poll(sink->client, 0);
-    if (sink->inflight != 0U || output_now_ms() < sink->retry_ms) {
+    if (sink->inflight != sink->replay_inflight || output_now_ms() < sink->retry_ms) {
         return;
     }
-    struct output_spool_entry *entry = output_spool_next(sink->spool, OUTPUT_DEST_KAFKA);
-    if (entry == NULL) {
-        return;
-    }
-    void *data = output_spool_read(sink->spool, entry);
-    if (data != NULL && produce(sink, output_spool_metadata(entry), data, true)) {
+    while (sink->replay_inflight < KAFKA_REPLAY_WINDOW) {
+        struct output_spool_entry *entry =
+            output_spool_next_unpinned(sink->spool, OUTPUT_DEST_KAFKA);
+        if (entry == NULL) {
+            return;
+        }
+        void *data = output_spool_read(sink->spool, entry);
+        const bool queued =
+            data != NULL && produce(sink, output_spool_metadata(entry), data, entry);
+        free(data);
+        if (!queued) {
+            sink->retry_ms = output_now_ms() + 1000U;
+            return;
+        }
         output_spool_pin(entry, true);
-        sink->replay = entry;
-    } else {
-        sink->retry_ms = output_now_ms() + 1000U;
+        sink->replay_inflight++;
     }
-    free(data);
 }
 
 void output_kafka_close(struct output_kafka *sink)

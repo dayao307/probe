@@ -29,6 +29,8 @@ bool output_spool_put(struct output_spool *spool, struct output_spool_record rec
 size_t output_spool_max_payload(const struct output_spool *spool);
 struct output_spool_entry *output_spool_next(struct output_spool *spool,
                                              enum output_destination destination);
+struct output_spool_entry *output_spool_next_unpinned(struct output_spool *spool,
+                                                      enum output_destination destination);
 struct output_spool_record output_spool_metadata(const struct output_spool_entry *entry);
 void *output_spool_read(struct output_spool *spool, struct output_spool_entry *entry);
 void output_spool_pin(struct output_spool_entry *entry, bool pinned);

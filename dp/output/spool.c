@@ -394,6 +394,20 @@ struct output_spool_entry *output_spool_next(struct output_spool *spool,
     return entry;
 }
 
+struct output_spool_entry *output_spool_next_unpinned(struct output_spool *spool,
+                                                      enum output_destination destination)
+{
+    struct output_spool_entry *entry = NULL;
+    for (unsigned p = 0; p < SPOOL_PRIORITIES; p++) {
+        struct output_spool_entry *head = spool->lists[destination][p].head;
+        while (head != NULL && head->pinned) {
+            head = head->next;
+        }
+        entry = oldest(entry, head);
+    }
+    return entry;
+}
+
 struct output_spool_record output_spool_metadata(const struct output_spool_entry *entry)
 {
     return entry->record;
