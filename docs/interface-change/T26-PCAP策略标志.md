@@ -18,12 +18,14 @@
    **产生告警或 IOC 命中的那个报文**上置位，同时在 flow 上置对应 `pcap_policy_flags` 位；PCAP 阶段以该报文
    为触发点回放触发前缓存，之后该会话的报文按触发原因持续写入。T24 已对 `detect_store` 报文置该位，
    PCAP 阶段读取过滤决策（`reserved[24..31]`）把这类报文归为“过滤规则存储”而非告警。
-3. 无需改动 `schema/fields.yaml`；`pcap_ref`（pb_id 246）由第 2 部分在索引入库后回填。
+3. 沿用 `schema/fields.yaml` 的 `pcap_ref`（pb_id 246）。第 2 部分在 ClickHouse 的 `pcap_index`
+   生成 `pcap://<store_id>/<shard>.pcapng#<packet_offset>`，分片迁移后引用仍有效。申请由告警输出或查询侧
+   在分片索引可用后，按站点、会话 ID 和告警报文时间关联该引用。告警可能先于分片关闭产生，关联方需支持延迟解析。
 
 ## 影响与过渡
 
 - 写入方：T40（规则检测）、T41（IOC/威胁情报）、管理面会话指定（PIN/SUPPRESS）。
-- 读取方：T26 `dp_pcap_stage`。
+- 读取方：T26 `dp_pcap_stage`、告警输出与 PCAP 查询服务。
 - 评审通过前，T26 在模块内 `dp_pcap.h` 定义上述位；未置 `PKT_META_F_PCAP_CANDIDATE` 的告警只在会话表满
   （无会话条目）时退化为按 flow 标志立即存储。`DP_FLOW_F_ALERT` / `DP_FLOW_F_PCAP` 仍被兼容读取。
 - ABI 无变化（不新增字段，仅定义已有字段的位）。

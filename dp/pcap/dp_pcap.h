@@ -229,6 +229,7 @@ bool dp_pcapng_validate(const uint8_t *data, size_t length, struct dp_pcapng_sum
 #define DP_PCAP_INDEX_MAGIC "PRBPIDX1"
 #define DP_PCAP_INDEX_HEADER_SIZE 64U
 #define DP_PCAP_INDEX_RECORD_SIZE 80U
+#define DP_PCAP_INDEX_REASON_MASK_VALID (UINT32_C(1) << 31)
 
 /* 小端定长记录：一包一条。 / Little-endian fixed record, one per packet. */
 struct dp_pcap_index_record {
@@ -294,6 +295,7 @@ struct dp_pcap_writer {
     uint64_t shard_used;  /* 分片逻辑长度 / logical shard length */
     uint64_t shard_open_ns;
     uint32_t shard_seq;
+    uint32_t shard_reason_mask;
     int fd;
     int index_fd;
     bool direct;

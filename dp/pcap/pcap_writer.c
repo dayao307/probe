@@ -223,6 +223,7 @@ static bool index_header(struct dp_pcap_writer *writer, uint64_t records)
     uint32_t record_size = DP_PCAP_INDEX_RECORD_SIZE;
     uint32_t seq = writer->shard_seq;
     uint16_t instance = writer->params.instance_id;
+    uint32_t reasons = DP_PCAP_INDEX_REASON_MASK_VALID | writer->shard_reason_mask;
 
     memcpy(header, DP_PCAP_INDEX_MAGIC, 8U);
     memcpy(header + 8, &version, 4U);
@@ -231,6 +232,7 @@ static bool index_header(struct dp_pcap_writer *writer, uint64_t records)
     memcpy(header + 20, &instance, 2U);
     memcpy(header + 24, &writer->shard_open_ns, 8U);
     memcpy(header + 32, &records, 8U);
+    memcpy(header + 40, &reasons, 4U);
     return write_full(writer->index_fd, header, sizeof(header), 0U);
 }
 
@@ -366,6 +368,7 @@ static bool shard_open(struct dp_pcap_writer *writer)
     writer->file_offset = 0U;
     writer->shard_used = 0U;
     writer->index_count = 0U;
+    writer->shard_reason_mask = 0U;
     writer->disk_extent = 0U;
     shb = dp_pcapng_shb(header, sizeof(header), "probe-dp");
     idb = dp_pcapng_idb(header + shb, sizeof(header) - shb, DP_PCAP_MAX_SNAPLEN, "probe0");
@@ -454,6 +457,9 @@ static void write_req(struct dp_pcap_writer *writer, const struct dp_pcap_req *r
     record->orig_len = orig;
     record->caplen = caplen;
     record->reason = (uint8_t)req->reason;
+    if (record->reason < DP_PCAP_REASON_COUNT) {
+        writer->shard_reason_mask |= 1U << record->reason;
+    }
     record->worker = worker;
     fill_index(record, meta);
     writer->buffer_used += block;

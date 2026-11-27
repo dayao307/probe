@@ -140,6 +140,10 @@ check_tools() {
         printf '缺少关键依赖: librdkafka >= 2.6.1 或 OpenSSL >= 3.0；运行 tools/bootstrap_deps.sh。\n' >&2
         return 1
     fi
+    if ! pkg-config --exists 'libcurl >= 7.81.0'; then
+        printf '缺少关键依赖: libcurl >= 7.81.0；运行 tools/bootstrap_deps.sh。\n' >&2
+        return 1
+    fi
     printf 'DPDK %s; nDPI %s; Meson %s; Ninja %s; Go %s\n' \
         "$(pkg-config --modversion libdpdk)" "$(pkg-config --modversion libndpi)" \
         "$(meson --version)" "$(ninja --version)" "$(go version)"
