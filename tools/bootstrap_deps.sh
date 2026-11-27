@@ -179,6 +179,27 @@ if [ "$(pkg-config --modversion yyjson 2>/dev/null || true)" != "$YYJSON_VERSION
     as_root ldconfig
 fi
 
+RDKAFKA_VERSION=2.6.1
+RDKAFKA_SHA256=0ddf205ad8d36af0bc72a2fec20639ea02e1d583e353163bf7f4683d949e901b
+if [ "$(pkg-config --modversion rdkafka 2>/dev/null || true)" != "$RDKAFKA_VERSION" ]; then
+    RDKAFKA_ARCHIVE="$CACHE_DIR/librdkafka-${RDKAFKA_VERSION}.tar.gz"
+    RDKAFKA_SOURCE="$CACHE_DIR/librdkafka-${RDKAFKA_VERSION}"
+    fetch_verified_archive \
+        "librdkafka-${RDKAFKA_VERSION}.tar.gz" "$RDKAFKA_SHA256" \
+        "$PROBE_GITHUB_BASE/confluentinc/librdkafka/tar.gz/refs/tags/v${RDKAFKA_VERSION}" "$RDKAFKA_ARCHIVE"
+    if [ ! -d "$RDKAFKA_SOURCE" ]; then
+        tar -xzf "$RDKAFKA_ARCHIVE" -C "$CACHE_DIR"
+    fi
+    (
+        cd "$RDKAFKA_SOURCE"
+        ./configure --prefix="$PROBE_DEPS_PREFIX" --enable-ssl --enable-zstd --enable-lz4-ext \
+            --disable-gssapi --disable-curl
+    )
+    make -C "$RDKAFKA_SOURCE" -j"$(getconf _NPROCESSORS_ONLN)"
+    as_root make -C "$RDKAFKA_SOURCE" install
+    as_root ldconfig
+fi
+
 YARA_VERSION=4.5.2
 YARA_SHA256=1f87056fcb10ee361936ee7b0548444f7974612ebb0e681734d8de7df055d1ec
 if [ "$(pkg-config --modversion yara 2>/dev/null || true)" != "$YARA_VERSION" ]; then
@@ -329,6 +350,7 @@ printf '\n环境依赖准备完成：\n'
 printf '  DPDK: %s\n' "$(pkg-config --modversion libdpdk)"
 printf '  nDPI: %s (shared library)\n' "$(pkg-config --modversion libndpi)"
 printf '  yyjson: %s (shared library)\n' "$(pkg-config --modversion yyjson)"
+printf '  librdkafka: %s (shared library)\n' "$(pkg-config --modversion rdkafka)"
 printf '  libyara: %s (shared library)\n' "$(pkg-config --modversion yara)"
 if pkg-config --exists libhs; then
     printf '  MPM: %s (%s)\n' "$(pkg-config --modversion libhs)" \
