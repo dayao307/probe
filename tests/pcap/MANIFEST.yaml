@@ -1476,3 +1476,13 @@ samples:
   sha256: 814c7430cb630f77c2123fc688b62c142f7fa2a9b547dcefdce653920b9e54d4
   size_bytes: 1728
   expected_points: 双向、乱序、重传、五种目标重叠策略、序号回绕和中途接入；比较流字节、告警与计数
+- file: tests/pcap/reasm/part2.pcap
+  kind: support
+  category: t23-reasm
+  name: T23 第 2 部分 TCP 重组缺口/内存上限/检测深度回归
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T23-part2/tests/pcap/reasm/make_fixture.py
+  license: 项目自有
+  sha256: 31b6d55828df059fe7c1382aa5b24d88712cebbe7a139f7c331c2eafb34029a3
+  size_bytes: 1126
+  expected_points: 缺口超时跳过与后续交付、乱序窗口跳过、单会话内存上限逐包降级、检测深度到限释放状态与 RTC/pipeline3 一致性

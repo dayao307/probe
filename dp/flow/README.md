@@ -17,10 +17,16 @@
   不拼接或复制载荷。
 - **阶段接入**：`dp_tcp_reasm_stage` 的名称为 `tcp_reasm`，声明
   `DP_STAGE_F_FLOW_WRITE` 和 `DP_STAGE_F_MULTI_INSTANCE`。阶段从 `pkt_meta`
-  读取会话、方向、L4 和载荷偏移及长度，有界读取 TCP 头，取序号与 SYN 后调用
-  `tcp_reasm_push`，并统计 FIN/RST。无会话、非 TCP 或分片直通。阶段只写
+  读取会话、方向、L4 和载荷偏移及长度，以及 `timestamp_tsc`，有界读取 TCP 头，取序号与 SYN 后调用
+  `tcp_reasm_push_ts`，并统计 FIN/RST；同时实现 `.timer` 回调以按 `timer_budget` 驱动 `tcp_reasm_timer` 扫描超时缺口。无会话、非 TCP 或分片直通。阶段只写
   会话的 `cl1`，不要求前后阶段同核；同一会话的重组状态必须由同一个重组 Worker
   独占，`user_data` 指向该 Worker 的 `tcp_reasm_stage_state`。
+- **缺口处理（第 2 部分）**：当某方向存在乱序缓存（`head != NULL`）时，会话挂入 Worker 活跃缺口链表，记录缺口形成时间。触发以下任一条件时推进 `next_seq` 跳过缺口，累计 `gap_count` 与 `gap_bytes`，并在交付后续连续字节前调用 `output.gap(opaque, flow, dir, seq, len)`：
+  1. 超过 `gap_timeout_tsc`（由 `tcp_reasm_timer` 定期扫描或在 `tcp_reasm_push_ts` 收到新包时检查）；
+  2. 乱序缓存覆盖跨度超过 `gap_window_bytes`。
+  若接入方未提供 `output.gap`（在公共接口 `dp/include/proto_parser.h` 新增 `gap` 回调前，接入方可通过 `gap` 回调适配 `proto_parser.reset` 或自定义重同步），则跳过缺口后不向流式解析器投喂不连续字节，而是将该方向降级为逐包模式并清空其缓存。
+- **内存预算与降级（第 2 部分）**：支持单会话字节上限 `flow_max_bytes`（默认 `DP_MEMPOOL_MAX_FLOW_BYTES` = 1 MiB，双向合并计费）和全局字节上限 `global_max_bytes`（默认 `DP_MEMPOOL_MAX_REASSEMBLY_BYTES` = 16 GiB）。跨 Worker 共享的 `struct tcp_reasm_budget` 使用 C11 原子 CAS 预留/归还字节，无锁且兼容弱内存序（ARM64）。任一预算超限时，清空该会话双方向缓存、释放重组状态并归还全部预算，把 `flow->cl1.reassembly_handle` 置为逐包哨兵句柄；当前包与后续包均以 `TCP_REASM_PACKET` 交付并累计 `flow_mem_limit` / `global_mem_limit`、`degraded_flows` 与 `degraded_packets`。
+- **检测深度控制（第 2 部分）**：支持每会话字节检测深度 `inspect_depth_bytes`（0 表示不限，双向合并计费，仅统计流式交付字节）。流式交付（含快路径与排空缓存）在达到深度上限时自动截断至剩余额度，随即清空双方向缓存、归还全部预算、释放重组状态，并把 `flow->cl1.reassembly_handle` 置为深度完成哨兵句柄；累计 `depth_limit_flows`。此后该会话的后续报文不再重组、不交付流数据，直接返回 `TCP_REASM_DEPTH_DONE` 并累计 `depth_skipped_packets`。
 
 ### 重叠策略
 
@@ -48,6 +54,9 @@ TCP 序号及 SYN 占用一个序号依据 [RFC 9293 §3.4](https://www.rfc-edit
 | Worker | `segments`（通过输入及归属检查的段）、`in_order_fast`（快路径段）、`ooo_queued`（乱序缓存路径成功处理的段）、`retransmit`（判为重传或裁去已交付前缀的段） |
 | Worker | `overlap`（与缓存相交的输入段）、`overlap_inconsistent`（与缓存字节不一致的输入段；每输入至多一次） |
 | Worker | `seg_pool_exhausted`、`state_pool_exhausted`、`direction_limit`、`ref_limit`（分别记录段池、状态池、方向节点数及 mbuf 引用计数达到上限） |
+| Worker | `gap_count`、`gap_bytes`、`gap_timeouts`、`gap_window_skips`、`gap_no_cb_degrades`（缺口跳过次数、总跳过字节、超时触发、乱序窗口触发、无回调降级） |
+| Worker | `flow_mem_limit`、`global_mem_limit`、`degraded_flows`、`degraded_packets`（单会话与全局字节预算超限次数、降级会话数、降级逐包交付数） |
+| Worker | `depth_limit_flows`、`depth_skipped_packets`（达到检测深度并释放状态的会话数、深度达限后跳过重组的报文数） |
 | Worker | `delivered_bytes`（流式和逐包模式合计回调字节数） |
 | 阶段 | `invalid`（阶段拒绝处理的无效输入）、`fin`、`rst`（通过阶段检查及重组调用的 FIN/RST 标志计数） |
 | 会话 `cl1` | 各方向的 `retransmits`、`out_of_order`，均为饱和计数。 |
@@ -69,20 +78,19 @@ TCP 序号及 SYN 占用一个序号依据 [RFC 9293 §3.4](https://www.rfc-edit
 
 ## 已知限制
 
-- 缺口只阻塞后续字节交付；暂无超时跳过、解析器缺口通知或重同步。
-- 固定节点与状态容量不等价于会话/全局字节预算；暂无检测深度裁剪和到限释放策略。
+- 公共接口 `dp/include/proto_parser.h` 尚未批准新增 `gap` 回调，当前通过模块内 `tcp_reasm_output.gap` 适配（可桥接 `proto_parser.reset` 或自定义重同步）；待接口变更申请获批后统一对接。
+- 检测深度当前在 Worker 级配置（`tcp_reasm_config.inspect_depth_bytes`），按会话累计双向流式交付字节；按协议/规则动态调整每会话深度的策略接口待上游协议解析与配置模块装配时接入。
 - FIN/RST 只统计，不推进 FIN 序号，也不驱动会话关闭或回收。正式 T22 流表、
   解析器、检测及统一统计/告警链路尚未装配；策略不按流自动探测目标 OS。
-- 已做 aarch64 交叉构建及 QEMU 单测和双调度一致性测试；鲲鹏原生验证待补。
 
 ## 需求对照
 
 | 编号 | 覆盖情况 |
 | --- | --- |
-| DP-TCP-01 | 第 1 部分：双向重组、乱序、重传、五种重叠策略及不一致计数/回调；正式逃逸告警由接入方对接。 |
-| DP-TCP-02 | 第 2 部分：按字节实施单会话和全局内存预算及超限统计。第 1 部分仅提供固定容量保护及对应降级计数。 |
-| DP-TCP-03 | 第 2 部分：缺口超时跳过、次数与字节统计、通知解析器重同步。 |
-| DP-TCP-04 | 第 2 部分：设置检测深度，到限停止流式检测并释放重组状态。 |
+| DP-TCP-01 | 第 1 部分已完成：双向重组、乱序、重传、五种重叠策略及不一致计数/回调；正式逃逸告警由接入方对接。 |
+| DP-TCP-02 | 第 2 部分已完成：单会话（默认 1 MiB）与全局（默认 16 GiB，跨 Worker 无锁原子预算）字节上限；超限清空缓存、释放状态、降级逐包检测并计数。 |
+| DP-TCP-03 | 第 2 部分已完成：缺口超时/乱序窗口跳过、次数与字节统计、通过 `gap` 回调通知解析器重同步（无回调时方向降级为逐包）。 |
+| DP-TCP-04 | 第 2 部分已完成：检测深度配置、达限截断交付、立即释放重组状态与预算，后续报文跳过流式重组。 |
 
 ## 第三方依赖
 
@@ -90,11 +98,11 @@ TCP 序号及 SYN 占用一个序号依据 [RFC 9293 §3.4](https://www.rfc-edit
 
 ## 进度记录
 
-- **已完成**：第 1 部分核心库与阶段；cmocka、五策略 PCAP 逐字段回归、RTC/pipeline3
-  一致性、ASan/UBSan、libFuzzer、微基准和 aarch64 QEMU 验证。
-- **未完成**：缺口处理、字节预算、检测深度、正式上下游装配及鲲鹏原生验证。
-- **下一步**：在 `feature/T23-part2` 实现第 2 部分，按
-  [接口变更申请](../../docs/interface-change/T23-重组缺口回调.md)推进缺口通知与重同步。
+- **已完成**：
+  - 第 1 部分：核心双向重组库与阶段、五种重叠策略、零拷贝 mbuf 引用、cmocka/PCAP/ASan/libFuzzer/微基准。
+  - 第 2 部分：缺口超时与窗口跳过、解析器 `gap` 回调适配、单会话与跨 Worker 原子全局内存上限、逐包降级与计数、检测深度控制与到限释放状态、`dp_stage.timer` 接入、Part 2 cmocka/PCAP/RTC-vs-pipeline3/ASan/libFuzzer 回归。
+- **未完成**：正式上下游装配（T22 流表、T25+ 协议解析器 `gap` 接口、检测引擎与统一告警/统计输出）。
+- **接口变更申请**：沿用并跟踪 [T23-重组缺口回调](../../docs/interface-change/T23-重组缺口回调.md)（在 `dp/include/proto_parser.h` 增加 `gap` 通知回调前，通过模块内 `tcp_reasm_output.gap` 过渡）。
 
 # T22 会话管理（第 1、2 部分）
 

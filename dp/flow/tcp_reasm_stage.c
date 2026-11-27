@@ -61,9 +61,9 @@ static bool process_tcp(struct tcp_reasm_stage_state *state, struct rte_mbuf *m,
     const uint32_t seq =
         (uint32_t)tcp[4] << 24U | (uint32_t)tcp[5] << 16U | (uint32_t)tcp[6] << 8U | tcp[7];
     const uint8_t flags = tcp[13];
-    if (tcp_reasm_push(state->worker, meta->flow, meta->direction, m, seq,
-                       (flags & RTE_TCP_SYN_FLAG) != 0U, meta->payload_offset,
-                       meta->payload_length) == TCP_REASM_INVALID) {
+    if (tcp_reasm_push_ts(state->worker, meta->flow, meta->direction, m, seq,
+                          (flags & RTE_TCP_SYN_FLAG) != 0U, meta->payload_offset,
+                          meta->payload_length, meta->timestamp_tsc) == TCP_REASM_INVALID) {
         return false;
     }
     state->fin += (flags & RTE_TCP_FIN_FLAG) != 0U;
@@ -99,8 +99,21 @@ static uint16_t process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uin
     return count;
 }
 
+static void timer_tick(struct dp_stage_ctx *ctx, uint64_t now_tsc)
+{
+    if (ctx == NULL || ctx->user_data == NULL) {
+        return;
+    }
+    struct tcp_reasm_stage_state *state = ctx->user_data;
+    if (state->worker == NULL) {
+        return;
+    }
+    (void)tcp_reasm_timer(state->worker, now_tsc, state->timer_budget);
+}
+
 const struct dp_stage dp_tcp_reasm_stage = {
     .name = "tcp_reasm",
     .process = process,
+    .timer = timer_tick,
     .flags = DP_STAGE_F_FLOW_WRITE | DP_STAGE_F_MULTI_INSTANCE,
 };

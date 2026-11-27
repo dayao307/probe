@@ -1,10 +1,19 @@
-"""逐字段比较全部五种重叠策略的重组结果。"""
+"""逐字段比较第 1 部分五策略与第 2 部分缺口/内存/深度回归结果。"""
 
 import json
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+
+def check_rows(label, expected, actual):
+    if len(actual) != len(expected):
+        raise SystemExit(f"{label}: expected {len(expected)} records, got {len(actual)}")
+    for i, (exp, row) in enumerate(zip(expected, actual), 1):
+        if exp != row:
+            raise SystemExit(f"{label} record {i}: expected {exp}, got {row}")
+    print(f"{label}: {len(actual)} records, all JSON fields match")
 
 
 def main():
@@ -14,12 +23,12 @@ def main():
     for policy, reference in baseline.items():
         output = subprocess.check_output([binary, root / "part1.pcap", policy], text=True)
         actual = [json.loads(line) for line in output.splitlines()]
-        if len(actual) != len(reference):
-            raise SystemExit(f"{policy}: expected {len(reference)} records, got {len(actual)}")
-        for i, (expected, row) in enumerate(zip(reference, actual), 1):
-            if expected != row:
-                raise SystemExit(f"{policy} record {i}: expected {expected}, got {row}")
-        print(f"{policy}: {len(actual)} records, all JSON fields match")
+        check_rows(policy, reference, actual)
+
+    part2_ref = json.loads((root / "part2.expected.json").read_text())
+    part2_out = subprocess.check_output([binary, root / "part2.pcap", "first", "part2"], text=True)
+    part2_actual = [json.loads(line) for line in part2_out.splitlines()]
+    check_rows("part2", part2_ref, part2_actual)
 
     with TemporaryDirectory() as directory:
         capture = Path(directory) / "empty.pcap"

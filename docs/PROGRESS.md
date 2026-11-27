@@ -16,7 +16,7 @@
 | 5 | T20 | 已合入 | 第 1 部分：#5；第 2 部分：#6；第 3 部分：#7；第 4 部分：#8 | 4 | 四个分片均已合入 main；过载检测、分级降级状态机与 probe-cli 基础命令已实现 |
 | 6 | T21 | 已合入 | 第 1 部分：#9；第 2 部分：#12 | 2 | 隧道解封装、分片重组/逃逸事件、内层重分发已合入；主入口装配见接口变更申请 |
 | 7 | T22 | 待评审 | 第 1 部分：#10；第 2 部分：feature/T22-part2 | 2 | 第 1 部分已合入；第 2 部分 TCP 状态机、RTT/重传/乱序、session_id、最终/中间话单待评审 |
-| 8 | T23 | 待评审 | 第 1 部分：feature/T23-part1 | 1 | 第 1 部分已完成，等待评审合入；鲲鹏原生验证待补 |
+| 8 | T23 | 已合并 | 第 1 部分：#11；第 2 部分：#17 | 2 | 第 2 部分缺口处理、单会话/全局内存上限、降级计数与检测深度控制已合入，x86 与鲲鹏原生均 0 FAIL |
 | 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
 | 10 | T25 | 第 1 部分已合入（#14） | 第 1 部分：#14 | 1 | 下一步 T25 第 2 部分；鲲鹏最终原生门禁待确认 |
 | 11 | T28 | 未开始 | — | 0 | |
@@ -69,7 +69,22 @@
 - **完成内容**：新增 TCP 状态机（SYN/SYN-ACK/ACK/FIN/RST、仅 SYN、半开、中途接入、SYN-ACK 首包方向纠正，握手和关闭阶段单独超时）。新增 RTT 双向测量、重传、乱序、零窗口、载荷和首包时延统计，计数饱和。建表时用每 Worker 的 session_id 生成器生成 ID，秒数单调，序号耗尽时借用下一秒。`flow_release()` 是唯一释放出口：关闭 CAS 提交成功后输出一条最终话单；出口未就绪时推迟老化和淘汰，停机冲刷计入丢弃。长连接按 `interim_interval`（默认 300 s）输出中间话单，支持累计或增量口径。满表时半开会话优先淘汰。`flow_record_encode()` 按 schema 字段 ID 编为 `DP_EVENT_SESSION` TLV 事件。新增 `test-flow-session`（8 项）、最终话单 PCAP 逐字段回归、fuzz 不变量（最终话单数 = 结束会话数）。
 - **未完成事项**：话单出口（预分配 buffer 池和事件环）由 T25/T28 实现，主程序装配仍待接口申请；`record_id`、`community_id`、`l7_proto` 字符串和设备字段由输出侧补齐；暂不解析 TCP 时间戳/SACK。
 - **接口变更申请**：补充 [T22-会话阶段接入](interface-change/T22-会话阶段接入.md) 第 3、4 项，内容为话单出口、实例号/lcore/启动 TSC 配置，以及 `dp_flow.cl1` TCP 统计字段由哪个阶段填写。本分片未修改 `dp/include/` 和 `schema/`。
-- **下一步**：T22 完成。下一个任务 T23 第 2 部分（`feature/T23-part2`，第 1 部分 #11 已合入 main），提示词位置：`docs/AI开发提示词.md` → “T23 dp/flow TCP 重组” → “续接提示词（第 2 个会话）”。
+- **下一步**：T22 完成。主序列下一未完成分片为 T25 第 2 部分（`feature/T25-part2`），提示词位置：`docs/AI开发提示词.md` → “T25 dp/output 输出” → “续接提示词（第 2 个会话）”。
+
+### 2026-11-27｜T23 第 2 部分交接
+
+- **任务/分片**：T23 第 2 部分（`feature/T23-part2`，PR #17，基于 `origin/main` `ed76851`）。
+- **完成内容**：
+  - 缺口处理（DP-TCP-03）：新增 Worker 活跃缺口链表、`gap_timeout_tsc` 超时跳过与 `gap_window_bytes` 乱序窗口跳过，累计 `gap_count` / `gap_bytes` / `gap_timeouts` / `gap_window_skips`；在交付后续连续数据前调用 `output.gap` 回调通知解析器重同步（无回调时方向降级为逐包并累计 `gap_no_cb_degrades`）。
+  - 内存预算与降级（DP-TCP-02）：新增单会话字节上限 `flow_max_bytes`（默认 `DP_MEMPOOL_MAX_FLOW_BYTES` = 1 MiB）与跨 Worker 无锁 C11 原子全局预算 `struct tcp_reasm_budget` / `global_max_bytes`（默认 `DP_MEMPOOL_MAX_REASSEMBLY_BYTES` = 16 GiB）；超限时清空双方向缓存、归还预算、释放状态并切换逐包哨兵句柄，累计 `flow_mem_limit` / `global_mem_limit` / `degraded_flows` / `degraded_packets`。
+  - 检测深度控制（DP-TCP-04）：新增 `inspect_depth_bytes`（双向流式交付合并计费），达限时截断交付、清空缓存归还预算并释放重组状态，后续报文直接返回 `TCP_REASM_DEPTH_DONE` 并累计 `depth_limit_flows` / `depth_skipped_packets`。
+  - 阶段接入与测试：`dp_tcp_reasm_stage` 接入 `pkt_meta.timestamp_tsc` 与 `.timer` 回调（`tcp_reasm_push_ts` / `tcp_reasm_timer`）；新增 Part 2 cmocka 单测（共 15 项）、`tests/pcap/reasm/part2.pcap` 回归及 RTC/pipeline3 一致性验证，扩展 `fuzz_tcp_reasm.c` 覆盖缺口/预算/深度多配置组合，更新 `dp/flow/README.md`。
+- **未完成事项**：正式上下游装配（T22 流表、T25+ 协议解析器 `gap` 公共接口、检测引擎与统一告警/统计输出）将在后续对应任务及主程序装配阶段完成；T23 模块本身两个分片已全部完成。
+- **验证**：
+  - x86_64 `tools/ci_local.sh`：21 通过、6 跳过、0 失败；微基准按序 24.67 ns/包、乱序 31.07 ns/包。
+  - 鲲鹏 920（aarch64）原生 `tools/ci_local.sh`：20 通过、5 跳过、0 失败（含原生 cmocka、ASan/UBSan、libFuzzer 1000 次与 Vectorscan 5.4.11）；微基准按序 50.71 ns/包、乱序 82.15 ns/包，RTC 调度开销 2.94%（< 3%），pipeline 每跳 12.81 ns（< 20 ns）。
+- **接口变更申请**：沿用并跟踪 `docs/interface-change/T23-重组缺口回调.md`（申请在 `dp/include/proto_parser.h` 增加 `gap` 通知回调）；未修改 `dp/include/` 与 `schema/`。
+- **下一步**：T23 已完成，主序列下一未完成分片为 **T25 第 2 部分（`feature/T25-part2`）**（以及并行中的 T22 第 2 部分）；提示词位置：`docs/AI开发提示词.md` → `## T25 dp/output 输出`「续接提示词（第 2 个会话）」。
 
 ### 2026-11-27｜T25 第 1 部分交接
 
@@ -79,7 +94,6 @@
 - **验证**：x86 `tools/ci_local.sh` 通过 21 项、跳过 6 项、失败 0 项，输出微基准 1,835,380 条/秒；新增 C 实现行覆盖率 87.26%。aarch64 全项目交叉编译通过，qemu-user 5 个 cmocka 用例通过、21 条 RTC/pipeline3 PCAP 输出一致，模拟微基准 248,359 条/秒。
 - **接口变更申请**：`docs/interface-change/T25-统计与状态事件.md`（统计指标、设备状态的 T11/T12 合同）；未修改冻结的 `dp/include/` 或 `schema/`。
 - **下一步**：T25 第 2 部分（`feature/T25-part2`）；提示词位置：`docs/AI开发提示词.md` T25「续接提示词（第 2 个会话）」。
-
 ### 2026-11-27｜T23 第 1 部分交接
 
 - **任务/分片**：T23 第 1 部分（feature/T23-part1，基于 origin/main cbc3131）。
