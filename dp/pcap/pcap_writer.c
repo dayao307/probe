@@ -179,6 +179,7 @@ static bool buffer_flush(struct dp_pcap_writer *writer, bool tail)
             return false;
         }
         writer->file_offset += aligned;
+        writer->disk_extent = RTE_MAX(writer->disk_extent, writer->file_offset);
         if (rest > 0U) {
             memmove(writer->buffer, writer->buffer + aligned, rest);
         }
@@ -192,6 +193,7 @@ static bool buffer_flush(struct dp_pcap_writer *writer, bool tail)
         if (!write_full(writer->fd, writer->buffer, padded, writer->file_offset)) {
             return false;
         }
+        writer->disk_extent = RTE_MAX(writer->disk_extent, writer->file_offset + padded);
     }
     return true;
 }
@@ -247,9 +249,10 @@ static void close_fds(struct dp_pcap_writer *writer)
 static void enter_error(struct dp_pcap_writer *writer)
 {
     count(writer, WC_WRITE_ERRORS, 1U);
-    /* 释放未写部分的预分配空间，避免磁盘满时废弃分片持续占满。 / Release unused preallocation. */
+    /* 只截掉从未写过的预分配区，已写数据（含补零尾块）保留在 .part 中。
+     * Drop only never-written preallocation; written data (incl. padded tail) stays in .part. */
     if (writer->fd >= 0) {
-        if (ftruncate(writer->fd, (off_t)writer->file_offset) != 0) {
+        if (ftruncate(writer->fd, (off_t)writer->disk_extent) != 0) {
             count(writer, WC_WRITE_ERRORS, 1U);
         }
     }
@@ -361,6 +364,7 @@ static bool shard_open(struct dp_pcap_writer *writer)
     writer->file_offset = 0U;
     writer->shard_used = 0U;
     writer->index_count = 0U;
+    writer->disk_extent = 0U;
     shb = dp_pcapng_shb(header, sizeof(header), "probe-dp");
     idb = dp_pcapng_idb(header + shb, sizeof(header) - shb, DP_PCAP_MAX_SNAPLEN, "probe0");
     if (shb == 0U || idb == 0U || !index_header(writer, 0U) || !append(writer, header, shb + idb)) {

@@ -290,6 +290,7 @@ struct dp_pcap_writer {
     uint8_t *buffer;
     size_t buffer_used;
     uint64_t file_offset; /* 已落盘字节 / bytes on disk */
+    uint64_t disk_extent; /* 已 pwrite 的最大文件末端 / max written file end */
     uint64_t shard_used;  /* 分片逻辑长度 / logical shard length */
     uint64_t shard_open_ns;
     uint32_t shard_seq;
