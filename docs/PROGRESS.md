@@ -13,9 +13,9 @@
 | 2 | T13 | 已合并 | #2 | 未记录 | 阶段 1 收口第 2 项 |
 | 3 | T11 | 已合并 | #3 | 未记录 | 阶段 1 收口第 3 项；用户确认合并，接口按此版本冻结 |
 | 4 | T12 | 已合并 | #4 | 未记录 | 阶段 1 收口第 4 项；用户确认合并，schema 按此版本冻结 |
-| 5 | T20 | 待评审 | 第 1 部分：#5 已合并；第 2 部分：#6 已合并；第 3 部分：#7 已合并；第 4 部分：`feature/T20-part4` | 4 | 过载检测、分级降级状态机与 probe-cli 基础命令已实现；第 4 部分合入后启动 T21 |
-| 6 | T21 | 未开始 | — | 0 | |
-| 7 | T22 | 待评审 | 第 1 部分：`feature/T22-part1` | 1 | Worker 流表、双向键、老化、淘汰和限速；下一步 T22 第 2 部分 |
+| 5 | T20 | 已合入 | 第 1 部分：#5；第 2 部分：#6；第 3 部分：#7；第 4 部分：#8 | 4 | 四个分片均已合入 main；过载检测、分级降级状态机与 probe-cli 基础命令已实现 |
+| 6 | T21 | 待评审 | 第 1 部分：feature/T21-part1 | 1 | 第 1 部分已完成，等待评审合入后启动第 2 部分 |
+| 7 | T22 | 待评审 | 第 1 部分：#10 | 1 | Worker 流表、双向键、老化、淘汰和限速；下一步 T22 第 2 部分 |
 | 8 | T23 | 未开始 | — | 0 | |
 | 9 | T24 | 未开始 | — | 0 | |
 | 10 | T25 | 未开始 | — | 0 | |
@@ -71,6 +71,15 @@
 - **验证**（基于 `93cee2d`）：x86 `tools/ci_local.sh` 为 20 通过、6 跳过、0 失败，含 ASan/UBSan 与 1000 万会话用例；鲲鹏 920 原生 `tools/ci_local.sh` 为 19 通过、5 跳过、0 失败。鲲鹏跳过项：未安装 `clickhouse-local`（ClickHouse DDL）、aarch64 Meson configure（由原生构建覆盖）、话单完整性/out_seq（待 T28）、热路径性能基准（待 T71）、Suricata 夜间对照。另用鲲鹏 920 配置交叉编译 DPDK 24.11.3，QEMU aarch64 上 7 项 cmocka 用例全部通过（含 1000 万会话）。
 - **接口变更申请**：[`T22-会话阶段接入.md`](interface-change/T22-会话阶段接入.md)，阶段上下文/定时器/停止顺序及可选 VLAN/VNI 键；未修改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：T22 第 2 部分（`feature/T22-part2`），提示词见 `docs/AI开发提示词.md` 的 T22 小节第 2 会话。
+
+### 2026-11-26｜T21 第 1 部分交接
+
+- **任务/分片**：T21 第 1 部分（feature/T21-part1，基于 origin/main b796f6b）。
+- **完成内容**：新增 dp/decode 有界零拷贝解析阶段：Ethernet II、802.3 LLC/SNAP、VLAN/QinQ、MPLS、PPPoE、IPv4、IPv6 扩展头、TCP/UDP/ICMP/SCTP；设置偏移、载荷、五元组、分片和 RX 校验和标志。新增 Worker 独占的固定容量 CRC32C+64 位指纹去重窗口和分类丢弃计数。新增 cmocka 单测、合成 PCAP 逐字段回归、ASan/UBSan、libFuzzer harness 和解码微基准；新增 RTC 与 pipeline3 跨级结果一致性回归。
+- **未完成事项**：第 2 部分的 GRE/ERSPAN/VXLAN/GTP-U/IPinIP/Geneve 解封装（最多 8 层）、分片重组与重叠逃逸事件、内层五元组重分发；解码阶段尚未替换 T20 主入口的计数/哈希占位阶段，待第 2 部分统一装配。
+- **验证**：x86 `tools/ci_local.sh` 通过 20 项、跳过 6 项、失败 0 项；原生及 ASan/UBSan 的 21 包 PCAP 逐字段一致。解码器 libFuzzer 运行 3,601 秒、执行 1,281,610,956 次，无崩溃或 sanitizer 报告。aarch64 完整项目交叉编译通过，qemu-user 解码单测及 RTC/pipeline3 一致性测试均通过；鲲鹏原生门禁待同步后验证。x86 固定 PCAP 微基准：关闭去重 20.99 ns/包，10 ms 去重 40.45 ns/包。
+- **接口变更申请**：docs/interface-change/T21-解码元数据.md：申请为冻结 pkt_meta 保留区正式分配 VLAN 列表及统一 drop_reason 编码；本分片使用模块内适配结构，未修改 dp/include/ 与 schema/。
+- **下一步**：T21 第 2 部分（feature/T21-part2），继续隧道解封装、IP 分片重组/重叠检测逃逸事件与内层五元组重分发；提示词位置：docs/AI开发提示词.md T21「续接提示词（第 2 个会话）」。
 
 ### 2026-11-25｜T20 第 4 部分交接
 

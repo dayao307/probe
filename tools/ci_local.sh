@@ -350,6 +350,10 @@ fuzzer_check() {
     cp tests/fuzz/corpus-mgmt/* "$mgmt_corpus_dir/" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-mgmt-libfuzzer" \
         build/fuzz/tests/fuzz/fuzz-mgmt -runs=1000 "$mgmt_corpus_dir" || fuzz_status=1
+    local decode_corpus_dir="build/fuzz/corpus-decode-ci-$(date +%s)"
+    python3 tests/pcap/decode/make_fixture.py --fuzz-corpus "$decode_corpus_dir" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-decode-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-decode -runs=1000 "$decode_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
