@@ -75,7 +75,7 @@ struct dp_pcap_policy {
     uint16_t pre_packets; /* 触发前缓存深度 / pre-trigger depth */
     uint32_t snaplen;     /* 截断长度（字节）/ snap length in bytes */
     uint32_t post_packets; /* 触发后最多写入包数，0 为不限 / post-trigger cap, 0 = unlimited */
-    uint64_t session_max_bytes; /* 单会话写入上限（字节），0 为不限 / per-session byte cap */
+    uint64_t session_max_bytes; /* 单会话写入上限（字节，含前 N 包与回放），0 为不限 */
     uint16_t rule_count; /* 指定会话规则数 / specified-session rule count */
     struct dp_pcap_session_rule rules[DP_PCAP_MAX_SESSION_RULES];
 };

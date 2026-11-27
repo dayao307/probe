@@ -347,6 +347,64 @@ static void test_worker_session_rules(void **state)
     rte_ring_free(ring);
 }
 
+static void test_worker_session_caps(void **state)
+{
+    struct dp_pcap_policy policy;
+    struct dp_pcap_policy post_policy;
+    struct dp_pcap_policy_store store;
+    struct dp_pcap_worker worker;
+    struct dp_pcap_worker_params params = worker_params();
+    struct rte_ring *ring = test_ring("t_ring_d", 64U);
+    struct dp_pcap_req reqs[16];
+    struct rte_mbuf *m;
+    unsigned int avail = rte_mempool_avail_count(pool);
+    unsigned int n;
+
+    (void)state;
+    reset_flows();
+    dp_pcap_policy_default(&policy);
+    policy.first_n = 2U;
+    policy.pre_packets = 4U;
+    policy.session_max_bytes = 3U * 64U;
+    dp_pcap_policy_store_init(&store, &policy);
+    assert_true(dp_pcap_worker_init(&worker, "t_sess_d", &params, &store, ring));
+    for (uint32_t i = 1U; i <= 6U; i++) {
+        m = pcap_test_packet(pool, &flows[6], 64U, 10U + i, i);
+        if (i == 6U) {
+            ((struct pkt_meta *)rte_mbuf_to_priv(m))->flags |= PKT_META_F_PCAP_CANDIDATE;
+        }
+        dp_pcap_worker_process(&worker, &m, 1U);
+        rte_pktmbuf_free(m);
+    }
+    n = drain(ring, reqs, RTE_DIM(reqs));
+    /* 前 2 包 + 回放 1 包达到 192 B；其余 2 个回放与触发包超限。 */
+    assert_int_equal(n, 3);
+    assert_int_equal(reqs[2].reason, DP_PCAP_REASON_PRE_TRIGGER);
+    assert_int_equal(worker.stats.session_cap_drop, 3);
+    free_reqs(reqs, n);
+    dp_pcap_policy_default(&post_policy);
+    post_policy.version = 2U;
+    post_policy.first_n = 0U;
+    post_policy.post_packets = 1U;
+    (void)dp_pcap_policy_publish(&store, &post_policy);
+    for (uint32_t i = 1U; i <= 3U; i++) {
+        m = pcap_test_packet(pool, &flows[7], 64U, 20U + i, i);
+        if (i == 1U) {
+            ((struct pkt_meta *)rte_mbuf_to_priv(m))->flags |= PKT_META_F_PCAP_CANDIDATE;
+        }
+        dp_pcap_worker_process(&worker, &m, 1U);
+        rte_pktmbuf_free(m);
+    }
+    n = drain(ring, reqs, RTE_DIM(reqs));
+    /* 触发包 + 其后 1 包；第 3 包超出 post_packets。 */
+    assert_int_equal(n, 2);
+    assert_int_equal(worker.stats.session_cap_drop, 4);
+    free_reqs(reqs, n);
+    dp_pcap_worker_destroy(&worker);
+    rte_ring_free(ring);
+    assert_int_equal(rte_mempool_avail_count(pool), avail);
+}
+
 static unsigned int list_shards(const char *dir, char names[][300], unsigned int capacity)
 {
     DIR *d = opendir(dir);
@@ -514,6 +572,7 @@ int main(void)
         cmocka_unit_test(test_worker_first_n_and_alert_replay),
         cmocka_unit_test(test_worker_ring_full_and_budget),
         cmocka_unit_test(test_worker_session_rules),
+        cmocka_unit_test(test_worker_session_caps),
         cmocka_unit_test(test_writer_shards),
         cmocka_unit_test(test_writer_errors),
     };

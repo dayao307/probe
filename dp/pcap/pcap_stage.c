@@ -163,10 +163,22 @@ static void session_cache(struct dp_pcap_worker *worker, struct dp_pcap_session 
     worker->stats.cached++;
 }
 
+/* 单会话字节上限检查；超限计数。 / Per-session byte cap; counts drops. */
+static bool bytes_room(struct dp_pcap_worker *worker, const struct dp_pcap_policy *policy,
+                       const struct dp_pcap_session *session, uint32_t length)
+{
+    if (session == NULL || policy->session_max_bytes == 0U ||
+        session->written_bytes + length <= policy->session_max_bytes) {
+        return true;
+    }
+    worker->stats.session_cap_drop++;
+    return false;
+}
+
 /* 触发：按时间顺序回放缓存（引用所有权转移给请求）。 / Replay cache in arrival order. */
 static void session_replay(struct dp_pcap_worker *worker, struct pcap_batch *batch,
-                           struct dp_pcap_session *session, uint32_t index, uint64_t session_id,
-                           uint32_t snaplen)
+                           const struct dp_pcap_policy *policy, struct dp_pcap_session *session,
+                           uint32_t index, uint64_t session_id, uint32_t snaplen)
 {
     struct rte_mbuf **slots = session_slots(worker, index);
     uint16_t count = RTE_MIN(session->count, worker->pre_capacity);
@@ -179,9 +191,15 @@ static void session_replay(struct dp_pcap_worker *worker, struct pcap_batch *bat
         if (m == NULL) {
             continue;
         }
+        uint32_t length = RTE_MIN(rte_pktmbuf_pkt_len(m), snaplen);
+
         slots[pos] = NULL;
         worker->held--;
-        session->written_bytes += RTE_MIN(rte_pktmbuf_pkt_len(m), snaplen);
+        if (!bytes_room(worker, policy, session, length)) {
+            rte_pktmbuf_free(m);
+            continue;
+        }
+        session->written_bytes += length;
         batch_push(worker, batch, m, session_id, DP_PCAP_REASON_PRE_TRIGGER, snaplen);
     }
     session->count = 0U;
@@ -230,21 +248,6 @@ static uint32_t trigger_reason(const struct dp_pcap_policy *policy, uint32_t pol
         return DP_PCAP_REASON_RULE;
     }
     return DP_PCAP_REASON_NONE;
-}
-
-static bool under_caps(struct dp_pcap_worker *worker, const struct dp_pcap_policy *policy,
-                       struct dp_pcap_session *session, uint32_t length)
-{
-    if (session == NULL) {
-        return true;
-    }
-    if ((policy->post_packets != 0U && session->written_post >= policy->post_packets) ||
-        (policy->session_max_bytes != 0U &&
-         session->written_bytes + length > policy->session_max_bytes)) {
-        worker->stats.session_cap_drop++;
-        return false;
-    }
-    return true;
 }
 
 static void process_one(struct dp_pcap_worker *worker, const struct dp_pcap_policy *policy,
@@ -297,15 +300,22 @@ static void process_one(struct dp_pcap_worker *worker, const struct dp_pcap_poli
                                 (meta->flags & PKT_META_F_PCAP_CANDIDATE) != 0U, session != NULL);
     }
     if (reason != DP_PCAP_REASON_NONE) {
-        if (!under_caps(worker, policy, session, length)) {
-            return;
-        }
         if (session != NULL) {
-            if (session->triggered == 0U) {
+            bool post = session->triggered != 0U;
+
+            if (!post) {
                 session->triggered = reason;
-                session_replay(worker, batch, session, index, session_id, snaplen);
+                session_replay(worker, batch, policy, session, index, session_id, snaplen);
+            } else if (policy->post_packets != 0U &&
+                       session->written_post >= policy->post_packets) {
+                worker->stats.session_cap_drop++;
+                return;
             }
-            session->written_post++;
+            if (!bytes_room(worker, policy, session, length)) {
+                return;
+            }
+            /* post_packets 不含触发包本身。 / post_packets excludes the trigger packet. */
+            session->written_post += post ? 1U : 0U;
             session->written_bytes += length;
         }
         ref_get(m);
@@ -314,6 +324,9 @@ static void process_one(struct dp_pcap_worker *worker, const struct dp_pcap_poli
     }
     if ((policy->enable_mask & (1U << DP_PCAP_REASON_FIRST_N)) != 0U && flow != NULL &&
         seen <= policy->first_n) {
+        if (!bytes_room(worker, policy, session, length)) {
+            return;
+        }
         if (session != NULL) {
             session->written_bytes += length;
         }
