@@ -57,12 +57,7 @@ static bool resuming(const struct decode_view *v)
 
 static uint32_t tunnel_context(const struct dp_decode_detail *d)
 {
-    uint32_t crc = d->tunnel_count;
-    for (uint8_t i = 0; i < d->tunnel_count; ++i) {
-        crc = rte_hash_crc_4byte(d->tunnels[i].id, crc);
-        crc = rte_hash_crc_1byte(d->tunnels[i].type, crc);
-    }
-    return crc;
+    return rte_hash_crc_1byte(d->tunnel_count, d->context);
 }
 
 static void record_fragment(struct decode_view *v, uint8_t version, uint32_t ident, uint32_t offset,
@@ -763,6 +758,9 @@ static enum dp_decode_drop parse_frame(const struct rte_mbuf *mbuf, struct pkt_m
             result = DP_DECODE_DROP_LIMIT;
             break;
         }
+        d->context = rte_hash_crc(
+            &meta->key.address, sizeof(meta->key.address),
+            rte_hash_crc_4byte(tunnel.id, rte_hash_crc_1byte(tunnel.type, d->context)));
         d->tunnels[d->tunnel_count++] = tunnel;
         meta->offsets.inner_l3 = 0U;
         meta->offsets.inner_l4 = 0U;

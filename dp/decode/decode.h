@@ -89,6 +89,8 @@ struct dp_decode_detail {
     struct dp_decode_l2 l2;
     struct dp_decode_tunnel tunnels[DP_DECODE_MAX_TUNNELS];
     uint8_t tunnel_count;
+    /* 逐层隧道（外层地址、类型、ID）的累积哈希。 / Running hash of outer addresses, types, IDs. */
+    uint32_t context;
     bool fragmented;
     struct dp_decode_frag_info frag;
 };
