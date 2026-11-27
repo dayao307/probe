@@ -381,6 +381,25 @@ static const uint8_t *find_bytes(const uint8_t *haystack, size_t haystack_len,
     return NULL;
 }
 
+static bool multipart_input(const uint8_t *body, size_t body_len, const uint8_t **out,
+                            size_t *out_len)
+{
+    const uint8_t *start;
+
+    if (body_len >= 2U && body[0] == '-' && body[1] == '-') {
+        *out = body;
+        *out_len = body_len;
+        return true;
+    }
+    start = find_bytes(body, body_len, (const uint8_t *)"\r\n--", 4U);
+    if (start == NULL) {
+        return false;
+    }
+    *out = start + 2U;
+    *out_len = body_len - (size_t)(start + 2U - body);
+    return true;
+}
+
 static bool locate_json_object(const uint8_t *body, size_t body_len, size_t *offset, size_t *length)
 {
     size_t start;
@@ -471,8 +490,8 @@ static size_t multipart_part_len(const uint8_t *body, size_t body_len, const cha
     size_t boundary_len;
     const uint8_t *part;
 
-    if (body_len < 4U || body[0] != '-' || body[1] != '-' || content_id == NULL ||
-        content_id[0] == '\0') {
+    if (content_id == NULL || content_id[0] == '\0' ||
+        !multipart_input(body, body_len, &body, &body_len) || body_len < 4U) {
         return 0U;
     }
     line_end = find_bytes(body, body_len, (const uint8_t *)"\r\n", 2U);
@@ -564,11 +583,13 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
     if (doc == NULL) {
         size_t json_offset = 0U;
         size_t json_len = 0U;
-        if (body_len < 2U || body[0] != '-' || body[1] != '-' ||
-            !locate_json_object(body, body_len, &json_offset, &json_len)) {
+        const uint8_t *mime = body;
+        size_t mime_len = body_len;
+        if (!multipart_input(body, body_len, &mime, &mime_len) ||
+            !locate_json_object(mime, mime_len, &json_offset, &json_len)) {
             return -1;
         }
-        doc = yyjson_read((const char *)body + json_offset, json_len, 0);
+        doc = yyjson_read((const char *)mime + json_offset, json_len, 0);
         if (doc == NULL) {
             return -1;
         }
@@ -645,7 +666,7 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
     if (output->n2_sm_info_len == 0U) {
         output->n2_sm_info_len = (uint32_t)json_binary_hint_len(root, "n2Info");
     }
-    if (body_len > 2U && body[0] == '-' && body[1] == '-') {
+    {
         size_t multipart_len = multipart_binary_len(body, body_len, root, "n1SmMsg");
         if (multipart_len == 0U) {
             multipart_len = multipart_binary_len(body, body_len, root, "n1Info");
