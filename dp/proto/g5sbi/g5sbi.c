@@ -241,6 +241,7 @@ static size_t json_binary_hint_len(yyjson_val *root, const char *key)
 static uint8_t infer_procedure(const char *method, const char *path, yyjson_val *root)
 {
     bool post = method != NULL && strcasecmp(method, "POST") == 0;
+    bool put = method != NULL && strcasecmp(method, "PUT") == 0;
 
     if (path != NULL) {
         if (strstr(path, "/n1-n2-messages") != NULL || strstr(path, "/n1n2-messages") != NULL) {
@@ -272,7 +273,7 @@ static uint8_t infer_procedure(const char *method, const char *path, yyjson_val 
                 return G5SBI_PROC_RELEASE_SM_CONTEXT;
             }
         }
-        if (strstr(path, "/ue-contexts") != NULL && post) {
+        if (strstr(path, "/ue-contexts") != NULL && (post || put)) {
             return G5SBI_PROC_CREATE_UE_CONTEXT;
         }
     }
@@ -423,11 +424,29 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
     }
     serving_network = yyjson_obj_get(root, "servingNetwork");
     copy_plmn(serving_network, output->serving_plmn, sizeof(output->serving_plmn));
-    derive_home_plmn(output->supi, output->serving_plmn, config, output->home_plmn,
-                     sizeof(output->home_plmn));
     extract_guami(root, output->guami, sizeof(output->guami));
     extract_ue_location(root, output->ue_location, sizeof(output->ue_location));
     extract_pdu_address(root, output);
+    {
+        yyjson_val *ue_context = yyjson_obj_get(root, "ueContext");
+        if (yyjson_is_obj(ue_context)) {
+            if (output->supi[0] == '\0') {
+                (void)json_copy_key(ue_context, "supi", output->supi, sizeof(output->supi));
+            }
+            if (output->gpsi[0] == '\0') {
+                (void)json_copy_key(ue_context, "gpsi", output->gpsi, sizeof(output->gpsi));
+            }
+            if (output->pei[0] == '\0') {
+                (void)json_copy_key(ue_context, "pei", output->pei, sizeof(output->pei));
+            }
+            if (output->serving_plmn[0] == '\0') {
+                copy_plmn(yyjson_obj_get(ue_context, "servingNetwork"), output->serving_plmn,
+                          sizeof(output->serving_plmn));
+            }
+        }
+    }
+    derive_home_plmn(output->supi, output->serving_plmn, config, output->home_plmn,
+                     sizeof(output->home_plmn));
     extract_sm_context_ref(path, output->sm_context_ref, sizeof(output->sm_context_ref));
     if (output->sm_context_ref[0] == '\0') {
         (void)json_copy_key(root, "smContextRef", output->sm_context_ref,
