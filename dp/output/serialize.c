@@ -23,9 +23,10 @@ struct record_desc {
     size_t lookup_size;
 };
 
-#define RECORD(name)                                                                               \
+#define RECORD(id)                                                                                 \
     {                                                                                              \
-        #name, dp_xdr_##name##_fields, name##_lookup, sizeof(name##_lookup)                        \
+        .name = #id, .fields = dp_xdr_##id##_fields, .lookup = id##_lookup,                        \
+        .lookup_size = sizeof(id##_lookup)                                                         \
     }
 static const struct record_desc records[] = {
     RECORD(session), RECORD(alert), RECORD(file), RECORD(http), RECORD(dns),
