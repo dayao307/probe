@@ -92,3 +92,5 @@ if mpm_dep.found() and not cross_configure_only
     install: false,
   )
 endif
+
+subdir('flow')
