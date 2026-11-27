@@ -766,8 +766,13 @@ static void observer_merge_request(struct g5sbi_signal *signal, const struct g5s
     copy_missing_text(signal->access_type, sizeof(signal->access_type), request->access_type);
     copy_missing_text(signal->serving_nf_id, sizeof(signal->serving_nf_id), request->serving_nf_id);
     copy_missing_text(signal->smf_uri, sizeof(signal->smf_uri), request->smf_uri);
+    copy_missing_text(signal->method, sizeof(signal->method), request->method);
+    copy_missing_text(signal->path, sizeof(signal->path), request->path);
     copy_missing_text(signal->user_key, sizeof(signal->user_key), request->user_key);
     copy_missing_text(signal->roaming_basis, sizeof(signal->roaming_basis), request->roaming_basis);
+    if (signal->procedure == G5SBI_PROC_UNKNOWN) {
+        signal->procedure = request->procedure;
+    }
     if (!signal->has_pdu_session_id && request->has_pdu_session_id) {
         signal->pdu_session_id = request->pdu_session_id;
         signal->has_pdu_session_id = true;
