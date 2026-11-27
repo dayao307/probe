@@ -257,6 +257,26 @@ def resume_partial_copy(tool, work, url):
     assert not shard.with_suffix(".pcapng").exists()
 
 
+def preserve_newer_warm_shards(tool, work, server, url):
+    hot, warm = work / "ordering-hot", work / "ordering-warm"
+    hot.mkdir()
+    warm.mkdir()
+    (warm / ".pcap-warm").write_text(f"{STORE}\n")
+    oldest = make_shard(hot, 1, 2)
+    incoming = make_shard(hot, 2, 1, count=2)
+    newest = make_shard(hot, 3, 2)
+    warm_flags = ("--warm", str(warm), "--warm-bytes", "456")
+    run(tool, url, hot, *warm_flags)
+    expected = {oldest.with_suffix(".pcapng").name, newest.with_suffix(".pcapng").name}
+    assert {path.name for path in warm.glob("*.pcapng")} == expected
+
+    server.requests.clear()
+    run(tool, url, hot, *warm_flags, "--warm-reasons", "all")
+    assert {path.name for path in warm.glob("*.pcapng")} == expected
+    assert incoming.with_suffix(".pcapng").exists()
+    assert not server.requests
+
+
 def tls_identity(tool, work):
     key, cert = work / "test.key", work / "test.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -292,6 +312,7 @@ def main():
         retry_and_validate(tool, work, server, url)
         retention_and_recovery(tool, work, server, url)
         resume_partial_copy(tool, work, url)
+        preserve_newer_warm_shards(tool, work, server, url)
         reject_remote_http(tool, work)
         tls_identity(tool, work)
 

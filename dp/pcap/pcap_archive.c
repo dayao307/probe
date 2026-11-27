@@ -168,28 +168,42 @@ static bool pair_sizes(int dir, const struct pcap_shard *shard, uint64_t *pcap, 
            file_stat(dir, shard, INDEX_EXT, index) >= 0 && *pcap <= UINT64_MAX - *index;
 }
 
-static bool trim(int dir, int hot, uint64_t limit, uint64_t reserve, bool *room)
+static bool trim(int dir, int hot, uint64_t limit, uint64_t reserve,
+                 const struct pcap_shard *incoming, bool *room)
 {
     struct catalog list;
-    uint64_t total = 0;
+    uint64_t total = 0, older_bytes = 0;
+    const uint64_t target = limit - reserve;
     bool ok = true;
     *room = false;
     if (!catalog_read(dir, PCAP_EXT, &list)) {
         return false;
     }
     for (size_t i = 0; i < list.count; ++i) {
+        const struct pcap_shard *shard = &list.shards[i];
         uint64_t pcap, index;
-        if (!pair_sizes(dir, &list.shards[i], &pcap, &index) || total > UINT64_MAX - pcap - index) {
+        if (!pair_sizes(dir, shard, &pcap, &index) || total > UINT64_MAX - pcap - index) {
             ok = false;
             goto out;
         }
         total += pcap + index;
+        if (incoming != NULL && order_shards(shard, incoming) < 0 &&
+            file_stat(hot, shard, MOVING_EXT, NULL) == 0) {
+            older_bytes += pcap + index;
+        }
     }
-    if (total > limit - reserve) {
+    /* 迁入前先确认仅回收更旧分片就能腾出空间。 */
+    if (incoming != NULL && total - older_bytes > target) {
+        goto out;
+    }
+    if (total > target) {
         /* 按打开时间覆盖旧分片，温区额外为下一分片预留实际大小。 */
-        for (size_t i = 0; i < list.count && total > limit - reserve; ++i) {
+        for (size_t i = 0; i < list.count && total > target; ++i) {
             const struct pcap_shard *shard = &list.shards[i];
             uint64_t pcap, index;
+            if (incoming != NULL && order_shards(shard, incoming) >= 0) {
+                break;
+            }
             if (file_stat(hot, shard, MOVING_EXT, NULL) != 0) {
                 continue;
             }
@@ -200,7 +214,7 @@ static bool trim(int dir, int hot, uint64_t limit, uint64_t reserve, bool *room)
             total -= pcap + index;
         }
     }
-    *room = total <= limit - reserve;
+    *room = total <= target;
 out:
     free(list.shards);
     return ok;
@@ -398,7 +412,7 @@ static bool migrate(struct pcap_archive *archive, int warm)
             continue;
         }
         bool room;
-        if (!trim(warm, archive->hot, archive->warm_limit, pcap + bytes, &room)) {
+        if (!trim(warm, archive->hot, archive->warm_limit, pcap + bytes, shard, &room)) {
             ok = false;
             break;
         }
@@ -454,13 +468,13 @@ bool pcap_archive_step(struct pcap_archive *archive)
             ok = false;
         } else {
             ok = migrate(archive, warm);
-            if (!trim(warm, archive->hot, archive->warm_limit, 0, &room) || !room) {
+            if (!trim(warm, archive->hot, archive->warm_limit, 0, NULL, &room) || !room) {
                 fprintf(stderr, "Cannot reach warm storage capacity target\n");
                 ok = false;
             }
         }
     }
-    if (!trim(archive->hot, archive->hot, archive->hot_limit, 0, &room) || !room) {
+    if (!trim(archive->hot, archive->hot, archive->hot_limit, 0, NULL, &room) || !room) {
         fprintf(stderr, "Cannot reach hot storage capacity target\n");
         ok = false;
     }
