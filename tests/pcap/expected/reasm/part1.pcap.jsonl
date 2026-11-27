@@ -1,0 +1,6 @@
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":10,"protocol":"TCP","src_ip":"192.0.2.1","src_port":10001}
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":4,"protocol":"TCP","src_ip":"192.0.2.1","src_port":10002}
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":4,"protocol":"TCP","src_ip":"192.0.2.1","src_port":10003}
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":3,"protocol":"TCP","src_ip":"192.0.2.1","src_port":10004}
+{"dst_ip":"198.51.100.2","dst_port":443,"packets":2,"protocol":"TCP","src_ip":"192.0.2.1","src_port":10005}
+{"dst_ip":"198.51.100.2","dst_port":53,"packets":1,"protocol":"UDP","src_ip":"192.0.2.1","src_port":4444}
