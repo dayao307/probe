@@ -284,16 +284,20 @@ static struct output_spool_entry *oldest(struct output_spool_entry *a, struct ou
     return a == NULL || (b != NULL && b->sequence < a->sequence) ? b : a;
 }
 
+static struct output_spool_entry *first_unpinned(struct output_spool_entry *entry)
+{
+    while (entry != NULL && entry->pinned) {
+        entry = entry->next;
+    }
+    return entry;
+}
+
 static bool evict(struct output_spool *spool, unsigned incoming_priority)
 {
     for (unsigned p = 0; p <= incoming_priority && p < SPOOL_PRIORITIES - 1U; p++) {
         struct output_spool_entry *victim = NULL;
         for (unsigned d = 0; d < OUTPUT_DEST_COUNT; d++) {
-            struct output_spool_entry *entry = spool->lists[d][p].head;
-            if (entry != NULL && entry->pinned) {
-                entry = entry->next;
-            }
-            victim = oldest(victim, entry);
+            victim = oldest(victim, first_unpinned(spool->lists[d][p].head));
         }
         if (victim != NULL) {
             const struct output_spool_record record = victim->record;
@@ -399,11 +403,7 @@ struct output_spool_entry *output_spool_next_unpinned(struct output_spool *spool
 {
     struct output_spool_entry *entry = NULL;
     for (unsigned p = 0; p < SPOOL_PRIORITIES; p++) {
-        struct output_spool_entry *head = spool->lists[destination][p].head;
-        while (head != NULL && head->pinned) {
-            head = head->next;
-        }
-        entry = oldest(entry, head);
+        entry = oldest(entry, first_unpinned(spool->lists[destination][p].head));
     }
     return entry;
 }

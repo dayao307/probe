@@ -83,6 +83,23 @@ static void test_spool(void **state)
     }
     assert_int_equal(stats.spool_pending, 0U);
     assert_null(output_spool_next(spool, OUTPUT_DEST_KAFKA));
+    struct output_spool_record replay = session;
+    replay.destination = OUTPUT_DEST_KAFKA;
+    replay.count = 1U;
+    assert_true(output_spool_put(spool, replay, "1"));
+    struct output_spool_entry *first = output_spool_next_unpinned(spool, OUTPUT_DEST_KAFKA);
+    assert_non_null(first);
+    output_spool_pin(first, true);
+    assert_true(output_spool_put(spool, replay, "2"));
+    struct output_spool_entry *second = output_spool_next_unpinned(spool, OUTPUT_DEST_KAFKA);
+    assert_non_null(second);
+    output_spool_pin(second, true);
+    assert_true(output_spool_put(spool, replay, "3"));
+    assert_true(output_spool_put(spool, alert, "d"));
+    assert_null(output_spool_next_unpinned(spool, OUTPUT_DEST_KAFKA));
+    assert_true(output_spool_ack(spool, first));
+    assert_true(output_spool_ack(spool, second));
+    assert_true(output_spool_ack(spool, output_spool_next(spool, OUTPUT_DEST_KAFKA)));
     output_spool_close(spool);
     char lock[sizeof(path) + 6U];
     (void)snprintf(lock, sizeof(lock), "%s/.lock", path);
