@@ -518,9 +518,7 @@ static void emit_message(struct g5sbi_h2_parser *parser, struct h2_stream_state 
     }
     stream->body_len = 0U;
     stream->body_truncated = false;
-    if (stream->response_done || (stream->request_done && direction == G5SBI_H2_SERVER_TO_CLIENT)) {
-        stream_release(stream);
-    }
+    stream_release(stream);
     (void)parser;
 }
 
