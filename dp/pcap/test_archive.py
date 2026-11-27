@@ -235,6 +235,28 @@ def retention_and_recovery(tool, work, server, url):
     assert newest.with_suffix(".pcapng").exists()
 
 
+def resume_partial_copy(tool, work, url):
+    hot, warm = work / "resume-hot", work / "resume-warm"
+    hot.mkdir()
+    warm.mkdir()
+    (warm / ".pcap-warm").write_text(f"{STORE}\n")
+    shard = make_shard(hot, 1, 2)
+    shard.with_suffix(".moving").touch()
+    relocated = warm / shard.name
+    index = relocated.with_suffix(".idx")
+    partial = relocated.with_suffix(".pcapng.copy")
+    shutil.copy2(shard.with_suffix(".idx"), index)
+    expected = shard.with_suffix(".pcapng").read_bytes()
+    partial.write_bytes(expected[:-1])
+    previous_inode = index.stat().st_ino
+
+    run(tool, url, hot, "--warm", str(warm), "--warm-bytes", "228")
+    assert index.stat().st_ino == previous_inode
+    assert not partial.exists() and not shard.with_suffix(".moving").exists()
+    assert relocated.with_suffix(".pcapng").read_bytes() == expected
+    assert not shard.with_suffix(".pcapng").exists()
+
+
 def tls_identity(tool, work):
     key, cert = work / "test.key", work / "test.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -269,6 +291,7 @@ def main():
         writer_roundtrip(tool, writer, fixture, expected, work, server, url)
         retry_and_validate(tool, work, server, url)
         retention_and_recovery(tool, work, server, url)
+        resume_partial_copy(tool, work, url)
         reject_remote_http(tool, work)
         tls_identity(tool, work)
 

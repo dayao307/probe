@@ -331,9 +331,10 @@ static bool finish_move(int hot, int warm, const struct pcap_shard *shard)
     }
     if (warm_pcap == 0) {
         /* 先发布索引，最后发布 PCAPNG。最终 PCAPNG 是复制完成的标志。 */
-        if (hot_pcap == 0 || hot_index == 0 ||
-            !copy_file(hot, warm, shard, INDEX_EXT, ".idx.copy", hot_index) || fsync(warm) != 0 ||
-            !copy_file(hot, warm, shard, PCAP_EXT, ".pcapng.copy", hot_pcap)) {
+        if (hot_pcap == 0 || hot_index == 0 || (warm_index != 0 && warm_index != hot_index) ||
+            !remove_file(warm, shard, ".pcapng.copy") ||
+            (warm_index == 0 && !copy_file(hot, warm, shard, INDEX_EXT, ".idx.copy", hot_index)) ||
+            fsync(warm) != 0 || !copy_file(hot, warm, shard, PCAP_EXT, ".pcapng.copy", hot_pcap)) {
             return false;
         }
     } else if (warm_index == 0 || (hot_pcap != 0 && hot_pcap != warm_pcap) ||
