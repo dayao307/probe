@@ -76,6 +76,16 @@ static uint64_t disk_bytes(uint32_t length)
     return ((SPOOL_HEADER + (uint64_t)length + 4095U) / 4096U) * 4096U;
 }
 
+size_t output_spool_max_payload(const struct output_spool *spool)
+{
+    const uint64_t aligned = spool->limit / 4096U * 4096U;
+    if (aligned <= SPOOL_HEADER) {
+        return 0U;
+    }
+    const uint64_t payload = aligned - SPOOL_HEADER;
+    return payload > OUTPUT_SPOOL_PAYLOAD_MAX ? OUTPUT_SPOOL_PAYLOAD_MAX : (size_t)payload;
+}
+
 static void file_name(uint64_t sequence, char name[SPOOL_NAME])
 {
     (void)snprintf(name, SPOOL_NAME, "%016" PRIx64 ".bin", sequence);

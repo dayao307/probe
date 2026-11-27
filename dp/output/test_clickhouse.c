@@ -31,7 +31,7 @@ static uint32_t sample_row(uint8_t data[SAMPLE_SIZE], uint64_t id)
 
 int main(int argc, char **argv)
 {
-    if (argc != 6) {
+    if (argc != 6 && argc != 7) {
         return 1;
     }
     const struct dp_output_config config = {
@@ -42,6 +42,7 @@ int main(int argc, char **argv)
                 .port = argv[1],
             },
         .spool.directory = argv[2],
+        .spool.max_bytes = argc == 7 ? strtoull(argv[6], NULL, 10) : 0U,
     };
     struct sample_queue sample;
     if (!sample_queue_init(&sample)) {
@@ -53,7 +54,15 @@ int main(int argc, char **argv)
         return 1;
     }
     bool ok = true;
-    if (strcmp(argv[3], "produce") == 0) {
+    if (strcmp(argv[3], "oversize") == 0) {
+        uint8_t data[SAMPLE_SIZE];
+        const struct timespec pause = {.tv_nsec = 10000000L};
+        for (uint64_t id = 1U; id <= 32U; id++) {
+            const uint32_t len = sample_row(data, id);
+            ok = dp_output_submit(&sample.queue, data, len) && ok;
+            (void)nanosleep(&pause, NULL);
+        }
+    } else if (strcmp(argv[3], "produce") == 0) {
         uint8_t data[SAMPLE_SIZE];
         for (uint64_t id = 1U; id <= 3U; id++) {
             uint32_t len = sample_row(data, id);
@@ -69,7 +78,10 @@ int main(int argc, char **argv)
     dp_output_stop(output, &stats);
     printf("ClickHouse: delivered=%" PRIu64 " pending=%" PRIu64 " errors=%" PRIu64 "\n",
            stats.clickhouse_delivered, stats.spool_pending, stats.clickhouse_errors);
-    return ok && stats.spool_errors == 0U && stats.spool_pending == strtoull(argv[4], NULL, 10) &&
+    const bool pending = strcmp(argv[4], "some") == 0
+                             ? stats.spool_pending > 0U
+                             : stats.spool_pending == strtoull(argv[4], NULL, 10);
+    return ok && stats.spool_errors == 0U && pending &&
                    stats.clickhouse_delivered == strtoull(argv[5], NULL, 10)
                ? 0
                : 1;

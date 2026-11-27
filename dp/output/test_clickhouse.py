@@ -23,12 +23,14 @@ def reserved_port():
     return sock, sock.getsockname()[1]
 
 
-def driver(binary, port, spool, action, pending, delivered):
-    subprocess.run([binary, str(port), spool, action, str(pending), str(delivered)],
+def driver(binary, port, spool, action, pending, delivered, *options):
+    subprocess.run([binary, str(port), spool, action, str(pending), str(delivered), *options],
                    check=True, timeout=40)
 
 
 def local_mock(binary, spool):
+    with tempfile.TemporaryDirectory() as small_spool, reserved_port()[0] as refused:
+        driver(binary, refused.getsockname()[1], small_spool, "oversize", "some", 0, "4096")
     with reserved_port()[0] as refused:
         driver(binary, refused.getsockname()[1], spool, "produce", 4, 0)
 

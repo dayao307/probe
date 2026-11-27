@@ -26,6 +26,7 @@ struct output_spool *output_spool_open(const char *directory, uint64_t limit,
 void output_spool_close(struct output_spool *spool);
 bool output_spool_put(struct output_spool *spool, struct output_spool_record record,
                       const void *data);
+size_t output_spool_max_payload(const struct output_spool *spool);
 struct output_spool_entry *output_spool_next(struct output_spool *spool,
                                              enum output_destination destination);
 struct output_spool_record output_spool_metadata(const struct output_spool_entry *entry);

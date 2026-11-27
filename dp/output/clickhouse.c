@@ -30,6 +30,7 @@ struct output_clickhouse {
     struct output_spool *spool;
     struct sockaddr_storage address;
     socklen_t address_length;
+    size_t batch_limit;
     uint64_t retry_ms;
     struct clickhouse_batch batches[OUTPUT_ROWBINARY_TABLES];
     uint8_t row[OUTPUT_ROWBINARY_MAX];
@@ -166,6 +167,7 @@ struct output_clickhouse *output_clickhouse_open(const struct dp_output_config *
             sink->address_length = addresses->ai_addrlen;
             sink->spool = spool;
             sink->stats = stats;
+            sink->batch_limit = output_spool_max_payload(spool);
         }
     }
     freeaddrinfo(addresses);
@@ -182,7 +184,7 @@ void output_clickhouse_add(struct output_clickhouse *sink, uint16_t type, const 
         return;
     }
     struct clickhouse_batch *batch = &sink->batches[table];
-    if (size > OUTPUT_SPOOL_PAYLOAD_MAX - batch->length) {
+    if (batch->count != 0U && size > sink->batch_limit - batch->length) {
         flush(sink, table);
     }
     const size_t required = batch->length + size;
@@ -205,7 +207,7 @@ void output_clickhouse_add(struct output_clickhouse *sink, uint16_t type, const 
     }
     memcpy(batch->data + batch->length, sink->row, size);
     batch->length += (uint32_t)size;
-    if (++batch->count == CLICKHOUSE_ROWS_MAX) {
+    if (++batch->count == CLICKHOUSE_ROWS_MAX || size > sink->batch_limit) {
         flush(sink, table);
     }
 }
