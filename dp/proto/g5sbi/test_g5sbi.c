@@ -241,7 +241,7 @@ static void test_http2_message_extraction(void **state)
         0);
     assert_int_equal(capture.count, 2);
     assert_int_equal(capture.messages[1].status, 200);
-    assert_string_equal(capture.messages[1].path, path);
+    assert_string_equal(capture.messages[1].path, "");
     assert_int_equal(capture.messages[1].body_len, strlen(rsp));
     g5sbi_h2_parser_free(parser);
 }

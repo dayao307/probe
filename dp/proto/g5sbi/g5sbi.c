@@ -662,7 +662,10 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
     classify_roaming(output, config);
     choose_user_key(output);
     yyjson_doc_free(doc);
-    return output->procedure == G5SBI_PROC_UNKNOWN && output->user_key[0] == '\0' ? -1 : 0;
+    return message_type == G5SBI_MSG_REQUEST && output->procedure == G5SBI_PROC_UNKNOWN &&
+                  output->user_key[0] == '\0'
+              ? -1
+              : 0;
 }
 
 static uint64_t fnv1a64(const char *text)
