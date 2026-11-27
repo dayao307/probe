@@ -84,7 +84,7 @@
 TCP/IPv4 选项内容及 SCTP chunk 语义。超限和错误以模块丢弃代码上报；
 跨阶段 VLAN、丢弃编码见 [接口变更申请](../../docs/interface-change/T21-解码元数据.md)；
 隧道枚举、逃逸事件和重组配置见 [接口变更申请](../../docs/interface-change/T21-隧道重组事件.md)。
-重组不处理 IPv4 选项复制语义及 IPv6 原子分片外的分片头扩展；GTP-U 不解析 GTP-C，
+外层重组后暴露的内层分片不做二次重组，按未重组分片（`PKT_META_F_FRAGMENT`）放行并计 `reasm_nested`；重组不处理 IPv4 选项复制语义及 IPv6 原子分片外的分片头扩展；GTP-U 不解析 GTP-C，
 ERSPAN 不导出镜像元数据，NVGRE/MPLS-over-UDP 等其他封装保留为不透明载荷。
 无新增第三方依赖；复用仓库的 DPDK 24.11 LTS、libpcap（回归/基准）和 cmocka（单测）。
 协议依据：IEEE 802.3/802.1Q、RFC 1042、3032、2516、791、8200、4302、4303、
