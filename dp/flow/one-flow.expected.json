@@ -1,1 +1,1 @@
-{"up_pkts":1,"down_pkts":1,"up_bytes":54,"down_bytes":54,"start_tsc":1,"last_tsc":2,"created":1}
+{"end_reason":"shutdown","is_final":1,"interim_seq":1,"tcp_state":"syn_only","up_pkts":1,"down_pkts":1,"up_bytes":54,"down_bytes":54,"up_payload":0,"down_payload":0,"tcp_flags":2,"retrans_pkts":0,"ooo_pkts":0,"src_port":12345,"dst_port":80,"start_tsc":1,"end_tsc":2,"session_id_nonzero":1}

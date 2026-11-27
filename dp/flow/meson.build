@@ -48,6 +48,7 @@ flow_inc = [dp_include_dirs, include_directories('.')]
 flow_lib = static_library(
   'probe-dp-flow',
   'flow_table.c',
+  'flow_record.c',
   include_directories: flow_inc,
   dependencies: dpdk_dep,
   link_with: dp_interfaces_lib,
@@ -61,6 +62,16 @@ flow_test = executable(
   link_with: flow_lib,
 )
 test('flow-table', flow_test, timeout: 60)
+if not cross_configure_only
+  flow_session_test = executable(
+    'test-flow-session',
+    'test_flow_session.c',
+    include_directories: flow_inc,
+    dependencies: [dpdk_dep, cmocka_dep, output_dep],
+    link_with: flow_lib,
+  )
+  test('flow-session', flow_session_test, timeout: 60)
+endif
 test('flow-table-10m', flow_test, args: ['--capacity'], timeout: 600, is_parallel: false)
 
 flow_pcap = executable(
@@ -95,6 +106,8 @@ if get_option('fuzzing')
     'fuzz-flow',
     'fuzz_flow.c',
     'flow_table.c',
+    'flow_record.c',
+    '../core/event.c',
     '../core/flow.c',
     '../core/dp_reclaim.c',
     include_directories: flow_inc,
