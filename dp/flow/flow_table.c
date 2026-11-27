@@ -37,13 +37,18 @@ enum tcp_track { TS_NONE, TS_SYN_SENT, TS_SYN_RCVD, TS_EST, TS_MID, TS_CLOSED };
 #define TB_RTT_CLIENT (1U << 8)
 #define TB_RTT_SERVER (1U << 9)
 #define TB_ZW0 (1U << 10)
-#define TB_FIRST_RESP_VALID (1U << 5)
+#define TB_FIRST_RESP_VALID (1U << 12)
 #define TCP_FIN 0x01U
 #define TCP_SYN 0x02U
 #define TCP_RST 0x04U
 #define TCP_ACK 0x10U
 #define OOO_DEFAULT_US 3000U
 #define SEQ_LT(a, b) ((int32_t)((uint32_t)(a) - (uint32_t)(b)) < 0)
+
+_Static_assert((TB_FIRST_RESP_VALID & (TB_FIN0 | (TB_FIN0 << 1U) | TB_RST | TB_HANDSHAKE | TB_SEQ0 |
+                                       (TB_SEQ0 << 1U) | TB_PAY0 | (TB_PAY0 << 1U) | TB_RTT_CLIENT |
+                                       TB_RTT_SERVER | TB_ZW0 | (TB_ZW0 << 1U))) == 0U,
+               "first-response validity bit overlaps TCP tracking bits");
 
 struct flow_link {
     uint32_t prev;

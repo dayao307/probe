@@ -288,6 +288,30 @@ static void first_response_wrap(void **state)
     assert_true(flow_worker_destroy(w));
 }
 
+static void first_response_server_first(void **state)
+{
+    struct capture c;
+    struct flow_worker *w = make_long_worker(&c, "flow-server-first-response");
+    uint64_t t0 = SEC(1);
+
+    (void)state;
+    assert_non_null(w);
+    (void)tcp(w, 18U, t0, false, 0x02U, 100U, 0U);
+    (void)tcp(w, 18U, t0 + 1U, true, 0x12U, 500U, 0U);
+    (void)tcp(w, 18U, t0 + 2U, false, 0x10U, 101U, 0U);
+    (void)tcp(w, 18U, t0 + 3U, true, 0x18U, 501U, 10U);
+    (void)tcp(w, 18U, t0 + 4U, false, 0x18U, 101U, 10U);
+    (void)tcp(w, 18U, t0 + 5U, false, 0x11U, 111U, 0U);
+    (void)tcp(w, 18U, t0 + 6U, true, 0x11U, 511U, 0U);
+    (void)tcp(w, 18U, t0 + 7U, false, 0x10U, 112U, 0U);
+    flow_worker_flush(w);
+    assert_int_equal(c.count, 1U);
+    assert_int_equal(c.records[0].first_resp_ms, 0U);
+    assert_int_equal(c.records[0].first_resp_valid, 0U);
+    assert_int_equal(c.records[0].is_final, 1U);
+    assert_true(flow_worker_destroy(w));
+}
+
 static void syn_timeout_and_half_open_eviction(void **state)
 {
     struct capture c;
@@ -621,6 +645,7 @@ int main(void)
         cmocka_unit_test(midstream_retrans_ooo),
         cmocka_unit_test(long_session_retrans_ooo_wrap),
         cmocka_unit_test(first_response_wrap),
+        cmocka_unit_test(first_response_server_first),
         cmocka_unit_test(syn_timeout_and_half_open_eviction),
         cmocka_unit_test(interim_records),
         cmocka_unit_test(first_udp_interim_deadline),
