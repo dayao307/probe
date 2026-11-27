@@ -17,7 +17,7 @@
 | 6 | T21 | 待评审 | 第 1 部分：feature/T21-part1 | 1 | 第 1 部分已完成，等待评审合入后启动第 2 部分 |
 | 7 | T22 | 未开始 | — | 0 | |
 | 8 | T23 | 未开始 | — | 0 | |
-| 9 | T24 | 未开始 | — | 0 | |
+| 9 | T24 | 待评审 | feature/T24-dp-filter | 1 | 并行开发完成，待评审合入 |
 | 10 | T25 | 未开始 | — | 0 | |
 | 11 | T28 | 未开始 | — | 0 | |
 | 12 | T26 | 未开始 | — | 0 | |
@@ -62,6 +62,25 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-11-27｜T24 交接（dp/filter 过滤与分流）
+
+- **任务/分片**：T24（`feature/T24-dp-filter`，基于 `origin/main` `cbc3131`，按用户并行开发指令推进）。
+- **完成内容**：
+  - 新增 `dp/filter` 模块与 `dp_filter_stage`（支持 RTC 与 pipeline 双调度）：
+    - `filter_acl.c`：IPv4/IPv6 双栈 `rte_acl`（五元组 CIDR/端口范围、VLAN、TCP 标志、端口掩码 + 可选 MAC 掩码二次校验），支持 64K+ 软件规则（上限 128K）。
+    - `filter_bpf.c`：`pcap_open_dead` + `pcap_compile` → `rte_bpf_convert` → `rte_bpf_load` / `rte_bpf_exec_burst` 批量执行，冷路径有界校验与释放。
+    - `filter_hw.c`：`rte_flow` 能力探测（`rte_flow_validate`）、硬件规则/大象流下沉（上限 4K）及不支持/失败时自动退回软件过滤；支持 ops 注入用于无物理网口 CI 单测。
+    - `filter_elephant.c`：大象流默认 1 MB 阈值识别旁路为 `STATS_ONLY`、无锁 SPSC 候选环（256 槽、C11 acquire/release）、核间负载不均衡监测（默认 30% 阈值）。
+    - `filter_mgr.c`：不可变规则集快照 + `_Atomic` acquire/release 原子热切换 + `dp_rcu_domain` 宽限期延迟回收。
+    - `filter_parse.c`：有界文本规则解析器；`filter_stage.c`：热路径零 malloc/锁/syscall/日志，`STATS_ONLY` 支持跳过检测阶段，`DETECT_STORE` 置 `PKT_META_F_PCAP_CANDIDATE`。
+  - 测试与门禁：cmocka 单测（含 64,000 条 ACL 构建/匹配/热更新 ≤ 5 s 与多线程 RCU 并发热切换）、21 包 PCAP JSONL 逐字段回归、RTC vs pipeline3 一致性测试、libFuzzer `fuzz-filter`、64K ACL 热路径微基准；已接入 `tools/ci_local.sh`。
+- **未完成事项**：`dp_filter_stage` 尚未装配至 `probe-dp` 主阶段链（待 T21 第 2 部分、T22 合入后统一集成）；鲲鹏 hns3 实卡 `rte_flow` 下沉待 T02/T71 接线后验证。
+- **验证**：
+  - x86 `tools/ci_local.sh`：20 通过、6 跳过、0 失败；64K ACL 微基准构建 972.96 ms、匹配 31.63 ns/包（31.61 Mpps）。
+  - 鲲鹏 920 原生 `tools/ci_local.sh`：17 通过、5 跳过、2 失败（原生构建与 7/7 cmocka 单测、clang-format、clang-tidy、134 样本 PCAP、net_pcap 三模式、ASan/UBSan 7/7 + PCAP、libFuzzer 含 `fuzz-filter` 均通过；`bench-rtc`/`bench-pipeline` 因同机 T23/T25 并行 CI 争抢抖动，本分支未改动 `dp/core` 调度热路径，单独复测 `bench-pipeline` 已通过；64K ACL 微基准构建 1141.14 ms、匹配 27.87 ns/包 / 35.87 Mpps）。
+- **接口变更申请**：`docs/interface-change/T24-过滤元数据.md`：申请正式分配 `pkt_meta->reserved[24..31]` 为过滤决策区及 `drop_reason` 的 `0x2400..0x24FF` 编码区间；当前通过 `dp/filter/filter.h` 模块内适配层过渡，未修改 `dp/include/` 与 `schema/`。
+- **下一步**：T25（`dp/output` 输出与 XDR 写盘）；提示词位置：`docs/AI开发提示词.md` 的 T25 小节（分支 `feature/T25-dp-output`）。
 
 ### 2026-11-26｜T21 第 1 部分交接
 
