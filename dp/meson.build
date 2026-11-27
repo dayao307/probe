@@ -80,6 +80,8 @@ probe_dp = executable(
   install: false,
 )
 
+subdir('decode')
+
 if mpm_dep.found() and not cross_configure_only
   executable(
     'probe-mpm-hello',

@@ -10,6 +10,17 @@ if host_machine.system() == 'linux'
   fuzzer_link_args += ['-no-pie']
 endif
 
+fuzz_decode = executable(
+  'fuzz-decode',
+  '../../dp/decode/fuzz_decode.c',
+  decode_sources,
+  include_directories: decode_includes,
+  dependencies: dpdk_dep,
+  c_args: fuzzer_c_args + ['-fno-sanitize-recover=all'],
+  link_args: fuzzer_link_args,
+  install: false,
+)
+
 executable(
   'fuzz-packet',
   'fuzz_packet.c',
