@@ -304,6 +304,15 @@ bool tcp_reasm_release(struct tcp_reasm_worker *w, struct dp_flow *flow)
     return true;
 }
 
+static void deliver_cached(struct tcp_reasm_worker *w, struct dp_flow *flow, uint8_t dir,
+                           struct tcp_reasm_dir *d, struct tcp_reasm_seg *n)
+{
+    const struct tcp_reasm_input in = {n->mbuf, n->seq, n->offset, n->length};
+    deliver(w, flow, dir, &in, TCP_REASM_STREAM);
+    d->next_seq += n->length;
+    seg_remove(w, d, n);
+}
+
 static void drain(struct tcp_reasm_worker *w, struct dp_flow *flow, uint8_t dir,
                   struct tcp_reasm_dir *d)
 {
@@ -312,10 +321,7 @@ static void drain(struct tcp_reasm_worker *w, struct dp_flow *flow, uint8_t dir,
         if (n == NULL || n->seq != d->next_seq) {
             break;
         }
-        const struct tcp_reasm_input in = {n->mbuf, n->seq, n->offset, n->length};
-        deliver(w, flow, dir, &in, TCP_REASM_STREAM);
-        d->next_seq += n->length;
-        seg_remove(w, d, n);
+        deliver_cached(w, flow, dir, d, n);
     }
 }
 
@@ -359,16 +365,27 @@ static bool retain_right(struct tcp_reasm_worker *w, struct tcp_reasm_dir *d,
     return seg_insert(w, d, old->next, &original, seq - original.seq, old->seq + old->length - seq);
 }
 
-static bool queue_segment(struct tcp_reasm_worker *w, struct dp_flow *flow, uint8_t dir,
+static void deliver_slice(struct tcp_reasm_worker *w, struct dp_flow *flow, uint8_t dir,
+                          struct tcp_reasm_dir *d, const struct tcp_reasm_input *in,
+                          uint32_t offset, uint32_t length)
+{
+    const struct tcp_reasm_input chunk = {in->mbuf, in->seq + offset, in->offset + offset, length};
+    deliver(w, flow, dir, &chunk, TCP_REASM_STREAM);
+    d->next_seq += length;
+}
+
+static bool merge_segment(struct tcp_reasm_worker *w, struct dp_flow *flow, uint8_t dir,
                           struct tcp_reasm_dir *d, const struct tcp_reasm_input *in, uint32_t begin,
                           uint32_t end, uint32_t trim)
 {
+    const uint32_t base_seq = d->next_seq;
+    const bool contiguous = begin == 0U;
     struct tcp_reasm_seg *old = d->head;
     uint32_t cursor = begin;
     uint32_t covered = 0U;
     bool inconsistent = false;
     for (unsigned i = 0; i < TCP_REASM_MAX_SEGS_PER_DIR && old != NULL; ++i) {
-        const uint32_t left = old->seq - d->next_seq;
+        const uint32_t left = old->seq - base_seq;
         const uint32_t right = left + old->length;
         if (left >= end || cursor >= end) {
             break;
@@ -387,18 +404,28 @@ static bool queue_segment(struct tcp_reasm_worker *w, struct dp_flow *flow, uint
             inconsistent = true;
             ++w->stats.overlap_inconsistent;
             if (w->output.inconsistent != NULL) {
-                w->output.inconsistent(w->output.opaque, flow, dir, d->next_seq + a, b - a);
+                w->output.inconsistent(w->output.opaque, flow, dir, base_seq + a, b - a);
             }
         }
 
         if (!new_wins(w->config.policy, in, old)) {
+            if (contiguous) {
+                if (cursor < left) {
+                    deliver_slice(w, flow, dir, d, in, trim + cursor, left - cursor);
+                }
+                struct tcp_reasm_seg *next = old->next;
+                deliver_cached(w, flow, dir, d, old);
+                cursor = right;
+                old = next;
+                continue;
+            }
             if (cursor < left && !seg_insert(w, d, old, in, trim + cursor - begin, left - cursor)) {
                 return false;
             }
             cursor = b;
             old = old->next;
         } else if (left < cursor) {
-            if (right > end && !retain_right(w, d, old, d->next_seq + end)) {
+            if (right > end && !retain_right(w, d, old, base_seq + end)) {
                 return false;
             }
             old->length = cursor - left;
@@ -413,8 +440,12 @@ static bool queue_segment(struct tcp_reasm_worker *w, struct dp_flow *flow, uint
             old = next;
         }
     }
-    if (cursor < end && !seg_insert(w, d, old, in, trim + cursor - begin, end - cursor)) {
-        return false;
+    if (cursor < end) {
+        if (contiguous) {
+            deliver_slice(w, flow, dir, d, in, trim + cursor, end - cursor);
+        } else if (!seg_insert(w, d, old, in, trim + cursor - begin, end - cursor)) {
+            return false;
+        }
     }
     if (trim != 0U || (covered == in->length && !inconsistent)) {
         retransmit(w, flow, dir);
@@ -491,20 +522,18 @@ enum tcp_reasm_result tcp_reasm_push(struct tcp_reasm_worker *w, struct dp_flow 
         return TCP_REASM_INVALID;
     }
     if (begin == 0U && (d->head == NULL || end <= d->head->seq - d->next_seq)) {
-        const struct tcp_reasm_input chunk = {mbuf, in.seq + trim, offset + trim, length - trim};
         if (trim != 0U) {
             retransmit(w, flow, dir);
         }
         ++w->stats.in_order_fast;
-        deliver(w, flow, dir, &chunk, TCP_REASM_STREAM);
-        d->next_seq += chunk.length;
+        deliver_slice(w, flow, dir, d, &in, trim, length - trim);
         drain(w, flow, dir, d);
         return TCP_REASM_OK;
     }
     if (begin != 0U && flow->cl1.out_of_order[dir] < UINT16_MAX) {
         ++flow->cl1.out_of_order[dir];
     }
-    if (!queue_segment(w, flow, dir, d, &in, begin, end, trim)) {
+    if (!merge_segment(w, flow, dir, d, &in, begin, end, trim)) {
         clear(w, d);
         d->bypass = true;
         return bypass(w, flow, dir, &in);

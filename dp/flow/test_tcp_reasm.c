@@ -271,6 +271,43 @@ static void test_bypass_limits(void **state)
     }
 }
 
+static void test_gap_fill_with_full_seg_pool(void **state)
+{
+    (void)state;
+    const struct {
+        enum tcp_reasm_policy policy;
+        const char *cached;
+        const char *stream;
+        const char *continued;
+    } cases[] = {
+        {TCP_REASM_FIRST, "F", "ABCDEFG", "ABCDEFG!"},
+        {TCP_REASM_FIRST, "FHH", "ABCDEFHH", "ABCDEFHH!"},
+        {TCP_REASM_LAST, "FHH", "ABCxEyGH", "ABCxEyGH!"},
+    };
+    for (unsigned i = 0; i < RTE_DIM(cases); ++i) {
+        struct sink sink = {0};
+        struct dp_flow f = {0};
+        struct tcp_reasm_worker *w = worker(&sink, cases[i].policy, 2U, 1U, 0U);
+        assert_int_equal(push(w, &f, 0U, 100U, false, "A"), TCP_REASM_OK);
+        assert_int_equal(push(w, &f, 0U, 103U, false, "D"), TCP_REASM_OK);
+        assert_int_equal(push(w, &f, 0U, 105U, false, cases[i].cached), TCP_REASM_OK);
+        expect(&sink, TCP_REASM_STREAM, 0U, "A");
+
+        assert_int_equal(push(w, &f, 0U, 100U, false, "ABCxEyG"), TCP_REASM_OK);
+        expect(&sink, TCP_REASM_STREAM, 0U, cases[i].stream);
+        assert_int_equal(push(w, &f, 0U, 100U + (uint32_t)strlen(cases[i].stream), false, "!"),
+                         TCP_REASM_OK);
+        expect(&sink, TCP_REASM_STREAM, 0U, cases[i].continued);
+        expect(&sink, TCP_REASM_PACKET, 0U, "");
+        assert_int_equal(tcp_reasm_worker_stats(w)->seg_pool_exhausted, 0U);
+        assert_int_equal(tcp_reasm_worker_stats(w)->overlap, 1U);
+        assert_int_equal(f.cl1.retransmits[0], 1U);
+        assert_int_equal(sink.alerts, 1U);
+        assert_int_equal(sink.alert_seq, 103U);
+        close_flow(w, &f);
+    }
+}
+
 static void test_invalid(void **state)
 {
     (void)state;
@@ -385,10 +422,15 @@ int main(void)
         return 1;
     }
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_fast_duplex),      cmocka_unit_test(test_reorder_and_retransmit),
-        cmocka_unit_test(test_policies),         cmocka_unit_test(test_multi_overlap),
-        cmocka_unit_test(test_wrap_and_scatter), cmocka_unit_test(test_bypass_limits),
-        cmocka_unit_test(test_invalid),          cmocka_unit_test(test_stage),
+        cmocka_unit_test(test_fast_duplex),
+        cmocka_unit_test(test_reorder_and_retransmit),
+        cmocka_unit_test(test_policies),
+        cmocka_unit_test(test_multi_overlap),
+        cmocka_unit_test(test_wrap_and_scatter),
+        cmocka_unit_test(test_bypass_limits),
+        cmocka_unit_test(test_gap_fill_with_full_seg_pool),
+        cmocka_unit_test(test_invalid),
+        cmocka_unit_test(test_stage),
     };
     int result = cmocka_run_group_tests(tests, NULL, NULL);
     rte_mempool_free(pool);
