@@ -30,6 +30,8 @@
 
 ## 验证命令
 
+基于提交 `93cee2d`，鲲鹏 920 原生 `tools/ci_local.sh` 已通过：19 通过、5 跳过、0 失败。跳过项为 ClickHouse DDL（未安装 `clickhouse-local`）、aarch64 Meson configure（由原生构建覆盖）、话单完整性/out_seq（待 T28）、热路径性能基准（待 T71）和 Suricata 夜间对照。
+
 ```sh
 tools/ci_local.sh
 meson test -C build/native --print-errorlogs flow-table flow-table-10m flow-pcap-json

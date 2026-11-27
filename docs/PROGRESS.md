@@ -68,7 +68,7 @@
 - **任务/分片**：T22 第 1 部分（`feature/T22-part1`，基于 `origin/main` `b796f6b`）。按用户更新后的安排并行开发；开工时 T20 第 4 部分已在 main、T21 第 1 部分尚未合入。
 - **完成内容**：每 Worker NUMA 预分配流表，`rte_hash` 批查与预取、IPv4/IPv6 双向键与方向、分层时间轮、满表 LRU 淘汰、单源令牌桶，以及经 `flow_release()` 汇聚的关闭和 QSBR 回收。加入 cmocka 1000 万会话容量用例、PCAP 元数据回归、fuzzer 和微基准。
 - **未完成事项**：TCP 状态机及半开优先、RTT/重传/乱序、session_id、中间/最终话单归第 2 部分；当前主程序未装配会话阶段，待对接 T20/T21。
-- **验证**：x86 `tools/ci_local.sh` 为 20 通过、6 跳过、0 失败，含 ASan/UBSan 与 1000 万会话用例；使用鲲鹏 920 配置交叉编译 DPDK 24.11.3，QEMU aarch64 上 7 项 cmocka 用例全部通过（含 1000 万会话）。本会话环境没有连接鲲鹏实机，原生门禁待运行。
+- **验证**（基于 `93cee2d`）：x86 `tools/ci_local.sh` 为 20 通过、6 跳过、0 失败，含 ASan/UBSan 与 1000 万会话用例；鲲鹏 920 原生 `tools/ci_local.sh` 为 19 通过、5 跳过、0 失败。鲲鹏跳过项：未安装 `clickhouse-local`（ClickHouse DDL）、aarch64 Meson configure（由原生构建覆盖）、话单完整性/out_seq（待 T28）、热路径性能基准（待 T71）、Suricata 夜间对照。另用鲲鹏 920 配置交叉编译 DPDK 24.11.3，QEMU aarch64 上 7 项 cmocka 用例全部通过（含 1000 万会话）。
 - **接口变更申请**：[`T22-会话阶段接入.md`](interface-change/T22-会话阶段接入.md)，阶段上下文/定时器/停止顺序及可选 VLAN/VNI 键；未修改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：T22 第 2 部分（`feature/T22-part2`），提示词见 `docs/AI开发提示词.md` 的 T22 小节第 2 会话。
 
