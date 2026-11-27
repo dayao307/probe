@@ -836,7 +836,7 @@ static struct dp_flow *flow_create(struct flow_worker *w, const struct pkt_meta 
     w->nodes[id].tcp_flags = 0U;
     w->nodes[id].timeout_class = flow_timeout_class(key);
     lru_append(w, id);
-    wheel_insert(w, id, deadline(w, id));
+    wheel_insert(w, id, wheel_due(w, id));
     w->stats.active++;
     w->stats.created++;
     if (source != NULL) {

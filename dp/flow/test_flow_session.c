@@ -295,6 +295,40 @@ static void interim_records(void **state)
     }
 }
 
+static void first_udp_interim_deadline(void **state)
+{
+    struct capture c;
+    struct flow_worker *w = make_worker(&c, 8U, 1U, false);
+    struct pkt_meta first = {0};
+    struct pkt_meta later = {0};
+    struct pkt_meta *first_query[] = {&first};
+    struct pkt_meta *later_query[] = {&later};
+    struct flow_packet pkt = {.wire_len = 54U};
+
+    (void)state;
+    assert_non_null(w);
+    flow_test_meta(&first, 15U, SEC(1), false);
+    first.key.l4_proto = 17U;
+    first.port_id = 3U;
+    flow_worker_process_ex(w, first_query, &pkt, 1U);
+    assert_non_null(first.flow);
+    flow_test_meta(&later, 15U, SEC(2) + 1U, false);
+    later.key.l4_proto = 17U;
+    later.port_id = 3U;
+    flow_worker_process_ex(w, later_query, &pkt, 1U);
+    assert_non_null(later.flow);
+    assert_int_equal(c.count, 1U);
+    assert_int_equal(c.records[0].end_reason, FLOW_END_INTERIM);
+    assert_int_equal(c.records[0].is_final, 0U);
+    assert_int_equal(c.records[0].interim_seq, 1U);
+    assert_int_equal(c.records[0].end_tsc, SEC(1));
+    assert_int_equal(c.records[0].pkts[0], 1U);
+    flow_worker_flush(w);
+    assert_int_equal(c.count, 2U);
+    assert_int_equal(c.records[1].pkts[0], 2U);
+    assert_true(flow_worker_destroy(w));
+}
+
 static void sink_backpressure(void **state)
 {
     struct capture c;
@@ -532,6 +566,7 @@ int main(void)
         cmocka_unit_test(midstream_retrans_ooo),
         cmocka_unit_test(syn_timeout_and_half_open_eviction),
         cmocka_unit_test(interim_records),
+        cmocka_unit_test(first_udp_interim_deadline),
         cmocka_unit_test(sink_backpressure),
         cmocka_unit_test(session_ids_unique),
         cmocka_unit_test(session_id_zero_is_skipped),
