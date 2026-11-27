@@ -18,7 +18,7 @@
 | 7 | T22 | 待评审 | 第 1 部分：#10 | 1 | Worker 流表、双向键、老化、淘汰和限速；下一步 T22 第 2 部分 |
 | 8 | T23 | 待评审 | 第 1 部分：feature/T23-part1 | 1 | 第 1 部分已完成，等待评审合入；鲲鹏原生验证待补 |
 | 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
-| 10 | T25 | 第 1 部分已合入；第 2 部分待评审 | 第 1 部分：#14；第 2 部分：`feature/T25-part2` | 2 | 第 2 部分鲲鹏原生门禁待补；合入后启动 T28 第 1 部分 |
+| 10 | T25 | 已完成（第 2 部分待合入） | 第 1 部分：#14；第 2 部分：`feature/T25-part2` | 2 | x86 与鲲鹏原生门禁均 0 失败；合入后启动 T28 第 1 部分 |
 | 11 | T28 | 未开始 | — | 0 | |
 | 12 | T26 | 未开始 | — | 0 | |
 | 13 | T27 | 未开始 | — | 0 | |
@@ -67,8 +67,8 @@
 
 - **任务/分片**：T25 第 2 部分（`feature/T25-part2`，基于 `origin/main` `101ce13`）。
 - **完成内容**：通过 HTTP 向 T12 各话单表批量写入 RowBinary；Kafka 按交付回调、ClickHouse 按最终 HTTP 响应确认。两者共享可配置磁盘溢出队列，失败数据重启续传，容量不足先淘汰会话、再淘汰元数据，保护已缓存告警并按事件类型计数。新增 IPv4/IPv6 IPFIX/UDP 导出、T28 可注册的目的地插件接口与 cmocka、HTTP 模拟服务、Docker 集成测试。
-- **未完成事项**：鲲鹏原生门禁待补；通用 HTTP(S) 推送及 CEF/LEEF/Protobuf 输出未实装。统计指标/设备状态生产者和格式仍受 T11/T12 合同限制。T28 实现全局话单标识、话单文件 sink 及 SFTP/FTP 上传。
-- **验证**：x86 `tools/ci_local.sh` 为 22 通过、6 跳过、0 失败；单输出线程 1,593,467 条/秒（SPSC → JSON → 本地文件）。原生与 ASan/UBSan 构建均通过 Kafka/ClickHouse Docker 断连恢复、ClickHouse HTTP 模拟服务续传与 cmocka。鲲鹏 920 原生 `tools/ci_local.sh`：待补。
+- **未完成事项**：通用 HTTP(S) 推送及 CEF/LEEF/Protobuf 输出未实装。统计指标/设备状态生产者和格式仍受 T11/T12 合同限制。T28 实现全局话单标识、话单文件 sink 及 SFTP/FTP 上传。
+- **验证**（`de290d0`）：x86 `tools/ci_local.sh` 为 22 通过、6 跳过、0 失败；单输出线程 1,593,467 条/秒（627.56 ns/条，SPSC → JSON → 本地文件）。鲲鹏 920 原生（aarch64、openEuler）为 21 通过、5 跳过、0 失败（退出码 0）；同一微基准 893,571 条/秒（1119.11 ns/条）。鲲鹏跳过 ClickHouse DDL 执行（无 `clickhouse-local`）、aarch64 Meson configure（原生构建覆盖）、话单完整性/out_seq（T28）、热路径性能基准（T71）和 Suricata 夜间对照。Kafka/ClickHouse Docker 断连恢复仅在 x86 验证（原生与 ASan/UBSan）；鲲鹏无 Docker，ClickHouse 使用本地 HTTP 模拟服务测试。
 - **接口变更申请**：无新增；延续 `docs/interface-change/T25-统计与状态事件.md`。插件接口位于 `dp/output/output.h`，未修改冻结的 `dp/include/` 与 `schema/`。
 - **下一步**：T25 第 2 部分合入后启动 T28 第 1 部分（`feature/T28-part1`）；提示词位置：`docs/AI开发提示词.md`「T28 dp/xdr 话单框架」的「提示词（第 1 个会话）」。
 
