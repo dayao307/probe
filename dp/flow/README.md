@@ -118,14 +118,14 @@ TCP 序号及 SYN 占用一个序号依据 [RFC 9293 §3.4](https://www.rfc-edit
 - **入口**：`flow_worker_process_ex()` 接收 `struct flow_packet`（报文长度和主机序 seq/ack/window/flags）。阶段入口用 `flow_packet_from_mbuf()` 从 `inner_l4`（为 0 时用 `outer_l4`）有界读取 20 字节 TCP 头，跨段最多 16 段。旧接口 `flow_worker_process()` 保留，按无 TCP 信息处理。
 - **方向**：客户端是 TCP 主动方。首包为 SYN-ACK 时，发送方判为服务端；其余情况以首包发送方为客户端。话单五元组按客户端到服务端输出，up 表示客户端发出。
 - **TCP 状态机**：内部状态 NONE、SYN_SENT、SYN_RCVD、EST、MID、CLOSED。SYN 后进入 SYN_SENT，SYN-ACK 后进入 SYN_RCVD，客户端 ACK 后进入 EST；首包不是握手报文时进入 MID（中途接入）。双向 FIN 或任一 RST 进入 CLOSED。话单输出时映射为 `syn_only`、`half_open`、`established`、`midstream`、`closed`。SYN_SENT 和 SYN_RCVD 使用 `tcp_syn_timeout`（默认 30 s），CLOSED 使用 `tcp_close_timeout`（默认 5 s），两者都不超过 `tcp_timeout`。状态变化后重排时间轮。CLOSED 到期时，`end_reason` 为 `fin` 或 `rst`；其它到期为 `timeout`。
-- **RTT 与首包时延**：`rtt_server_us` 为 SYN 到 SYN-ACK 的时间，`rtt_client_us` 为 SYN-ACK 到客户端 ACK 的时间。`first_resp_ms` 为客户端首个载荷到服务端首个载荷的时间。时间以相对首包的微秒保存，用 32.32 定点乘法换算并在 `UINT32_MAX` 饱和，无除零和溢出。缺少相应报文时不输出这些字段。
+- **RTT 与首包时延**：`rtt_server_us` 为 SYN 到 SYN-ACK 的时间，`rtt_client_us` 为 SYN-ACK 到客户端 ACK 的时间。`first_resp_ms` 为客户端首个载荷到服务端首个载荷的时间，仅在客户端载荷先到时有效。时间以相对首包的 32 位回绕微秒保存；用商余数和 32.32 定点乘法换算，并用无符号模差处理回绕。
 - **重传/乱序/零窗口**：每方向保存下一期望序号和推进时刻。段尾超过前沿时推进前沿；整个段落在前沿之后时，若距前沿推进不足一个 RTT（RTT 未知时为 3 ms），计为乱序，否则计为重传。零窗口只在从非零变为 0 时计数。所有计数饱和。
 - **数据归属**：T23 拥有 `dp_flow.cl1`。T22 不写该区，TCP 跟踪和载荷计数放在模块私有的每会话 64 B `flow_ext` 和私有节点里，冻结布局不变。
 - **session_id**：每 Worker 一个 `dp_session_id_generator`，`instance_id`、`lcore_index`、`boot_tsc` 由参数传入，建表时生成。秒数取相对 `boot_tsc` 的单调最大值，时钟回退时不重复。本秒 22 位序号耗尽时借用下一秒，计 `session_id_borrowed`，不回绕。
 - **最终话单只输出一次**：`flow_release()` 是唯一释放出口。顺序为：确认未被本批绑定并且哈希项存在；向出口查询 `ready`；用 `dp_flow_try_release()` 或 `dp_flow_retire()` 以 CAS 提交关闭；生成并 `emit` 最终话单；最后删除索引并回收。CAS 只能成功一次，失败路径不输出，所以每个结束会话只有一条最终话单。出口未就绪时，老化和淘汰推迟释放并计 `sink_deferred`，会话下一秒重试。停机冲刷不能等待，此时计 `final_dropped`。`final_records + final_dropped` 等于结束会话数。
 - **中间话单**：时间轮截止时间取 `min(老化截止, 首包秒 + (interim_seq+1) × interim_interval)`。中间话单不关闭会话，`interim_seq` 递增，`end_reason=interim`，`is_final=false`。最终话单的 `interim_seq` 为最后一个中间序号加 1，`is_final=true`。周期默认 300 s，`FLOW_INTERIM_DISABLED` 表示关闭。`interim_delta=true` 时，包数、字节数和载荷字节输出本周期增量（`counter_mode=delta`），默认输出累计值。出口未就绪时跳过本次中间话单并计 `interim_dropped`。
 - **满表半开优先**：淘汰时，先在 LRU 前 32 个候选中找 SYN_SENT/SYN_RCVD 会话，找不到再按原 LRU 淘汰。`end_reason=flow_full`，并计 `half_open_evicted`。
-- **话单编码**：`flow_record_encode()` 将 `struct flow_session_record` 编为 `DP_EVENT_SESSION` 事件（32 B 头加 TLV），字段 ID 为 `DP_XDR_SESSION_FIELD_*`。整数小端；枚举按 schema 值序号编为 u8；IP 保持网络序原字节；端口为数值；`ts`、`start_ts`、`end_ts` 为 TSC，由输出线程换算墙钟纳秒。只有 TCP 会话输出 TCP 字段；`txn_count`/`alert_count`/应用信息只出现在最终话单。`record_id`、`community_id`、`l7_proto` 字符串、设备和地理信息由 T28/T25 补齐。
+- **话单编码**：`flow_record_encode()` 将 `struct flow_session_record` 编为 `DP_EVENT_SESSION` 事件（32 B 头加 TLV），字段 ID 为 `DP_XDR_SESSION_FIELD_*`。整数小端；枚举按 schema 值输出 UTF-8 字符串；IP 保持网络序原字节；端口为数值；`session_id` 从事件头补齐。调用方传入 `struct flow_clock` 锚点（`tsc0`、对应墙钟 `ns0`、频率 `hz`），编码器将 `ts`、`start_ts`、`end_ts` 转为墙钟纳秒。只有 TCP 会话输出 TCP 字段；`txn_count`/`alert_count`/应用信息只出现在最终话单。`record_id`、`community_id`、`l7_proto` 字符串、设备和地理信息由 T28/T25 补齐。
 
 ## 需求对照与进度
 

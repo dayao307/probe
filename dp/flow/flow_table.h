@@ -77,6 +77,14 @@ struct flow_session_record {
     uint8_t rtt_valid; /* 位 0 客户端、位 1 服务端 RTT 有效 / bit0 client, bit1 server */
 };
 
+/* TSC 与墙钟纳秒的锚点，由 sink owner 提供。 / TSC-to-wall-nanosecond anchor supplied by the sink
+ * owner. */
+struct flow_clock {
+    uint64_t tsc0;
+    uint64_t ns0;
+    uint64_t hz;
+};
+
 /* 话单出口：ready 为空表示总可接收；ready 返回 true 后紧接的 emit 必须成功。
  * Record sink: NULL ready means always ready; emit right after a true ready must succeed. */
 struct flow_record_sink {
@@ -165,8 +173,8 @@ bool flow_packet_from_mbuf(const struct rte_mbuf *mbuf, const struct pkt_meta *m
 
 /* 编码为 DP_EVENT_SESSION 事件（头 + TLV），返回写入字节，失败返回 0。
  * Encode as a DP_EVENT_SESSION event (header + TLVs); returns bytes written or 0. */
-size_t flow_record_encode(const struct flow_session_record *record, uint16_t lcore_id,
-                          uint8_t *output, size_t capacity);
+size_t flow_record_encode(const struct flow_session_record *record, const struct flow_clock *clock,
+                          uint16_t lcore_id, uint8_t *output, size_t capacity);
 
 /* 阶段 ctx->user_data 指向所属 flow_worker。 / Stage context holds its owner flow_worker. */
 extern const struct dp_stage flow_table_stage;

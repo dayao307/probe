@@ -59,14 +59,16 @@ flow_test = executable(
   link_with: flow_lib,
 )
 test('flow-table', flow_test, timeout: 60)
-flow_session_test = executable(
-  'test-flow-session',
-  'test_flow_session.c',
-  include_directories: flow_inc,
-  dependencies: [dpdk_dep, cmocka_dep],
-  link_with: flow_lib,
-)
-test('flow-session', flow_session_test, timeout: 60)
+if not cross_configure_only
+  flow_session_test = executable(
+    'test-flow-session',
+    'test_flow_session.c',
+    include_directories: flow_inc,
+    dependencies: [dpdk_dep, cmocka_dep, output_dep],
+    link_with: flow_lib,
+  )
+  test('flow-session', flow_session_test, timeout: 60)
+endif
 test('flow-table-10m', flow_test, args: ['--capacity'], timeout: 600, is_parallel: false)
 
 flow_pcap = executable(

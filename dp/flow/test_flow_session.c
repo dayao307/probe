@@ -9,6 +9,7 @@
 
 #include "event.h"
 #include "gen/xdr_fields.h"
+#include "output.h"
 #include "test_support.h"
 
 #define HZ UINT64_C(1000000)
@@ -333,12 +334,14 @@ static void encode_fields(void **state)
                                     .alert_count = 1U,
                                     .ingress_port = 5U,
                                     .tcp_flags = 0x12U,
-                                    .end_reason = FLOW_END_TIMEOUT,
-                                    .tcp_state = FLOW_TCP_HALF_OPEN,
+                                    .end_reason = FLOW_END_FIN,
+                                    .tcp_state = FLOW_TCP_ESTABLISHED,
                                     .is_final = 1U,
                                     .rtt_valid = 2U};
+    const struct flow_clock clock = {.tsc0 = 10U, .ns0 = UINT64_C(1000000000), .hz = HZ};
     uint8_t buf[1024];
     struct dp_event_header h;
+    struct dp_output_json json;
     struct dp_event_tlv tlvs[64];
     size_t n = 0U;
     size_t len;
@@ -347,14 +350,13 @@ static void encode_fields(void **state)
         uint64_t value;
         uint16_t length;
     } expect[] = {
-        {DP_XDR_SESSION_FIELD_SESSION_ID, 0x1122334455667788ULL, 8U},
-        {DP_XDR_SESSION_FIELD_RECORD_TYPE, 0U, 1U},
         {DP_XDR_SESSION_FIELD_INGRESS_PORT, 5U, 2U},
         {DP_XDR_SESSION_FIELD_SRC_PORT, 1234U, 2U},
         {DP_XDR_SESSION_FIELD_DST_PORT, 80U, 2U},
         {DP_XDR_SESSION_FIELD_PROTO, 6U, 1U},
-        {DP_XDR_SESSION_FIELD_START_TS, 10U, 8U},
-        {DP_XDR_SESSION_FIELD_END_TS, 20U, 8U},
+        {DP_XDR_SESSION_FIELD_TS, UINT64_C(1000010000), 8U},
+        {DP_XDR_SESSION_FIELD_START_TS, UINT64_C(1000000000), 8U},
+        {DP_XDR_SESSION_FIELD_END_TS, UINT64_C(1000010000), 8U},
         {DP_XDR_SESSION_FIELD_DURATION_MS, 7U, 8U},
         {DP_XDR_SESSION_FIELD_UP_PKTS, 1U, 8U},
         {DP_XDR_SESSION_FIELD_DOWN_PKTS, 2U, 8U},
@@ -366,11 +368,8 @@ static void encode_fields(void **state)
         {DP_XDR_SESSION_FIELD_RETRANS_PKTS, 11U, 4U},
         {DP_XDR_SESSION_FIELD_OOO_PKTS, 12U, 4U},
         {DP_XDR_SESSION_FIELD_RTT_SERVER_US, 9U, 8U},
-        {DP_XDR_SESSION_FIELD_END_REASON, FLOW_END_TIMEOUT, 1U},
         {DP_XDR_SESSION_FIELD_INTERIM_SEQ, 2U, 4U},
         {DP_XDR_SESSION_FIELD_IS_FINAL, 1U, 1U},
-        {DP_XDR_SESSION_FIELD_COUNTER_MODE, 0U, 1U},
-        {DP_XDR_SESSION_FIELD_TCP_STATE, FLOW_TCP_HALF_OPEN, 1U},
         {DP_XDR_SESSION_FIELD_ZERO_WIN_CNT, 13U, 4U},
         {DP_XDR_SESSION_FIELD_TXN_COUNT, 4U, 4U},
         {DP_XDR_SESSION_FIELD_ALERT_COUNT, 1U, 4U},
@@ -381,12 +380,15 @@ static void encode_fields(void **state)
     r.key.address.ipv4.src = rte_cpu_to_be_32(0x0a000001U);
     r.key.src_port = rte_cpu_to_be_16(1234U);
     r.key.dst_port = rte_cpu_to_be_16(80U);
-    len = flow_record_encode(&r, 4U, buf, sizeof(buf));
+    len = flow_record_encode(&r, &clock, 4U, buf, sizeof(buf));
     assert_true(len > DP_EVENT_HEADER_SIZE);
     assert_int_equal(dp_event_header_decode(buf, len, &h), DP_EVENT_OK);
     assert_int_equal(h.type, DP_EVENT_SESSION);
     assert_int_equal(h.lcore_id, 4U);
     assert_int_equal(h.session_id, r.session_id);
+    assert_int_equal(flow_record_encode(&r, NULL, 4U, buf, sizeof(buf)), 0U);
+    assert_int_equal(flow_record_encode(&r, &(struct flow_clock){.tsc0 = 1U}, 4U, buf, sizeof(buf)),
+                     0U);
     assert_int_equal(dp_event_tlvs_decode(buf + DP_EVENT_HEADER_SIZE, len - DP_EVENT_HEADER_SIZE,
                                           tlvs, RTE_DIM(tlvs), &n),
                      DP_EVENT_OK);
@@ -397,15 +399,42 @@ static void encode_fields(void **state)
         assert_int_equal(t->length, expect[i].length);
         assert_int_equal(le(t), expect[i].value);
     }
+    assert_null(find(tlvs, n, DP_XDR_SESSION_FIELD_SESSION_ID));
+    assert_non_null(find(tlvs, n, DP_XDR_SESSION_FIELD_RECORD_TYPE));
+    assert_memory_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_RECORD_TYPE)->value, "session",
+                        sizeof("session") - 1U);
+    assert_int_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_RECORD_TYPE)->length, strlen("session"));
+    assert_non_null(find(tlvs, n, DP_XDR_SESSION_FIELD_END_REASON));
+    assert_memory_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_END_REASON)->value, "fin",
+                        sizeof("fin") - 1U);
+    assert_int_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_END_REASON)->length, strlen("fin"));
+    assert_non_null(find(tlvs, n, DP_XDR_SESSION_FIELD_COUNTER_MODE));
+    assert_memory_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_COUNTER_MODE)->value, "cumulative",
+                        sizeof("cumulative") - 1U);
+    assert_int_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_COUNTER_MODE)->length,
+                     strlen("cumulative"));
+    assert_non_null(find(tlvs, n, DP_XDR_SESSION_FIELD_TCP_STATE));
+    assert_memory_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_TCP_STATE)->value, "established",
+                        sizeof("established") - 1U);
+    assert_int_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_TCP_STATE)->length, strlen("established"));
     assert_memory_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_SRC_IP)->value, "\x0a\x00\x00\x01", 4U);
     assert_memory_equal(find(tlvs, n, DP_XDR_SESSION_FIELD_SCHEMA_VERSION)->value,
                         DP_XDR_SCHEMA_VERSION, sizeof(DP_XDR_SCHEMA_VERSION) - 1U);
     assert_null(find(tlvs, n, DP_XDR_SESSION_FIELD_RTT_CLIENT_US));
     assert_null(find(tlvs, n, DP_XDR_SESSION_FIELD_FIRST_RESP_MS));
-    assert_int_equal(flow_record_encode(&r, 4U, buf, 40U), 0U);
+    assert_true(dp_output_serialize(buf, len, &json));
+    assert_int_equal(json.ts_ns, UINT64_C(1000010000));
+    assert_non_null(strstr(json.data, "\"record_type\":\"session\""));
+    assert_non_null(strstr(json.data, "\"end_reason\":\"fin\""));
+    assert_non_null(strstr(json.data, "\"tcp_state\":\"established\""));
+    assert_non_null(strstr(json.data, "\"counter_mode\":\"cumulative\""));
+    assert_non_null(strstr(json.data, "\"session_id\":\"1122334455667788\""));
+    assert_non_null(strstr(json.data, "\"ts\":1000010000"));
+    dp_output_json_clear(&json);
+    assert_int_equal(flow_record_encode(&r, &clock, 4U, buf, 40U), 0U);
     r.tcp_state = FLOW_TCP_NONE;
     r.is_final = 0U;
-    len = flow_record_encode(&r, 4U, buf, sizeof(buf));
+    len = flow_record_encode(&r, &clock, 4U, buf, sizeof(buf));
     assert_int_equal(dp_event_tlvs_decode(buf + DP_EVENT_HEADER_SIZE, len - DP_EVENT_HEADER_SIZE,
                                           tlvs, RTE_DIM(tlvs), &n),
                      DP_EVENT_OK);

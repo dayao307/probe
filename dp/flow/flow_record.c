@@ -13,6 +13,16 @@
 #define RECORD_MAX_TLVS 40U
 #define RECORD_VALUE_BYTES 512U
 #define TCP_READ_MAX_SEGS 16U
+#define NS_PER_SECOND UINT64_C(1000000000)
+
+static const char *const record_types[DP_EVENT_STAT + 1U] = {
+    [DP_EVENT_SESSION] = "session",
+};
+static const char *const end_reasons[] = {"fin",       "rst",      "timeout",
+                                          "flow_full", "shutdown", "interim"};
+static const char *const counter_modes[] = {"cumulative", "delta"};
+static const char *const tcp_states[] = {"established", "half_open", "syn_only", "closed",
+                                         "midstream"};
 
 static bool tcp_bytes(const struct rte_mbuf *m, uint32_t offset, uint8_t out[20])
 {
@@ -94,26 +104,66 @@ static void put_uint(struct record_writer *w, uint16_t field, uint64_t value, ui
     put(w, field, le, length);
 }
 
-size_t flow_record_encode(const struct flow_session_record *r, uint16_t lcore_id, uint8_t *output,
-                          size_t capacity)
+static bool put_enum(struct record_writer *w, uint16_t field, uint64_t value,
+                     const char *const *values, size_t count)
+{
+    if (value >= count || values[value] == NULL) {
+        return false;
+    }
+    size_t length = strlen(values[value]);
+    if (length > UINT16_MAX) {
+        return false;
+    }
+    put(w, field, values[value], (uint16_t)length);
+    return true;
+}
+
+static uint64_t tsc_to_ns(uint64_t tsc, const struct flow_clock *clock)
+{
+    const uint64_t delta = tsc > clock->tsc0 ? tsc - clock->tsc0 : 0U;
+    const uint64_t seconds = delta / clock->hz;
+    const uint64_t remainder = delta % clock->hz;
+    const uint64_t fractional_ns = (uint64_t)(((__uint128_t)remainder * NS_PER_SECOND) / clock->hz);
+
+    if (seconds > (UINT64_MAX - clock->ns0) / NS_PER_SECOND) {
+        return UINT64_MAX;
+    }
+    const uint64_t base_ns = clock->ns0 + seconds * NS_PER_SECOND;
+    return fractional_ns > UINT64_MAX - base_ns ? UINT64_MAX : base_ns + fractional_ns;
+}
+
+size_t flow_record_encode(const struct flow_session_record *r, const struct flow_clock *clock,
+                          uint16_t lcore_id, uint8_t *output, size_t capacity)
 {
     struct record_writer w = {0};
     struct dp_event_header header = {0};
     size_t written = 0U;
+    uint64_t start_ns;
+    uint64_t end_ns;
     bool tcp;
 
-    if (r == NULL || output == NULL || capacity < DP_EVENT_HEADER_SIZE) {
+    if (r == NULL || clock == NULL || clock->hz == 0U || output == NULL ||
+        capacity < DP_EVENT_HEADER_SIZE) {
         return 0U;
     }
+    if (r->end_reason >= RTE_DIM(end_reasons) || r->counter_delta > 1U ||
+        r->tcp_state > FLOW_TCP_NONE) {
+        return 0U;
+    }
+    start_ns = tsc_to_ns(r->start_tsc, clock);
+    end_ns = tsc_to_ns(r->end_tsc, clock);
     tcp = r->tcp_state != FLOW_TCP_NONE;
-    /* 整数按小端；IP 为网络序原字节；ts 字段为 TSC，由输出线程换算墙钟。
-     * Integers are little-endian; IPs keep network order; ts fields carry TSC. */
+    /* 整数按小端；枚举为 schema 文本；时间转换为墙钟纳秒。
+     * Integers are little-endian; enums use schema strings; timestamps are wall-clock nanoseconds.
+     */
     put_uint(&w, DP_XDR_SESSION_FIELD_INGRESS_PORT, r->ingress_port, 2U);
-    put_uint(&w, DP_XDR_SESSION_FIELD_SESSION_ID, r->session_id, 8U);
-    put_uint(&w, DP_XDR_SESSION_FIELD_RECORD_TYPE, 0U, 1U);
+    if (!put_enum(&w, DP_XDR_SESSION_FIELD_RECORD_TYPE, DP_EVENT_SESSION, record_types,
+                  RTE_DIM(record_types))) {
+        return 0U;
+    }
     put(&w, DP_XDR_SESSION_FIELD_SCHEMA_VERSION, DP_XDR_SCHEMA_VERSION,
         (uint16_t)(sizeof(DP_XDR_SCHEMA_VERSION) - 1U));
-    put_uint(&w, DP_XDR_SESSION_FIELD_TS, r->end_tsc, 8U);
+    put_uint(&w, DP_XDR_SESSION_FIELD_TS, end_ns, 8U);
     if (r->key.ip_version == 4U) {
         put(&w, DP_XDR_SESSION_FIELD_SRC_IP, &r->key.address.ipv4.src, 4U);
         put(&w, DP_XDR_SESSION_FIELD_DST_IP, &r->key.address.ipv4.dst, 4U);
@@ -124,8 +174,8 @@ size_t flow_record_encode(const struct flow_session_record *r, uint16_t lcore_id
     put_uint(&w, DP_XDR_SESSION_FIELD_SRC_PORT, rte_be_to_cpu_16(r->key.src_port), 2U);
     put_uint(&w, DP_XDR_SESSION_FIELD_DST_PORT, rte_be_to_cpu_16(r->key.dst_port), 2U);
     put_uint(&w, DP_XDR_SESSION_FIELD_PROTO, r->key.l4_proto, 1U);
-    put_uint(&w, DP_XDR_SESSION_FIELD_START_TS, r->start_tsc, 8U);
-    put_uint(&w, DP_XDR_SESSION_FIELD_END_TS, r->end_tsc, 8U);
+    put_uint(&w, DP_XDR_SESSION_FIELD_START_TS, start_ns, 8U);
+    put_uint(&w, DP_XDR_SESSION_FIELD_END_TS, end_ns, 8U);
     put_uint(&w, DP_XDR_SESSION_FIELD_DURATION_MS, r->duration_ms, 8U);
     put_uint(&w, DP_XDR_SESSION_FIELD_UP_PKTS, r->pkts[0], 8U);
     put_uint(&w, DP_XDR_SESSION_FIELD_DOWN_PKTS, r->pkts[1], 8U);
@@ -144,12 +194,21 @@ size_t flow_record_encode(const struct flow_session_record *r, uint16_t lcore_id
     if ((r->rtt_valid & 2U) != 0U) {
         put_uint(&w, DP_XDR_SESSION_FIELD_RTT_SERVER_US, r->rtt_server_us, 8U);
     }
-    put_uint(&w, DP_XDR_SESSION_FIELD_END_REASON, r->end_reason, 1U);
+    if (!put_enum(&w, DP_XDR_SESSION_FIELD_END_REASON, r->end_reason, end_reasons,
+                  RTE_DIM(end_reasons))) {
+        return 0U;
+    }
     put_uint(&w, DP_XDR_SESSION_FIELD_INTERIM_SEQ, r->interim_seq, 4U);
     put_uint(&w, DP_XDR_SESSION_FIELD_IS_FINAL, r->is_final != 0U, 1U);
-    put_uint(&w, DP_XDR_SESSION_FIELD_COUNTER_MODE, r->counter_delta != 0U, 1U);
+    if (!put_enum(&w, DP_XDR_SESSION_FIELD_COUNTER_MODE, r->counter_delta, counter_modes,
+                  RTE_DIM(counter_modes))) {
+        return 0U;
+    }
     if (tcp) {
-        put_uint(&w, DP_XDR_SESSION_FIELD_TCP_STATE, r->tcp_state, 1U);
+        if (!put_enum(&w, DP_XDR_SESSION_FIELD_TCP_STATE, r->tcp_state, tcp_states,
+                      RTE_DIM(tcp_states))) {
+            return 0U;
+        }
         put_uint(&w, DP_XDR_SESSION_FIELD_ZERO_WIN_CNT, r->zero_win_cnt, 4U);
     }
     if (r->first_resp_valid != 0U) {
