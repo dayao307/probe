@@ -95,11 +95,14 @@ static void test_spool(void **state)
     assert_non_null(second);
     output_spool_pin(second, true);
     assert_true(output_spool_put(spool, replay, "3"));
-    assert_true(output_spool_put(spool, alert, "d"));
+    struct output_spool_entry *third = output_spool_next_unpinned(spool, OUTPUT_DEST_KAFKA);
+    assert_non_null(third);
+    output_spool_pin(third, true);
+    assert_false(output_spool_put(spool, alert, "d"));
     assert_null(output_spool_next_unpinned(spool, OUTPUT_DEST_KAFKA));
     assert_true(output_spool_ack(spool, first));
     assert_true(output_spool_ack(spool, second));
-    assert_true(output_spool_ack(spool, output_spool_next(spool, OUTPUT_DEST_KAFKA)));
+    assert_true(output_spool_ack(spool, third));
     output_spool_close(spool);
     char lock[sizeof(path) + 6U];
     (void)snprintf(lock, sizeof(lock), "%s/.lock", path);
