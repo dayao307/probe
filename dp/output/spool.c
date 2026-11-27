@@ -297,11 +297,34 @@ static bool evict(struct output_spool *spool, unsigned incoming_priority)
     return false;
 }
 
+static bool can_evict(const struct output_spool *spool, unsigned incoming_priority, uint64_t needed)
+{
+    for (unsigned p = 0; p <= incoming_priority && p < SPOOL_PRIORITIES - 1U; p++) {
+        for (unsigned d = 0; d < OUTPUT_DEST_COUNT; d++) {
+            const struct output_spool_entry *entry = spool->lists[d][p].head;
+            for (; entry != NULL; entry = entry->next) {
+                const uint64_t bytes = disk_bytes(entry->record.length);
+                if (!entry->pinned) {
+                    if (bytes >= needed) {
+                        return true;
+                    }
+                    needed -= bytes;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool output_spool_put(struct output_spool *spool, struct output_spool_record record,
                       const void *data)
 {
     const uint64_t bytes = disk_bytes(record.length);
     if (!valid(record) || bytes > spool->limit) {
+        goto drop;
+    }
+    if (spool->used > spool->limit - bytes &&
+        !can_evict(spool, priority(record.type), spool->used - (spool->limit - bytes))) {
         goto drop;
     }
     while (spool->used > spool->limit - bytes) {
