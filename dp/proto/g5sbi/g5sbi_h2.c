@@ -141,6 +141,7 @@ struct h2_stream_state {
     uint8_t header_block[H2_MAX_HEADER_BLOCK];
     size_t header_block_len;
     bool continuation;
+    bool end_stream;
 };
 
 struct g5sbi_h2_parser {
@@ -610,6 +611,9 @@ static int process_headers(struct g5sbi_h2_parser *parser, uint8_t direction, ui
     stream->header_block_len = 0U;
     stream->continuation = false;
     if ((flags & H2_FLAG_END_STREAM) != 0U) {
+        stream->end_stream = true;
+    }
+    if (stream->end_stream) {
         emit_message(parser, stream, direction, callback, user);
     }
     return 0;
@@ -672,6 +676,9 @@ static int process_frame(struct g5sbi_h2_parser *parser, uint8_t direction,
             apply_headers(stream, direction, &capture);
             stream->header_block_len = 0U;
             stream->continuation = false;
+            if (stream->end_stream) {
+                emit_message(parser, stream, direction, callback, user);
+            }
         }
         return 0;
     }
