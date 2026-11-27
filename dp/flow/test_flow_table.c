@@ -214,6 +214,42 @@ static void burst_crosses_deadline(void **state)
     teardown(worker);
 }
 
+static void full_burst_ages_before_eviction(void **state)
+{
+    struct flow_worker_params params = flow_test_params(3U);
+    struct flow_worker *worker = flow_worker_create("flow-full-burst", &params);
+    struct pkt_meta tcp = {0};
+    struct pkt_meta udp = {0};
+    struct pkt_meta early = {0};
+    struct pkt_meta fresh = {0};
+    struct pkt_meta *metas[] = {&early, &fresh};
+    const uint32_t lengths[] = {64U, 64U};
+    struct dp_flow *active;
+
+    (void)state;
+    assert_non_null(worker);
+    flow_test_meta(&tcp, 1U, 100U, false);
+    active = send_meta(worker, &tcp);
+    assert_non_null(active);
+    flow_test_meta(&udp, 2U, 101U, false);
+    udp.key.l4_proto = 17U;
+    assert_non_null(send_meta(worker, &udp));
+    flow_test_meta(&early, 3U, 101U, false);
+    assert_non_null(send_meta(worker, &early));
+
+    early.timestamp_tsc = 102U;
+    flow_test_meta(&fresh, 4U, 104U, false);
+    flow_worker_process(worker, metas, lengths, 2U);
+    assert_non_null(early.flow);
+    assert_non_null(fresh.flow);
+    assert_int_equal(flow_worker_stats(worker)->expired, 1U);
+    assert_int_equal(flow_worker_stats(worker)->evicted, 0U);
+    tcp.timestamp_tsc = 104U;
+    assert_ptr_equal(send_meta(worker, &tcp), active);
+    assert_int_equal(active->cl0.first_tsc, 100U);
+    teardown(worker);
+}
+
 static void rate_limit(void **state)
 {
     struct flow_worker_params params = flow_test_params(16U);
@@ -368,10 +404,15 @@ static void ten_million(void **state)
 int main(int argc, char **argv)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(normalize),      cmocka_unit_test(burst_eviction),
-        cmocka_unit_test(aging),          cmocka_unit_test(expired_hash_hit),
-        cmocka_unit_test(rate_limit),     cmocka_unit_test(deallocated_after_qsbr),
-        cmocka_unit_test(stage_contract), cmocka_unit_test(burst_crosses_deadline),
+        cmocka_unit_test(normalize),
+        cmocka_unit_test(burst_eviction),
+        cmocka_unit_test(aging),
+        cmocka_unit_test(expired_hash_hit),
+        cmocka_unit_test(rate_limit),
+        cmocka_unit_test(deallocated_after_qsbr),
+        cmocka_unit_test(stage_contract),
+        cmocka_unit_test(burst_crosses_deadline),
+        cmocka_unit_test(full_burst_ages_before_eviction),
     };
     const struct CMUnitTest capacity[] = {cmocka_unit_test(ten_million)};
     bool large = argc == 2 && strcmp(argv[1], "--capacity") == 0;

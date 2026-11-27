@@ -336,26 +336,21 @@ static bool flow_release(struct flow_worker *w, uint32_t id, enum close_reason r
     return true;
 }
 
-void flow_worker_tick(struct flow_worker *w, uint64_t now_tsc, uint32_t budget)
+static uint32_t wheel_advance(struct flow_worker *w, uint64_t target, uint32_t budget)
 {
-    if (w == NULL) {
-        return;
-    }
-    w->now = RTE_MAX(w->now, now_tsc / w->hz);
-    if (w->reclaim != NULL) {
-        (void)dp_reclaim_poll(w->reclaim, budget);
-    }
-    for (uint32_t work = 0U; work < budget; work++) {
+    uint32_t work = 0U;
+
+    for (; work < budget && w->cursor <= target; work++) {
         uint16_t bucket;
         uint32_t id;
 
         if (w->stats.active == 0U) {
-            w->cursor = w->now;
+            w->cursor = target;
             w->phase = WHEEL_IDLE;
             break;
         }
         if (w->phase == WHEEL_IDLE) {
-            if (w->cursor == w->now) {
+            if (w->cursor == target) {
                 break;
             }
             w->cursor++;
@@ -375,6 +370,19 @@ void flow_worker_tick(struct flow_worker *w, uint64_t now_tsc, uint32_t budget)
             }
         }
     }
+    return work;
+}
+
+void flow_worker_tick(struct flow_worker *w, uint64_t now_tsc, uint32_t budget)
+{
+    if (w == NULL) {
+        return;
+    }
+    w->now = RTE_MAX(w->now, now_tsc / w->hz);
+    if (w->reclaim != NULL) {
+        (void)dp_reclaim_poll(w->reclaim, budget);
+    }
+    (void)wheel_advance(w, w->now, budget);
 }
 
 void flow_worker_flush(struct flow_worker *w)
@@ -456,7 +464,8 @@ static bool evict_oldest(struct flow_worker *w)
 }
 
 static struct dp_flow *flow_create(struct flow_worker *w, const struct pkt_meta *meta,
-                                   const struct pkt_flow_key *key, hash_sig_t hash, uint8_t dir)
+                                   const struct pkt_flow_key *key, hash_sig_t hash, uint8_t dir,
+                                   uint32_t *aging_budget)
 {
     struct source_limit *source = NULL;
     struct dp_flow *flow;
@@ -471,7 +480,10 @@ static struct dp_flow *flow_create(struct flow_worker *w, const struct pkt_meta 
         }
     }
     if (w->free_head == FLOW_NONE && w->stats.retired == 0U) {
-        (void)evict_oldest(w);
+        *aging_budget -= wheel_advance(w, meta->timestamp_tsc / w->hz, *aging_budget);
+        if (w->free_head == FLOW_NONE && w->stats.retired == 0U) {
+            (void)evict_oldest(w);
+        }
     }
     if (w->free_head == FLOW_NONE) {
         w->stats.not_created_full++;
@@ -560,6 +572,7 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
     uint64_t hits = 0U;
     uint64_t earliest_tsc = UINT64_MAX;
     uint64_t latest_tsc = 0U;
+    uint32_t aging_budget = PACKET_TICK_BUDGET;
     uint16_t n = 0U;
 
     if (w == NULL || metas == NULL || lengths == NULL || count > DP_MAX_BURST) {
@@ -620,7 +633,7 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
             flow = NULL;
         }
         if (flow == NULL) {
-            flow = flow_create(w, metas[pos], &keys[i], hashes[i], dirs[i]);
+            flow = flow_create(w, metas[pos], &keys[i], hashes[i], dirs[i], &aging_budget);
         }
         if (flow != NULL) {
             flow_touch(w, flow, metas[pos], lengths[pos], dirs[i]);
