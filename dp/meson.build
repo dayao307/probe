@@ -81,7 +81,6 @@ probe_dp = executable(
 )
 
 subdir('decode')
-subdir('flow')
 
 if mpm_dep.found() and not cross_configure_only
   executable(
@@ -95,3 +94,5 @@ if mpm_dep.found() and not cross_configure_only
     install: false,
   )
 endif
+
+subdir('flow')
