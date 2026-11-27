@@ -464,6 +464,7 @@ static struct dp_flow *flow_create(struct flow_worker *w, const struct pkt_meta 
     int32_t position;
 
     if (w->sources != NULL) {
+        w->now = RTE_MAX(w->now, meta->timestamp_tsc / w->hz);
         source = source_allow(w, &meta->key);
         if (source == NULL) {
             return NULL;
@@ -557,7 +558,8 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
     uint8_t dirs[DP_MAX_BURST];
     uint16_t indices[DP_MAX_BURST];
     uint64_t hits = 0U;
-    uint64_t now = 0U;
+    uint64_t earliest_tsc = UINT64_MAX;
+    uint64_t latest_tsc = 0U;
     uint16_t n = 0U;
 
     if (w == NULL || metas == NULL || lengths == NULL || count > DP_MAX_BURST) {
@@ -575,13 +577,14 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
             w->stats.invalid_key++;
             continue;
         }
-        now = RTE_MAX(now, meta->timestamp_tsc);
+        earliest_tsc = RTE_MIN(earliest_tsc, meta->timestamp_tsc);
+        latest_tsc = RTE_MAX(latest_tsc, meta->timestamp_tsc);
         lookup[n] = &keys[n];
         indices[n] = i;
         hashes[n] = rte_hash_hash(w->table, lookup[n]);
         n++;
     }
-    flow_worker_tick(w, now, PACKET_TICK_BUDGET);
+    flow_worker_tick(w, n == 0U ? 0U : earliest_tsc, PACKET_TICK_BUDGET);
     if (n == 0U) {
         return;
     }
@@ -630,6 +633,9 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
             w->nodes[flow - w->flows].pinned = false;
             w->nodes[flow - w->flows].bound = false;
         }
+    }
+    if (latest_tsc > earliest_tsc) {
+        w->now = RTE_MAX(w->now, latest_tsc / w->hz);
     }
 }
 

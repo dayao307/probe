@@ -174,6 +174,46 @@ static void expired_hash_hit(void **state)
     teardown(worker);
 }
 
+static void burst_crosses_deadline(void **state)
+{
+    struct flow_worker_params params = flow_test_params(4U);
+    struct flow_worker *worker = flow_worker_create("flow-cross-deadline", &params);
+    struct pkt_meta a = {0};
+    struct pkt_meta b = {0};
+    struct pkt_meta *metas[] = {&a, &b};
+    const uint32_t lengths[] = {64U, 64U};
+    struct dp_flow *original;
+
+    (void)state;
+    assert_non_null(worker);
+    flow_test_meta(&a, 1U, 100U, false);
+    flow_test_meta(&b, 1U, 103U, true);
+    a.key.l4_proto = 17U;
+    b.key.l4_proto = 17U;
+    original = send_meta(worker, &a);
+    assert_non_null(original);
+    a.timestamp_tsc = 102U;
+    flow_worker_process(worker, metas, lengths, 2U);
+    assert_ptr_equal(a.flow, original);
+    assert_ptr_equal(b.flow, original);
+    assert_int_equal(original->cl0.first_tsc, 100U);
+    assert_int_equal(original->cl0.last_tsc, 103U);
+    assert_int_equal(flow_worker_stats(worker)->created, 1U);
+    assert_int_equal(flow_worker_stats(worker)->expired, 0U);
+
+    a.timestamp_tsc = 105U;
+    b.timestamp_tsc = 108U;
+    flow_worker_process(worker, metas, lengths, 2U);
+    assert_ptr_equal(a.flow, original);
+    assert_null(b.flow);
+    assert_int_equal(original->cl0.last_tsc, 105U);
+    assert_int_equal(flow_worker_stats(worker)->not_created_expired_busy, 1U);
+    assert_non_null(send_meta(worker, &b));
+    assert_int_equal(b.flow->cl0.first_tsc, 108U);
+    assert_int_equal(flow_worker_stats(worker)->expired, 1U);
+    teardown(worker);
+}
+
 static void rate_limit(void **state)
 {
     struct flow_worker_params params = flow_test_params(16U);
@@ -331,7 +371,7 @@ int main(int argc, char **argv)
         cmocka_unit_test(normalize),      cmocka_unit_test(burst_eviction),
         cmocka_unit_test(aging),          cmocka_unit_test(expired_hash_hit),
         cmocka_unit_test(rate_limit),     cmocka_unit_test(deallocated_after_qsbr),
-        cmocka_unit_test(stage_contract),
+        cmocka_unit_test(stage_contract), cmocka_unit_test(burst_crosses_deadline),
     };
     const struct CMUnitTest capacity[] = {cmocka_unit_test(ten_million)};
     bool large = argc == 2 && strcmp(argv[1], "--capacity") == 0;
