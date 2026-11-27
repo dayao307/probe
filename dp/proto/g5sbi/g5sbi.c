@@ -365,8 +365,8 @@ void g5sbi_config_init(struct g5sbi_config *config, const char *home_plmn)
     config->infer_local_by_interface = true;
 }
 
-static const uint8_t *find_bytes(const uint8_t *haystack, size_t haystack_len, const uint8_t *needle,
-                                 size_t needle_len)
+static const uint8_t *find_bytes(const uint8_t *haystack, size_t haystack_len,
+                                 const uint8_t *needle, size_t needle_len)
 {
     size_t i;
 
@@ -482,8 +482,8 @@ static size_t multipart_part_len(const uint8_t *body, size_t body_len, const cha
     boundary_len = (size_t)(line_end - body);
     part = line_end + 2U;
     while (part < body + body_len) {
-        const uint8_t *headers_end = find_bytes(part, (size_t)(body + body_len - part), header_end,
-                                                sizeof(header_end) - 1U);
+        const uint8_t *headers_end =
+            find_bytes(part, (size_t)(body + body_len - part), header_end, sizeof(header_end) - 1U);
         const uint8_t *content;
         const uint8_t *next;
         char found[128] = {0};
@@ -505,8 +505,9 @@ static size_t multipart_part_len(const uint8_t *body, size_t body_len, const cha
                                  sizeof(found))) {
             return len;
         }
-        boundary_end = find_bytes(next + boundary_len, (size_t)(body + body_len - next - boundary_len),
-                                  (const uint8_t *)"\r\n", 2U);
+        boundary_end =
+            find_bytes(next + boundary_len, (size_t)(body + body_len - next - boundary_len),
+                       (const uint8_t *)"\r\n", 2U);
         if (boundary_end == NULL) {
             return 0U;
         }
@@ -663,9 +664,9 @@ int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_typ
     choose_user_key(output);
     yyjson_doc_free(doc);
     return message_type == G5SBI_MSG_REQUEST && output->procedure == G5SBI_PROC_UNKNOWN &&
-                  output->user_key[0] == '\0'
-              ? -1
-              : 0;
+                   output->user_key[0] == '\0'
+               ? -1
+               : 0;
 }
 
 static uint64_t fnv1a64(const char *text)
