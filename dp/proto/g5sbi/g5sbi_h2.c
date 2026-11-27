@@ -1,0 +1,1057 @@
+#include "g5sbi_h2.h"
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/types.h>
+
+#define H2_FRAME_HEADER_LEN 9U
+#define H2_MAX_FRAME_PAYLOAD 65535U
+#define H2_MAX_HEADER_BLOCK 8192U
+#define H2_PREFACE_LEN 24U
+#define H2_TYPE_DATA 0x0U
+#define H2_TYPE_HEADERS 0x1U
+#define H2_TYPE_CONTINUATION 0x9U
+#define H2_FLAG_END_STREAM 0x1U
+#define H2_FLAG_END_HEADERS 0x4U
+#define H2_FLAG_PADDED 0x8U
+#define H2_FLAG_PRIORITY 0x20U
+#define H2_STATIC_TABLE_LEN 61U
+#define H2_DYNAMIC_ENTRIES 64U
+#define H2_NAME_MAX 80U
+#define H2_VALUE_MAX 512U
+
+struct h2_static_entry {
+    const char *name;
+    const char *value;
+};
+
+static const struct h2_static_entry h2_static_table[H2_STATIC_TABLE_LEN + 1U] = {
+    {NULL, NULL},
+    {":authority", ""},
+    {":method", "GET"},
+    {":method", "POST"},
+    {":path", "/"},
+    {":path", "/index.html"},
+    {":scheme", "http"},
+    {":scheme", "https"},
+    {":status", "200"},
+    {":status", "204"},
+    {":status", "206"},
+    {":status", "304"},
+    {":status", "400"},
+    {":status", "404"},
+    {":status", "500"},
+    {"accept-charset", ""},
+    {"accept-encoding", "gzip, deflate"},
+    {"accept-language", ""},
+    {"accept-ranges", ""},
+    {"accept", ""},
+    {"access-control-allow-origin", ""},
+    {"age", ""},
+    {"allow", ""},
+    {"authorization", ""},
+    {"cache-control", ""},
+    {"content-disposition", ""},
+    {"content-encoding", ""},
+    {"content-language", ""},
+    {"content-length", ""},
+    {"content-location", ""},
+    {"content-range", ""},
+    {"content-type", ""},
+    {"cookie", ""},
+    {"date", ""},
+    {"etag", ""},
+    {"expect", ""},
+    {"expires", ""},
+    {"from", ""},
+    {"host", ""},
+    {"if-match", ""},
+    {"if-modified-since", ""},
+    {"if-none-match", ""},
+    {"if-range", ""},
+    {"if-unmodified-since", ""},
+    {"last-modified", ""},
+    {"link", ""},
+    {"location", ""},
+    {"max-forwards", ""},
+    {"proxy-authenticate", ""},
+    {"proxy-authorization", ""},
+    {"range", ""},
+    {"referer", ""},
+    {"refresh", ""},
+    {"retry-after", ""},
+    {"server", ""},
+    {"set-cookie", ""},
+    {"strict-transport-security", ""},
+    {"transfer-encoding", ""},
+    {"user-agent", ""},
+    {"vary", ""},
+    {"via", ""},
+    {"www-authenticate", ""},
+};
+
+struct h2_dynamic_entry {
+    char name[H2_NAME_MAX];
+    char value[H2_VALUE_MAX];
+};
+
+struct h2_dynamic_table {
+    struct h2_dynamic_entry entries[H2_DYNAMIC_ENTRIES];
+    size_t count;
+};
+
+struct nghttp2_nv_compat {
+    uint8_t *name;
+    uint8_t *value;
+    size_t namelen;
+    size_t valuelen;
+    uint8_t flags;
+};
+
+typedef int (*nghttp2_inflate_new_fn)(void **inflater);
+typedef void (*nghttp2_inflate_del_fn)(void *inflater);
+typedef ssize_t (*nghttp2_inflate_hd2_fn)(void *inflater, struct nghttp2_nv_compat *nv,
+                                          int *inflate_flags, const uint8_t *in, size_t inlen,
+                                          int in_final);
+typedef int (*nghttp2_inflate_end_headers_fn)(void *inflater);
+
+struct nghttp2_runtime {
+    void *handle;
+    nghttp2_inflate_new_fn inflate_new;
+    nghttp2_inflate_del_fn inflate_del;
+    nghttp2_inflate_hd2_fn inflate_hd2;
+    nghttp2_inflate_end_headers_fn inflate_end_headers;
+};
+
+struct h2_stream_state {
+    bool used;
+    uint32_t stream_id;
+    bool request_done;
+    bool response_done;
+    bool body_truncated;
+    uint16_t status;
+    uint8_t *body;
+    size_t body_len;
+    char method[8];
+    char path[G5SBI_MAX_PATH];
+    char location[G5SBI_MAX_URI];
+    uint8_t header_block[H2_MAX_HEADER_BLOCK];
+    size_t header_block_len;
+    bool continuation;
+};
+
+struct g5sbi_h2_parser {
+    size_t max_streams;
+    size_t max_body;
+    struct h2_stream_state *streams;
+    uint8_t frame_header[H2_FRAME_HEADER_LEN];
+    size_t frame_header_len;
+    uint8_t payload[H2_MAX_FRAME_PAYLOAD + 1U];
+    size_t payload_len;
+    size_t payload_pos;
+    uint32_t frame_payload_len;
+    uint8_t frame_type;
+    uint8_t frame_flags;
+    uint32_t frame_stream_id;
+    bool in_payload;
+    bool preface_seen[2];
+    size_t preface_len[2];
+    struct h2_dynamic_table dynamic[2];
+    struct nghttp2_runtime ng;
+    void *inflater[2];
+    bool huffman_ready;
+};
+
+static void copy_text(char *dst, size_t capacity, const char *src, size_t src_len)
+{
+    size_t len = src_len;
+
+    if (dst == NULL || capacity == 0U || src == NULL) {
+        return;
+    }
+    if (len >= capacity) {
+        len = capacity - 1U;
+    }
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+static uint32_t read_u24_be(const uint8_t *input)
+{
+    return ((uint32_t)input[0] << 16U) | ((uint32_t)input[1] << 8U) | input[2];
+}
+
+static uint32_t read_u31_be(const uint8_t *input)
+{
+    return (((uint32_t)input[0] & 0x7fU) << 24U) | ((uint32_t)input[1] << 16U) |
+           ((uint32_t)input[2] << 8U) | input[3];
+}
+
+static void load_sym(void *handle, const char *name, void *output, size_t output_size)
+{
+    void *symbol = dlsym(handle, name);
+
+    if (symbol != NULL) {
+        memcpy(output, &symbol, output_size);
+    }
+}
+
+static bool nghttp2_runtime_load(struct nghttp2_runtime *rt)
+{
+    static const char *candidates[] = {"libnghttp2.so.14", "libnghttp2.so"};
+    size_t i;
+
+    memset(rt, 0, sizeof(*rt));
+    for (i = 0U; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+        rt->handle = dlopen(candidates[i], RTLD_NOW | RTLD_LOCAL);
+        if (rt->handle != NULL) {
+            break;
+        }
+    }
+    if (rt->handle == NULL) {
+        return false;
+    }
+    load_sym(rt->handle, "nghttp2_hd_inflate_new", &rt->inflate_new, sizeof(rt->inflate_new));
+    load_sym(rt->handle, "nghttp2_hd_inflate_del", &rt->inflate_del, sizeof(rt->inflate_del));
+    load_sym(rt->handle, "nghttp2_hd_inflate_hd2", &rt->inflate_hd2, sizeof(rt->inflate_hd2));
+    load_sym(rt->handle, "nghttp2_hd_inflate_end_headers", &rt->inflate_end_headers,
+             sizeof(rt->inflate_end_headers));
+    if (rt->inflate_new == NULL || rt->inflate_del == NULL || rt->inflate_hd2 == NULL ||
+        rt->inflate_end_headers == NULL) {
+        (void)dlclose(rt->handle);
+        memset(rt, 0, sizeof(*rt));
+        return false;
+    }
+    return true;
+}
+
+static bool hpack_int_decode(const uint8_t *input, size_t length, size_t *pos, uint8_t prefix_bits,
+                             uint32_t *value)
+{
+    uint32_t mask = (1U << prefix_bits) - 1U;
+    uint32_t result;
+    uint32_t shift = 0U;
+
+    if (*pos >= length) {
+        return false;
+    }
+    result = input[(*pos)++] & mask;
+    if (result < mask) {
+        *value = result;
+        return true;
+    }
+    while (*pos < length && shift <= 28U) {
+        uint8_t byte = input[(*pos)++];
+        result += (uint32_t)(byte & 0x7fU) << shift;
+        shift += 7U;
+        if ((byte & 0x80U) == 0U) {
+            *value = result;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool hpack_string_decode_raw(const uint8_t *input, size_t length, size_t *pos, char *output,
+                                    size_t capacity, bool *huffman)
+{
+    uint32_t value_len;
+    size_t start;
+    size_t length_pos = *pos;
+
+    if (!hpack_int_decode(input, length, pos, 7U, &value_len) || value_len > length - *pos) {
+        return false;
+    }
+    start = *pos;
+    *pos += value_len;
+    if (huffman != NULL) {
+        *huffman = (input[length_pos] & 0x80U) != 0U;
+    }
+    copy_text(output, capacity, (const char *)input + start, value_len);
+    return true;
+}
+
+static bool hpack_lookup(struct g5sbi_h2_parser *parser, uint8_t direction, uint32_t index,
+                         const char **name, const char **value)
+{
+    const struct h2_dynamic_entry *entry;
+
+    if (index > 0U && index <= H2_STATIC_TABLE_LEN) {
+        *name = h2_static_table[index].name;
+        *value = h2_static_table[index].value;
+        return *name != NULL;
+    }
+    index -= H2_STATIC_TABLE_LEN + 1U;
+    if (index < parser->dynamic[direction].count) {
+        entry = &parser->dynamic[direction].entries[index];
+        *name = entry->name;
+        *value = entry->value;
+        return true;
+    }
+    return false;
+}
+
+static void hpack_dynamic_insert(struct h2_dynamic_table *table, const char *name,
+                                 const char *value)
+{
+    if (table->count == H2_DYNAMIC_ENTRIES) {
+        table->count--;
+    }
+    if (table->count != 0U) {
+        memmove(&table->entries[1], &table->entries[0], table->count * sizeof(table->entries[0]));
+    }
+    copy_text(table->entries[0].name, sizeof(table->entries[0].name), name, strlen(name));
+    copy_text(table->entries[0].value, sizeof(table->entries[0].value), value, strlen(value));
+    table->count++;
+}
+
+struct header_capture {
+    char method[8];
+    char path[G5SBI_MAX_PATH];
+    char location[G5SBI_MAX_URI];
+    uint16_t status;
+};
+
+static void capture_header(struct header_capture *capture, const char *name, size_t name_len,
+                           const char *value, size_t value_len)
+{
+    if (name_len == 7U && memcmp(name, ":method", 7U) == 0) {
+        copy_text(capture->method, sizeof(capture->method), value, value_len);
+    } else if (name_len == 5U && memcmp(name, ":path", 5U) == 0) {
+        copy_text(capture->path, sizeof(capture->path), value, value_len);
+    } else if (name_len == 7U && memcmp(name, ":status", 7U) == 0) {
+        char status_text[8] = {0};
+        copy_text(status_text, sizeof(status_text), value, value_len);
+        capture->status = (uint16_t)strtoul(status_text, NULL, 10);
+    } else if (name_len == 8U && memcmp(name, "location", 8U) == 0) {
+        copy_text(capture->location, sizeof(capture->location), value, value_len);
+    }
+}
+
+static int hpack_decode_fallback(struct g5sbi_h2_parser *parser, uint8_t direction,
+                                 const uint8_t *input, size_t length,
+                                 struct header_capture *capture)
+{
+    size_t pos = 0U;
+    bool saw_huffman = false;
+
+    while (pos < length) {
+        uint8_t first = input[pos];
+        uint32_t index;
+        const char *name = NULL;
+        const char *value = NULL;
+        char name_buf[H2_NAME_MAX] = {0};
+        char value_buf[H2_VALUE_MAX] = {0};
+        bool incremental = false;
+
+        if ((first & 0x80U) != 0U) {
+            if (!hpack_int_decode(input, length, &pos, 7U, &index) ||
+                !hpack_lookup(parser, direction, index, &name, &value)) {
+                return -1;
+            }
+            copy_text(name_buf, sizeof(name_buf), name, strlen(name));
+            copy_text(value_buf, sizeof(value_buf), value, strlen(value));
+        } else {
+            uint8_t prefix;
+            if ((first & 0x40U) != 0U) {
+                prefix = 6U;
+                incremental = true;
+            } else if ((first & 0xe0U) == 0x20U) {
+                uint32_t ignored;
+                if (!hpack_int_decode(input, length, &pos, 5U, &ignored)) {
+                    return -1;
+                }
+                continue;
+            } else {
+                prefix = 4U;
+            }
+            if (!hpack_int_decode(input, length, &pos, prefix, &index)) {
+                return -1;
+            }
+            if (index == 0U) {
+                bool huffman = false;
+                if (!hpack_string_decode_raw(input, length, &pos, name_buf, sizeof(name_buf),
+                                             &huffman)) {
+                    return -1;
+                }
+                saw_huffman = saw_huffman || huffman;
+                name = name_buf;
+            } else {
+                const char *ignored_value;
+                if (!hpack_lookup(parser, direction, index, &name, &ignored_value)) {
+                    return -1;
+                }
+                copy_text(name_buf, sizeof(name_buf), name, strlen(name));
+                name = name_buf;
+            }
+            {
+                bool huffman = false;
+                if (!hpack_string_decode_raw(input, length, &pos, value_buf, sizeof(value_buf),
+                                             &huffman)) {
+                    return -1;
+                }
+                saw_huffman = saw_huffman || huffman;
+                value = value_buf;
+            }
+            if (incremental && name != NULL && value != NULL) {
+                hpack_dynamic_insert(&parser->dynamic[direction], name, value);
+            }
+        }
+        if (!saw_huffman || value_buf[0] == '\0') {
+            capture_header(capture, name_buf, strlen(name_buf), value_buf, strlen(value_buf));
+        }
+    }
+    return saw_huffman ? -2 : 0;
+}
+
+static int hpack_decode_nghttp2(struct g5sbi_h2_parser *parser, uint8_t direction,
+                                const uint8_t *input, size_t length, struct header_capture *capture)
+{
+    void *inflater = parser->inflater[direction];
+    size_t pos = 0U;
+
+    if (inflater == NULL) {
+        return -1;
+    }
+    while (pos < length) {
+        struct nghttp2_nv_compat nv;
+        int flags = 0;
+        ssize_t consumed =
+            parser->ng.inflate_hd2(inflater, &nv, &flags, input + pos, length - pos, 1);
+        if (consumed < 0) {
+            return -1;
+        }
+        if (consumed == 0 && (flags & 0x2) == 0) {
+            break;
+        }
+        pos += (size_t)consumed;
+        if ((flags & 0x2) != 0) {
+            capture_header(capture, (const char *)nv.name, nv.namelen, (const char *)nv.value,
+                           nv.valuelen);
+        }
+        if (consumed == 0) {
+            break;
+        }
+    }
+    if (parser->ng.inflate_end_headers(inflater) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int decode_headers(struct g5sbi_h2_parser *parser, uint8_t direction, const uint8_t *input,
+                          size_t length, struct header_capture *capture)
+{
+    memset(capture, 0, sizeof(*capture));
+    if (parser->huffman_ready) {
+        if (hpack_decode_nghttp2(parser, direction, input, length, capture) == 0) {
+            return 0;
+        }
+    }
+    return hpack_decode_fallback(parser, direction, input, length, capture);
+}
+
+static struct h2_stream_state *stream_get(struct g5sbi_h2_parser *parser, uint32_t stream_id,
+                                          bool create)
+{
+    size_t i;
+    struct h2_stream_state *empty = NULL;
+
+    for (i = 0U; i < parser->max_streams; i++) {
+        if (parser->streams[i].used && parser->streams[i].stream_id == stream_id) {
+            return &parser->streams[i];
+        }
+        if (!parser->streams[i].used && empty == NULL) {
+            empty = &parser->streams[i];
+        }
+    }
+    if (!create || empty == NULL) {
+        return NULL;
+    }
+    memset(empty, 0, sizeof(*empty));
+    empty->used = true;
+    empty->stream_id = stream_id;
+    empty->body = calloc(1U, parser->max_body);
+    if (empty->body == NULL) {
+        empty->used = false;
+        return NULL;
+    }
+    return empty;
+}
+
+static void stream_release(struct h2_stream_state *stream)
+{
+    if (stream == NULL) {
+        return;
+    }
+    free(stream->body);
+    memset(stream, 0, sizeof(*stream));
+}
+
+static void emit_message(struct g5sbi_h2_parser *parser, struct h2_stream_state *stream,
+                         uint8_t direction, g5sbi_h2_message_cb callback, void *user)
+{
+    struct g5sbi_h2_message message;
+
+    if (callback == NULL || stream == NULL) {
+        return;
+    }
+    memset(&message, 0, sizeof(message));
+    message.stream_id = stream->stream_id;
+    message.direction = direction;
+    message.status = stream->status;
+    message.body_truncated = stream->body_truncated;
+    message.body = stream->body;
+    message.body_len = stream->body_len;
+    copy_text(message.method, sizeof(message.method), stream->method, strlen(stream->method));
+    copy_text(message.path, sizeof(message.path), stream->path, strlen(stream->path));
+    copy_text(message.location, sizeof(message.location), stream->location,
+              strlen(stream->location));
+    callback(user, &message);
+    if (direction == G5SBI_H2_CLIENT_TO_SERVER) {
+        stream->request_done = true;
+    } else {
+        stream->response_done = true;
+    }
+    stream->body_len = 0U;
+    stream->body_truncated = false;
+    if (stream->response_done || (stream->request_done && direction == G5SBI_H2_SERVER_TO_CLIENT)) {
+        stream_release(stream);
+    }
+    (void)parser;
+}
+
+static void apply_headers(struct h2_stream_state *stream, uint8_t direction,
+                          const struct header_capture *capture)
+{
+    if (direction == G5SBI_H2_CLIENT_TO_SERVER) {
+        copy_text(stream->method, sizeof(stream->method), capture->method, strlen(capture->method));
+        copy_text(stream->path, sizeof(stream->path), capture->path, strlen(capture->path));
+    }
+    if (capture->status != 0U) {
+        stream->status = capture->status;
+    }
+    if (capture->location[0] != '\0') {
+        copy_text(stream->location, sizeof(stream->location), capture->location,
+                  strlen(capture->location));
+    }
+}
+
+static int append_body(struct g5sbi_h2_parser *parser, struct h2_stream_state *stream,
+                       const uint8_t *payload, size_t length)
+{
+    size_t space;
+
+    if (length == 0U) {
+        return 0;
+    }
+    if (stream->body_len >= parser->max_body) {
+        stream->body_truncated = true;
+        return 0;
+    }
+    space = parser->max_body - stream->body_len;
+    if (length > space) {
+        length = space;
+        stream->body_truncated = true;
+    }
+    memcpy(stream->body + stream->body_len, payload, length);
+    stream->body_len += length;
+    return 0;
+}
+
+static int process_headers(struct g5sbi_h2_parser *parser, uint8_t direction, uint32_t stream_id,
+                           uint8_t flags, const uint8_t *payload, size_t length,
+                           g5sbi_h2_message_cb callback, void *user)
+{
+    struct h2_stream_state *stream = stream_get(parser, stream_id, true);
+    size_t offset = 0U;
+    size_t block_len = length;
+    struct header_capture capture;
+
+    if (stream == NULL || stream_id == 0U) {
+        return -1;
+    }
+    if ((flags & H2_FLAG_PADDED) != 0U) {
+        uint8_t pad_len;
+        if (length == 0U) {
+            return -1;
+        }
+        pad_len = payload[0];
+        if ((size_t)pad_len + 1U > length) {
+            return -1;
+        }
+        offset = 1U;
+        block_len -= (size_t)pad_len + 1U;
+    }
+    if ((flags & H2_FLAG_PRIORITY) != 0U) {
+        if (block_len < 5U) {
+            return -1;
+        }
+        offset += 5U;
+        block_len -= 5U;
+    }
+    if (block_len > H2_MAX_HEADER_BLOCK - stream->header_block_len) {
+        return -1;
+    }
+    memcpy(stream->header_block + stream->header_block_len, payload + offset, block_len);
+    stream->header_block_len += block_len;
+    if ((flags & H2_FLAG_END_HEADERS) == 0U) {
+        stream->continuation = true;
+        return 0;
+    }
+    if (decode_headers(parser, direction, stream->header_block, stream->header_block_len,
+                       &capture) != 0) {
+        stream->header_block_len = 0U;
+        stream->continuation = false;
+        return -1;
+    }
+    apply_headers(stream, direction, &capture);
+    stream->header_block_len = 0U;
+    stream->continuation = false;
+    if ((flags & H2_FLAG_END_STREAM) != 0U) {
+        emit_message(parser, stream, direction, callback, user);
+    }
+    return 0;
+}
+
+static int process_frame(struct g5sbi_h2_parser *parser, uint8_t direction,
+                         g5sbi_h2_message_cb callback, void *user)
+{
+    struct h2_stream_state *stream;
+
+    if (parser->frame_type == H2_TYPE_DATA) {
+        stream = stream_get(parser, parser->frame_stream_id, true);
+        if (stream == NULL || parser->frame_stream_id == 0U) {
+            return -1;
+        }
+        if (append_body(parser, stream, parser->payload, parser->frame_payload_len) != 0) {
+            return -1;
+        }
+        if ((parser->frame_flags & H2_FLAG_END_STREAM) != 0U) {
+            emit_message(parser, stream, direction, callback, user);
+        }
+        return 0;
+    }
+    if (parser->frame_type == H2_TYPE_HEADERS) {
+        return process_headers(parser, direction, parser->frame_stream_id, parser->frame_flags,
+                               parser->payload, parser->frame_payload_len, callback, user);
+    }
+    if (parser->frame_type == H2_TYPE_CONTINUATION) {
+        stream = stream_get(parser, parser->frame_stream_id, false);
+        if (stream == NULL || !stream->continuation ||
+            parser->frame_payload_len > H2_MAX_HEADER_BLOCK - stream->header_block_len) {
+            return -1;
+        }
+        memcpy(stream->header_block + stream->header_block_len, parser->payload,
+               parser->frame_payload_len);
+        stream->header_block_len += parser->frame_payload_len;
+        if ((parser->frame_flags & H2_FLAG_END_HEADERS) != 0U) {
+            struct header_capture capture;
+            if (decode_headers(parser, direction, stream->header_block, stream->header_block_len,
+                               &capture) != 0) {
+                stream->header_block_len = 0U;
+                stream->continuation = false;
+                return -1;
+            }
+            apply_headers(stream, direction, &capture);
+            stream->header_block_len = 0U;
+            stream->continuation = false;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+struct observer_stream_corr {
+    bool used;
+    uint32_t stream_id;
+    struct g5sbi_signal request;
+};
+
+struct g5sbi_observer {
+    struct g5sbi_h2_parser *parser;
+    struct g5sbi_config config;
+    enum g5sbi_interface interface_type;
+    struct g5sbi_user_table users;
+    struct observer_stream_corr *streams;
+    size_t max_streams;
+};
+
+struct observer_callback_ctx {
+    struct g5sbi_observer *observer;
+    uint64_t ts_ns;
+    g5sbi_tlv_log_cb callback;
+    void *user;
+};
+
+static void copy_missing_text(char *dst, size_t capacity, const char *src)
+{
+    if (dst != NULL && capacity != 0U && dst[0] == '\0' && src != NULL && src[0] != '\0') {
+        copy_text(dst, capacity, src, strlen(src));
+    }
+}
+
+static void extract_ref_from_location(const char *location, char *output, size_t capacity)
+{
+    const char *anchor;
+    const char *end;
+
+    if (location == NULL || output == NULL || capacity == 0U || output[0] != '\0') {
+        return;
+    }
+    anchor = strstr(location, "/sm-contexts/");
+    if (anchor == NULL) {
+        return;
+    }
+    anchor += strlen("/sm-contexts/");
+    end = strchr(anchor, '/');
+    if (end == NULL) {
+        end = anchor + strlen(anchor);
+    }
+    if (end > anchor) {
+        size_t len = (size_t)(end - anchor);
+        if (len >= capacity) {
+            len = capacity - 1U;
+        }
+        memcpy(output, anchor, len);
+        output[len] = '\0';
+    }
+}
+
+static void observer_merge_request(struct g5sbi_signal *signal, const struct g5sbi_signal *request)
+{
+    if (request == NULL) {
+        return;
+    }
+    copy_missing_text(signal->supi, sizeof(signal->supi), request->supi);
+    copy_missing_text(signal->gpsi, sizeof(signal->gpsi), request->gpsi);
+    copy_missing_text(signal->pei, sizeof(signal->pei), request->pei);
+    copy_missing_text(signal->home_plmn, sizeof(signal->home_plmn), request->home_plmn);
+    copy_missing_text(signal->serving_plmn, sizeof(signal->serving_plmn), request->serving_plmn);
+    copy_missing_text(signal->guami, sizeof(signal->guami), request->guami);
+    copy_missing_text(signal->dnn, sizeof(signal->dnn), request->dnn);
+    copy_missing_text(signal->snssai_sst, sizeof(signal->snssai_sst), request->snssai_sst);
+    copy_missing_text(signal->snssai_sd, sizeof(signal->snssai_sd), request->snssai_sd);
+    copy_missing_text(signal->sm_context_ref, sizeof(signal->sm_context_ref),
+                      request->sm_context_ref);
+    copy_missing_text(signal->ue_location, sizeof(signal->ue_location), request->ue_location);
+    copy_missing_text(signal->ue_ip, sizeof(signal->ue_ip), request->ue_ip);
+    copy_missing_text(signal->ue_ipv6_prefix, sizeof(signal->ue_ipv6_prefix),
+                      request->ue_ipv6_prefix);
+    copy_missing_text(signal->request_type, sizeof(signal->request_type), request->request_type);
+    copy_missing_text(signal->rat_type, sizeof(signal->rat_type), request->rat_type);
+    copy_missing_text(signal->access_type, sizeof(signal->access_type), request->access_type);
+    copy_missing_text(signal->serving_nf_id, sizeof(signal->serving_nf_id), request->serving_nf_id);
+    copy_missing_text(signal->smf_uri, sizeof(signal->smf_uri), request->smf_uri);
+    copy_missing_text(signal->user_key, sizeof(signal->user_key), request->user_key);
+    copy_missing_text(signal->roaming_basis, sizeof(signal->roaming_basis), request->roaming_basis);
+    if (!signal->has_pdu_session_id && request->has_pdu_session_id) {
+        signal->pdu_session_id = request->pdu_session_id;
+        signal->has_pdu_session_id = true;
+    }
+    if (signal->roaming == G5SBI_ROAMING_UNKNOWN) {
+        signal->roaming = request->roaming;
+    }
+}
+
+static void observer_merge_node(struct g5sbi_signal *signal, const struct g5sbi_user_node *node)
+{
+    if (node == NULL) {
+        return;
+    }
+    copy_missing_text(signal->supi, sizeof(signal->supi), node->supi);
+    copy_missing_text(signal->gpsi, sizeof(signal->gpsi), node->gpsi);
+    copy_missing_text(signal->pei, sizeof(signal->pei), node->pei);
+    copy_missing_text(signal->home_plmn, sizeof(signal->home_plmn), node->home_plmn);
+    copy_missing_text(signal->serving_plmn, sizeof(signal->serving_plmn), node->serving_plmn);
+    copy_missing_text(signal->guami, sizeof(signal->guami), node->guami);
+    copy_missing_text(signal->dnn, sizeof(signal->dnn), node->dnn);
+    copy_missing_text(signal->ue_ip, sizeof(signal->ue_ip), node->ue_ip);
+    copy_missing_text(signal->ue_ipv6_prefix, sizeof(signal->ue_ipv6_prefix), node->ue_ipv6_prefix);
+    if (!signal->has_pdu_session_id && node->has_pdu_session_id) {
+        signal->pdu_session_id = node->pdu_session_id;
+        signal->has_pdu_session_id = true;
+    }
+    if (signal->roaming == G5SBI_ROAMING_UNKNOWN) {
+        signal->roaming = node->roaming;
+    }
+    if (node->key[0] != '\0') {
+        copy_text(signal->user_key, sizeof(signal->user_key), node->key, strlen(node->key));
+    }
+}
+
+static void observer_message(void *user, const struct g5sbi_h2_message *message)
+{
+    struct observer_callback_ctx *ctx = user;
+    struct g5sbi_observer *observer = ctx->observer;
+    enum g5sbi_message_type type =
+        message->direction == G5SBI_H2_CLIENT_TO_SERVER ? G5SBI_MSG_REQUEST : G5SBI_MSG_RESPONSE;
+    struct g5sbi_signal signal;
+    const struct g5sbi_signal *request = NULL;
+    struct observer_stream_corr *corr = NULL;
+    struct observer_stream_corr *empty = NULL;
+    uint8_t frame[DP_EVENT_MAX_BYTES];
+    size_t frame_len = 0U;
+    size_t i;
+
+    {
+        static const uint8_t empty_json[] = "{}";
+        const uint8_t *body = message->body_len == 0U ? empty_json : message->body;
+        size_t body_len = message->body_len == 0U ? 2U : message->body_len;
+
+        if (g5sbi_parse_json(observer->interface_type, type, message->method, message->path, body,
+                             body_len, &observer->config, &signal) != 0) {
+            return;
+        }
+    }
+    signal.http_status = message->status;
+    extract_ref_from_location(message->location, signal.sm_context_ref,
+                              sizeof(signal.sm_context_ref));
+
+    for (i = 0U; i < observer->max_streams; i++) {
+        if (observer->streams[i].used && observer->streams[i].stream_id == message->stream_id) {
+            corr = &observer->streams[i];
+            request = &corr->request;
+            break;
+        }
+        if (!observer->streams[i].used && empty == NULL) {
+            empty = &observer->streams[i];
+        }
+    }
+    if (type == G5SBI_MSG_RESPONSE) {
+        observer_merge_request(&signal, request);
+    }
+    if (signal.sm_context_ref[0] != '\0') {
+        observer_merge_node(&signal,
+                            g5sbi_user_table_find_context(&observer->users, signal.sm_context_ref));
+    }
+    if (signal.user_key[0] == '\0') {
+        return;
+    }
+    (void)g5sbi_user_table_upsert(&observer->users, &signal, ctx->ts_ns);
+    if (type == G5SBI_MSG_REQUEST) {
+        if (corr == NULL) {
+            corr = empty;
+        }
+        if (corr != NULL) {
+            corr->used = true;
+            corr->stream_id = message->stream_id;
+            corr->request = signal;
+        }
+    } else if (corr != NULL) {
+        corr->used = false;
+    }
+    if (ctx->callback != NULL &&
+        g5sbi_encode_tlv_frame(&signal, ctx->ts_ns, frame, sizeof(frame), &frame_len) == 0) {
+        ctx->callback(ctx->user, &signal, frame, frame_len);
+    }
+}
+
+struct g5sbi_observer *g5sbi_observer_new(const struct g5sbi_config *config,
+                                          enum g5sbi_interface interface_type, size_t max_streams,
+                                          size_t max_body)
+{
+    struct g5sbi_observer *observer = calloc(1U, sizeof(*observer));
+
+    if (observer == NULL) {
+        return NULL;
+    }
+    observer->parser = g5sbi_h2_parser_new(max_streams, max_body);
+    observer->streams = calloc(max_streams, sizeof(*observer->streams));
+    if (observer->parser == NULL || observer->streams == NULL) {
+        g5sbi_observer_free(observer);
+        return NULL;
+    }
+    if (config != NULL) {
+        observer->config = *config;
+    } else {
+        g5sbi_config_init(&observer->config, NULL);
+    }
+    observer->interface_type = interface_type;
+    observer->max_streams = max_streams;
+    g5sbi_user_table_init(&observer->users);
+    return observer;
+}
+
+void g5sbi_observer_free(struct g5sbi_observer *observer)
+{
+    if (observer == NULL) {
+        return;
+    }
+    g5sbi_h2_parser_free(observer->parser);
+    free(observer->streams);
+    free(observer);
+}
+
+int g5sbi_observer_feed(struct g5sbi_observer *observer, const uint8_t *data, size_t length,
+                        enum g5sbi_h2_direction direction, uint64_t ts_ns,
+                        g5sbi_tlv_log_cb callback, void *user)
+{
+    struct observer_callback_ctx ctx;
+
+    if (observer == NULL) {
+        return -1;
+    }
+    ctx.observer = observer;
+    ctx.ts_ns = ts_ns;
+    ctx.callback = callback;
+    ctx.user = user;
+    return g5sbi_h2_parser_feed(observer->parser, data, length, direction, observer_message, &ctx);
+}
+
+const struct g5sbi_user_table *g5sbi_observer_users(const struct g5sbi_observer *observer)
+{
+    return observer == NULL ? NULL : &observer->users;
+}
+
+struct g5sbi_h2_parser *g5sbi_h2_parser_new(size_t max_streams, size_t max_body)
+{
+    struct g5sbi_h2_parser *parser;
+
+    if (max_streams == 0U || max_streams > 1024U || max_body == 0U || max_body > 1024U * 1024U) {
+        return NULL;
+    }
+    parser = calloc(1U, sizeof(*parser));
+    if (parser == NULL) {
+        return NULL;
+    }
+    parser->max_streams = max_streams;
+    parser->max_body = max_body;
+    parser->streams = calloc(max_streams, sizeof(*parser->streams));
+    if (parser->streams == NULL) {
+        free(parser);
+        return NULL;
+    }
+    if (nghttp2_runtime_load(&parser->ng)) {
+        int i;
+        bool ok = true;
+        for (i = 0; i < 2; i++) {
+            if (parser->ng.inflate_new(&parser->inflater[i]) != 0) {
+                ok = false;
+            }
+        }
+        parser->huffman_ready = ok;
+    }
+    return parser;
+}
+
+void g5sbi_h2_parser_free(struct g5sbi_h2_parser *parser)
+{
+    size_t i;
+
+    if (parser == NULL) {
+        return;
+    }
+    for (i = 0U; i < parser->max_streams; i++) {
+        free(parser->streams[i].body);
+    }
+    free(parser->streams);
+    for (i = 0U; i < 2U; i++) {
+        if (parser->inflater[i] != NULL && parser->ng.inflate_del != NULL) {
+            parser->ng.inflate_del(parser->inflater[i]);
+        }
+    }
+    if (parser->ng.handle != NULL) {
+        (void)dlclose(parser->ng.handle);
+    }
+    free(parser);
+}
+
+bool g5sbi_h2_parser_has_hpack_huffman(const struct g5sbi_h2_parser *parser)
+{
+    return parser != NULL && parser->huffman_ready;
+}
+
+static int consume_preface(struct g5sbi_h2_parser *parser, const uint8_t **data, size_t *length,
+                           uint8_t direction)
+{
+    static const char preface[H2_PREFACE_LEN] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+    if (parser->preface_seen[direction]) {
+        return 1;
+    }
+    if (direction != G5SBI_H2_CLIENT_TO_SERVER) {
+        parser->preface_seen[direction] = true;
+        return 1;
+    }
+    while (*length > 0U && parser->preface_len[direction] < H2_PREFACE_LEN) {
+        size_t pos = parser->preface_len[direction];
+        if ((*data)[0] != (uint8_t)preface[pos]) {
+            if (pos == 0U) {
+                parser->preface_seen[direction] = true;
+                return 1;
+            }
+            return -1;
+        }
+        parser->preface_len[direction]++;
+        (*data)++;
+        (*length)--;
+    }
+    if (parser->preface_len[direction] == H2_PREFACE_LEN) {
+        parser->preface_seen[direction] = true;
+    }
+    return parser->preface_seen[direction] ? 1 : 0;
+}
+
+int g5sbi_h2_parser_feed(struct g5sbi_h2_parser *parser, const uint8_t *data, size_t length,
+                         enum g5sbi_h2_direction direction, g5sbi_h2_message_cb callback,
+                         void *user)
+{
+    size_t pos = 0U;
+
+    if (parser == NULL || data == NULL || direction > G5SBI_H2_SERVER_TO_CLIENT) {
+        return -1;
+    }
+    {
+        int preface_rc = consume_preface(parser, &data, &length, (uint8_t)direction);
+        if (preface_rc < 0) {
+            return -1;
+        }
+    }
+    while (pos < length) {
+        if (!parser->in_payload) {
+            size_t need = H2_FRAME_HEADER_LEN - parser->frame_header_len;
+            size_t take = length - pos < need ? length - pos : need;
+            memcpy(parser->frame_header + parser->frame_header_len, data + pos, take);
+            parser->frame_header_len += take;
+            pos += take;
+            if (parser->frame_header_len < H2_FRAME_HEADER_LEN) {
+                continue;
+            }
+            parser->frame_payload_len = read_u24_be(parser->frame_header);
+            parser->frame_type = parser->frame_header[3];
+            parser->frame_flags = parser->frame_header[4];
+            parser->frame_stream_id = read_u31_be(parser->frame_header + 5U);
+            if (parser->frame_payload_len > H2_MAX_FRAME_PAYLOAD) {
+                return -1;
+            }
+            parser->payload_len = parser->frame_payload_len;
+            parser->payload_pos = 0U;
+            parser->frame_header_len = 0U;
+            parser->in_payload = true;
+            if (parser->payload_len == 0U) {
+                if (process_frame(parser, (uint8_t)direction, callback, user) != 0) {
+                    return -1;
+                }
+                parser->in_payload = false;
+            }
+        } else {
+            size_t need = parser->payload_len - parser->payload_pos;
+            size_t take = length - pos < need ? length - pos : need;
+            memcpy(parser->payload + parser->payload_pos, data + pos, take);
+            parser->payload_pos += take;
+            pos += take;
+            if (parser->payload_pos == parser->payload_len) {
+                if (process_frame(parser, (uint8_t)direction, callback, user) != 0) {
+                    return -1;
+                }
+                parser->in_payload = false;
+                parser->payload_pos = 0U;
+            }
+        }
+    }
+    return 0;
+}

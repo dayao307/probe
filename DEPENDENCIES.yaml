@@ -64,6 +64,12 @@ dependencies:
     install_prefix: /opt/probe-deps
     source_url: https://codeload.github.com/confluentinc/librdkafka/tar.gz/refs/tags/v2.6.1
     sha256: 0ddf205ad8d36af0bc72a2fec20639ea02e1d583e353163bf7f4683d949e901b
+  - name: nghttp2
+    version: system
+    license: MIT
+    linkage: shared
+    optional: true
+    purpose: runtime HPACK inflater for G5SBI HTTP/2 decoding; loaded with dlopen when available
   - name: OpenSSL
     version: ">=3.0"
     license: Apache-2.0

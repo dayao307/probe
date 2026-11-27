@@ -48,6 +48,7 @@
 | 37 | T73 | 未开始 | — | 0 | |
 | 38 | T71 | 未开始 | — | 0 | 等待接线、TRex 就绪及 T02 线速完成 |
 | 序列外 | T3B | 未开始 | — | 0 | 阶段 7 之后 |
+| 序列外 | G5SBI | 待评审 | 本次 PR | 1 | 用户直接要求的 5G N11/N16 漫入漫出信令解析；ARM 原生门禁待鲲鹏本地机接入 |
 | 暂缓 | T60 | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 | 暂缓 | T61 | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 | 暂缓 | T62 | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
@@ -464,6 +465,21 @@
 - **验证**：见 PR 描述中 x86 与鲲鹏 `tools/ci_local.sh` 汇总。x86 微基准：缓存路径 40.0 ns/包、触发入环 33.7 ns/包、写盘线程 12.72 Gbps（1500 B）。
 - **接口变更申请**：`docs/interface-change/T26-PCAP策略标志.md`：申请正式定义 `dp_flow.cl3.pcap_policy_flags` 位（ALERT/IOC/PIN/SUPPRESS）并明确 `PKT_META_F_PCAP_CANDIDATE` 为逐包触发语义；模块内 `dp_pcap.h` 过渡，未修改 `dp/include/` 与 `schema/`。
 - **下一步**：T26 第 2 部分（`feature/T26-part2`）：读取 `.idx` 写入 ClickHouse、热区水位环形覆盖、迁移到网络存储；提示词位置：`docs/AI开发提示词.md` T26「续接提示词（第 2 个会话）」。
+
+### 2026-11-27｜G5SBI 5G N11/N16 漫游信令交接
+
+- **任务/分片**：序列外用户直接需求（分支 `devin/1795767360-g5-roaming-sbi`，基于 `origin/main` `0380b63`）。
+- **完成内容**：
+  - 新增 `dp/proto/g5sbi`：按 TS 29.502/29.518/23.003 的字段约定解析 N11/N16 SBI JSON，识别 Create/Update/Release/Retrieve SM Context、Create UE Context、N1N2 Transfer 与切换 Update。
+  - 新增漫游方向判定：以 SUPI 归属 PLMN、`servingNetwork` 与配置的本地 PLMN 判定 `roam-in`/`roam-out`/非漫游/第三方漫游；无本地 PLMN 时只按接口启发式推断并在依据字段中说明。
+  - 新增 HTTP/2 输入适配：帧与 DATA/HEADERS/CONTINUATION 重组、请求响应 stream 关联、跨 stream `smContextRef` 用户关联；运行时优先 `dlopen` 系统 nghttp2 完成 HPACK/Huffman 解码，缺失时使用受限的内部降级解码器。
+  - 提取 SUPI/GPSI/PEI、PLMN、GUAMI、DNN、S-NSSAI、PDU Session、SM Context、UE IP/前缀、位置、RAT/接入类型、NF 标识、cause 与 N1/N2 容器长度；固定容量用户节点表按 SUPI→GPSI→PEI→SM Context 聚合，容量满淘汰最久未出现节点。
+  - 输出模块私有 `G5LT` 二进制 TLV 日志（`0xE000` 起字段，避免改动冻结 schema）；新增 `decode_tlv.py` 转 JSON Lines，`probe-g5sbi-replay` 回放已解密且 TCP 重组后的双向 HTTP/2 字节流并输出 TLV 与 `users.jsonl`。
+  - 新增 cmocka 单测、端到端回放回归、libFuzzer harness 与 CI 1000 次冒烟；DEPENDENCIES.yaml 增加可选 nghttp2（MIT）说明。
+- **未完成事项**：尚未接入实时 DPDK/T23 TCP 重组流水线，不做 TLS 解密与 NAS/N2 容器内部解码；境外 IMSI 的 MNC 长度存在规范内歧义，生产部署应配置本地 PLMN 并在后续引入 PLMN 前缀表；用户节点尚未接入 dp/xdr 补充信息框架。
+- **验证**：x86_64 `tools/ci_local.sh` 22 通过、6 跳过、0 失败；22 项 Meson 测试（含 `g5sbi-unit`、`g5sbi-replay`）、clang-format/clang-tidy、ASan/UBSan、PCAP/net_pcap、微基准及 libFuzzer 冒烟均通过；`tools/check_dependencies.py` 手动复跑为 12 项、0 问题。鲲鹏原生门禁未跑：已请求本地机接入但未连接，直连 192.168.1.70 SSH 超时。
+- **接口变更申请**：`docs/interface-change/G5SBI-5G漫游信令.md`；未修改冻结的 `dp/include/` 与 `schema/`，当前使用模块私有 TLV 过渡。
+- **下一步**：评审并合入本 PR；随后按接口变更申请分配正式 schema 字段，接入 T23 重组输出/TLS 明文边界与 dp/xdr 用户关联。
 
 ### 2026-11-27｜T22 第 2 部分交接
 

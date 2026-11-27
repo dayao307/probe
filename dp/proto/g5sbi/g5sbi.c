@@ -1,0 +1,753 @@
+#include "g5sbi.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include <yyjson.h>
+
+#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+
+static void copy_text(char *dst, size_t capacity, const char *src)
+{
+    size_t len;
+
+    if (dst == NULL || capacity == 0U || src == NULL || src[0] == '\0') {
+        return;
+    }
+    len = strlen(src);
+    if (len >= capacity) {
+        len = capacity - 1U;
+    }
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+static bool json_scalar_text(yyjson_val *value, char *dst, size_t capacity)
+{
+    if (value == NULL || dst == NULL || capacity == 0U) {
+        return false;
+    }
+    if (yyjson_is_str(value)) {
+        copy_text(dst, capacity, yyjson_get_str(value));
+        return dst[0] != '\0';
+    }
+    if (yyjson_is_uint(value)) {
+        (void)snprintf(dst, capacity, "%llu", (unsigned long long)yyjson_get_uint(value));
+        return true;
+    }
+    if (yyjson_is_sint(value)) {
+        (void)snprintf(dst, capacity, "%lld", (long long)yyjson_get_sint(value));
+        return true;
+    }
+    if (yyjson_is_bool(value)) {
+        copy_text(dst, capacity, yyjson_get_bool(value) ? "true" : "false");
+        return true;
+    }
+    return false;
+}
+
+static bool json_copy_key(yyjson_val *root, const char *key, char *dst, size_t capacity)
+{
+    return json_scalar_text(yyjson_obj_get(root, key), dst, capacity);
+}
+
+static void copy_plmn(yyjson_val *plmn, char *dst, size_t capacity)
+{
+    char mcc[8] = {0};
+    char mnc[8] = {0};
+
+    if (plmn == NULL || dst == NULL || capacity == 0U) {
+        return;
+    }
+    (void)json_copy_key(plmn, "mcc", mcc, sizeof(mcc));
+    (void)json_copy_key(plmn, "mnc", mnc, sizeof(mnc));
+    if (mcc[0] != '\0' && mnc[0] != '\0') {
+        (void)snprintf(dst, capacity, "%s%s", mcc, mnc);
+    }
+}
+
+static void derive_home_plmn(const char *supi, const char *serving_plmn,
+                             const struct g5sbi_config *config, char *output, size_t capacity)
+{
+    const char *digits = NULL;
+    size_t prefix_len = 6U;
+    size_t i;
+
+    if (output == NULL || capacity == 0U || supi == NULL) {
+        return;
+    }
+    if (strncmp(supi, "imsi-", 5U) == 0) {
+        digits = supi + 5U;
+    }
+    if (digits == NULL || !isdigit((unsigned char)digits[0])) {
+        return;
+    }
+    if (config != NULL && config->home_plmn[0] != '\0') {
+        size_t home_len = strlen(config->home_plmn);
+        if (home_len >= 5U && home_len <= 6U && strncmp(digits, config->home_plmn, home_len) == 0) {
+            copy_text(output, capacity, config->home_plmn);
+            return;
+        }
+    }
+    if (serving_plmn != NULL && (strlen(serving_plmn) == 5U || strlen(serving_plmn) == 6U) &&
+        strncmp(digits, serving_plmn, 3U) == 0) {
+        prefix_len = strlen(serving_plmn);
+    }
+    for (i = 0U; i < prefix_len; i++) {
+        if (!isdigit((unsigned char)digits[i])) {
+            return;
+        }
+    }
+    if (prefix_len >= capacity) {
+        prefix_len = capacity - 1U;
+    }
+    memcpy(output, digits, prefix_len);
+    output[prefix_len] = '\0';
+}
+
+static void extract_sm_context_ref(const char *path, char *output, size_t capacity)
+{
+    const char *anchor;
+    const char *end;
+
+    if (output == NULL || capacity == 0U || path == NULL) {
+        return;
+    }
+    anchor = strstr(path, "/sm-contexts/");
+    if (anchor == NULL) {
+        return;
+    }
+    anchor += strlen("/sm-contexts/");
+    end = strchr(anchor, '/');
+    if (end == NULL) {
+        end = anchor + strlen(anchor);
+    }
+    if (end > anchor) {
+        size_t len = (size_t)(end - anchor);
+        if (len >= capacity) {
+            len = capacity - 1U;
+        }
+        memcpy(output, anchor, len);
+        output[len] = '\0';
+    }
+}
+
+static void extract_guami(yyjson_val *root, char *output, size_t capacity)
+{
+    yyjson_val *guami = yyjson_obj_get(root, "guami");
+    char plmn[G5SBI_MAX_PLMN] = {0};
+    char amf_id[32] = {0};
+
+    if (guami == NULL) {
+        return;
+    }
+    copy_plmn(yyjson_obj_get(guami, "plmnId"), plmn, sizeof(plmn));
+    (void)json_copy_key(guami, "amfId", amf_id, sizeof(amf_id));
+    if (plmn[0] != '\0' && amf_id[0] != '\0') {
+        (void)snprintf(output, capacity, "%s-%s", plmn, amf_id);
+    }
+}
+
+static void extract_ue_location(yyjson_val *root, char *output, size_t capacity)
+{
+    yyjson_val *location = yyjson_obj_get(root, "ueLocation");
+    yyjson_val *nr;
+    yyjson_val *tai;
+    char plmn[G5SBI_MAX_PLMN] = {0};
+    char tac[32] = {0};
+    char cell[80] = {0};
+
+    if (location == NULL) {
+        return;
+    }
+    nr = yyjson_obj_get(location, "nrLocation");
+    if (nr == NULL) {
+        nr = yyjson_obj_get(location, "eutraLocation");
+    }
+    if (nr == NULL) {
+        return;
+    }
+    tai = yyjson_obj_get(nr, "tai");
+    copy_plmn(yyjson_obj_get(tai, "plmnId"), plmn, sizeof(plmn));
+    (void)json_copy_key(tai, "tac", tac, sizeof(tac));
+    if (!json_copy_key(nr, "nrCellId", cell, sizeof(cell))) {
+        yyjson_val *ncgi = yyjson_obj_get(nr, "ncgi");
+        yyjson_val *ecgi = yyjson_obj_get(nr, "ecgi");
+        if (ncgi != NULL) {
+            (void)json_copy_key(ncgi, "nrCellId", cell, sizeof(cell));
+        } else if (ecgi != NULL) {
+            (void)json_copy_key(ecgi, "eutraCellId", cell, sizeof(cell));
+        }
+    }
+    if (plmn[0] != '\0' || tac[0] != '\0' || cell[0] != '\0') {
+        (void)snprintf(output, capacity, "plmn=%s,tac=%s,cell=%s", plmn, tac, cell);
+    }
+}
+
+static void extract_pdu_address(yyjson_val *root, struct g5sbi_signal *output)
+{
+    yyjson_val *address = yyjson_obj_get(root, "pduAddress");
+    yyjson_val *ip;
+
+    if (address == NULL) {
+        return;
+    }
+    ip = yyjson_obj_get(address, "pduIp");
+    if (yyjson_is_str(ip)) {
+        copy_text(output->ue_ip, sizeof(output->ue_ip), yyjson_get_str(ip));
+    } else if (ip != NULL) {
+        if (!json_copy_key(ip, "ipv4", output->ue_ip, sizeof(output->ue_ip))) {
+            (void)json_copy_key(ip, "ipv6", output->ue_ip, sizeof(output->ue_ip));
+        }
+    }
+    (void)json_copy_key(address, "pduIpv6Prefix", output->ue_ipv6_prefix,
+                        sizeof(output->ue_ipv6_prefix));
+}
+
+static size_t json_binary_hint_len(yyjson_val *root, const char *key)
+{
+    yyjson_val *value = yyjson_obj_get(root, key);
+    yyjson_val *content;
+
+    if (value == NULL) {
+        return 0U;
+    }
+    if (yyjson_is_str(value)) {
+        return strlen(yyjson_get_str(value));
+    }
+    if (yyjson_is_obj(value)) {
+        content = yyjson_obj_get(value, "content");
+        if (yyjson_is_str(content)) {
+            return strlen(yyjson_get_str(content));
+        }
+        content = yyjson_obj_get(value, "contentId");
+        if (yyjson_is_str(content)) {
+            return strlen(yyjson_get_str(content));
+        }
+    }
+    return 0U;
+}
+
+static uint8_t infer_procedure(const char *method, const char *path, yyjson_val *root)
+{
+    bool post = method != NULL && strcasecmp(method, "POST") == 0;
+
+    if (path != NULL) {
+        if (strstr(path, "/n1-n2-messages") != NULL || strstr(path, "/n1n2-messages") != NULL) {
+            return G5SBI_PROC_N1N2_MESSAGE_TRANSFER;
+        }
+        if (strstr(path, "/sm-contexts") != NULL) {
+            if (strstr(path, "/modify") != NULL) {
+                if (yyjson_obj_get(root, "hoState") != NULL ||
+                    yyjson_obj_get(root, "targetId") != NULL) {
+                    return G5SBI_PROC_HANDOVER_UPDATE;
+                }
+                return G5SBI_PROC_UPDATE_SM_CONTEXT;
+            }
+            if (strstr(path, "/release") != NULL) {
+                return G5SBI_PROC_RELEASE_SM_CONTEXT;
+            }
+            if (strstr(path, "/retrieve") != NULL) {
+                return G5SBI_PROC_RETRIEVE_SM_CONTEXT;
+            }
+            if (post) {
+                return G5SBI_PROC_CREATE_SM_CONTEXT;
+            }
+        }
+        if (strstr(path, "/ue-contexts") != NULL && post) {
+            return G5SBI_PROC_CREATE_UE_CONTEXT;
+        }
+    }
+    if (yyjson_obj_get(root, "hoState") != NULL || yyjson_obj_get(root, "targetId") != NULL) {
+        return G5SBI_PROC_HANDOVER_UPDATE;
+    }
+    if (yyjson_obj_get(root, "supi") != NULL && yyjson_obj_get(root, "pduSessionId") != NULL &&
+        yyjson_obj_get(root, "dnn") != NULL) {
+        return G5SBI_PROC_CREATE_SM_CONTEXT;
+    }
+    return G5SBI_PROC_UNKNOWN;
+}
+
+static void classify_roaming(struct g5sbi_signal *signal, const struct g5sbi_config *config)
+{
+    const char *local = config != NULL ? config->home_plmn : "";
+    bool infer = config == NULL || config->infer_local_by_interface;
+
+    signal->roaming = G5SBI_ROAMING_UNKNOWN;
+    if (signal->home_plmn[0] == '\0' || signal->serving_plmn[0] == '\0') {
+        copy_text(signal->roaming_basis, sizeof(signal->roaming_basis),
+                  "missing home or serving PLMN");
+        return;
+    }
+    if (strcmp(signal->home_plmn, signal->serving_plmn) == 0) {
+        signal->roaming = G5SBI_ROAMING_NONE;
+        copy_text(signal->roaming_basis, sizeof(signal->roaming_basis),
+                  "home PLMN equals serving PLMN");
+        return;
+    }
+    if (local != NULL && local[0] != '\0') {
+        if (strcmp(signal->serving_plmn, local) == 0) {
+            signal->roaming = G5SBI_ROAMING_IN;
+            (void)snprintf(signal->roaming_basis, sizeof(signal->roaming_basis),
+                           "foreign home PLMN %s served by local PLMN %s", signal->home_plmn,
+                           signal->serving_plmn);
+            return;
+        }
+        if (strcmp(signal->home_plmn, local) == 0) {
+            signal->roaming = G5SBI_ROAMING_OUT;
+            (void)snprintf(signal->roaming_basis, sizeof(signal->roaming_basis),
+                           "local home PLMN %s served by visited PLMN %s", signal->home_plmn,
+                           signal->serving_plmn);
+            return;
+        }
+        signal->roaming = G5SBI_ROAMING_FOREIGN;
+        copy_text(signal->roaming_basis, sizeof(signal->roaming_basis),
+                  "neither PLMN is the configured local PLMN");
+        return;
+    }
+    if (infer && signal->interface_type == G5SBI_IF_N11) {
+        signal->roaming = G5SBI_ROAMING_IN;
+        copy_text(signal->roaming_basis, sizeof(signal->roaming_basis),
+                  "inferred roam-in on N11: serving PLMN differs from SUPI home PLMN");
+        return;
+    }
+    if (infer && signal->interface_type == G5SBI_IF_N16) {
+        signal->roaming = G5SBI_ROAMING_OUT;
+        copy_text(signal->roaming_basis, sizeof(signal->roaming_basis),
+                  "inferred roam-out on N16: home and serving PLMN differ");
+        return;
+    }
+    copy_text(signal->roaming_basis, sizeof(signal->roaming_basis),
+              "home and serving PLMN differ but local PLMN is unknown");
+}
+
+static void choose_user_key(struct g5sbi_signal *signal)
+{
+    if (signal->supi[0] != '\0') {
+        copy_text(signal->user_key, sizeof(signal->user_key), signal->supi);
+    } else if (signal->gpsi[0] != '\0') {
+        copy_text(signal->user_key, sizeof(signal->user_key), signal->gpsi);
+    } else if (signal->pei[0] != '\0') {
+        copy_text(signal->user_key, sizeof(signal->user_key), signal->pei);
+    } else if (signal->sm_context_ref[0] != '\0') {
+        copy_text(signal->user_key, sizeof(signal->user_key), "smctx:");
+        copy_text(signal->user_key + strlen(signal->user_key),
+                  sizeof(signal->user_key) - strlen(signal->user_key), signal->sm_context_ref);
+    }
+}
+
+void g5sbi_config_init(struct g5sbi_config *config, const char *home_plmn)
+{
+    if (config == NULL) {
+        return;
+    }
+    memset(config, 0, sizeof(*config));
+    copy_text(config->home_plmn, sizeof(config->home_plmn), home_plmn);
+    config->infer_local_by_interface = true;
+}
+
+int g5sbi_parse_json(enum g5sbi_interface interface_type, enum g5sbi_message_type message_type,
+                     const char *method, const char *path, const uint8_t *body, size_t body_len,
+                     const struct g5sbi_config *config, struct g5sbi_signal *output)
+{
+    yyjson_doc *doc;
+    yyjson_val *root;
+    yyjson_val *snssai;
+    yyjson_val *serving_network;
+    char pdu_session[32] = {0};
+
+    if (output == NULL || body == NULL || body_len == 0U || body_len > 1024U * 1024U) {
+        return -1;
+    }
+    memset(output, 0, sizeof(*output));
+    output->interface_type = (uint8_t)interface_type;
+    output->message_type = (uint8_t)message_type;
+    copy_text(output->method, sizeof(output->method), method);
+    copy_text(output->path, sizeof(output->path), path);
+
+    doc = yyjson_read((const char *)body, body_len, 0);
+    if (doc == NULL) {
+        return -1;
+    }
+    root = yyjson_doc_get_root(doc);
+    if (!yyjson_is_obj(root)) {
+        yyjson_doc_free(doc);
+        return -1;
+    }
+
+    output->procedure = infer_procedure(method, path, root);
+    (void)json_copy_key(root, "supi", output->supi, sizeof(output->supi));
+    (void)json_copy_key(root, "gpsi", output->gpsi, sizeof(output->gpsi));
+    (void)json_copy_key(root, "pei", output->pei, sizeof(output->pei));
+    (void)json_copy_key(root, "dnn", output->dnn, sizeof(output->dnn));
+    (void)json_copy_key(root, "cause", output->cause, sizeof(output->cause));
+    (void)json_copy_key(root, "requestType", output->request_type, sizeof(output->request_type));
+    (void)json_copy_key(root, "ratType", output->rat_type, sizeof(output->rat_type));
+    (void)json_copy_key(root, "anType", output->access_type, sizeof(output->access_type));
+    (void)json_copy_key(root, "servingNfId", output->serving_nf_id, sizeof(output->serving_nf_id));
+    if (!json_copy_key(root, "hSmfUri", output->smf_uri, sizeof(output->smf_uri))) {
+        (void)json_copy_key(root, "smfUri", output->smf_uri, sizeof(output->smf_uri));
+    }
+    if (json_copy_key(root, "pduSessionId", pdu_session, sizeof(pdu_session))) {
+        unsigned long value = strtoul(pdu_session, NULL, 10);
+        if (value <= UINT16_MAX) {
+            output->pdu_session_id = (uint16_t)value;
+            output->has_pdu_session_id = true;
+        }
+    }
+    snssai = yyjson_obj_get(root, "sNssai");
+    if (snssai == NULL) {
+        snssai = yyjson_obj_get(root, "hplmnSnssai");
+    }
+    if (snssai != NULL) {
+        (void)json_copy_key(snssai, "sst", output->snssai_sst, sizeof(output->snssai_sst));
+        (void)json_copy_key(snssai, "sd", output->snssai_sd, sizeof(output->snssai_sd));
+    }
+    serving_network = yyjson_obj_get(root, "servingNetwork");
+    copy_plmn(serving_network, output->serving_plmn, sizeof(output->serving_plmn));
+    derive_home_plmn(output->supi, output->serving_plmn, config, output->home_plmn,
+                     sizeof(output->home_plmn));
+    extract_guami(root, output->guami, sizeof(output->guami));
+    extract_ue_location(root, output->ue_location, sizeof(output->ue_location));
+    extract_pdu_address(root, output);
+    extract_sm_context_ref(path, output->sm_context_ref, sizeof(output->sm_context_ref));
+    if (output->sm_context_ref[0] == '\0') {
+        (void)json_copy_key(root, "smContextRef", output->sm_context_ref,
+                            sizeof(output->sm_context_ref));
+    }
+    output->n1_sm_msg_len = (uint32_t)json_binary_hint_len(root, "n1SmMsg");
+    if (output->n1_sm_msg_len == 0U) {
+        output->n1_sm_msg_len = (uint32_t)json_binary_hint_len(root, "n1Info");
+    }
+    output->n2_sm_info_len = (uint32_t)json_binary_hint_len(root, "n2SmInfo");
+    if (output->n2_sm_info_len == 0U) {
+        output->n2_sm_info_len = (uint32_t)json_binary_hint_len(root, "n2Info");
+    }
+    classify_roaming(output, config);
+    choose_user_key(output);
+    yyjson_doc_free(doc);
+    return output->procedure == G5SBI_PROC_UNKNOWN && output->user_key[0] == '\0' ? -1 : 0;
+}
+
+static uint64_t fnv1a64(const char *text)
+{
+    uint64_t hash = UINT64_C(1469598103934665603);
+    const uint8_t *p = (const uint8_t *)text;
+
+    while (*p != 0U) {
+        hash ^= *p++;
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash == 0U ? 1U : hash;
+}
+
+void g5sbi_user_table_init(struct g5sbi_user_table *table)
+{
+    if (table != NULL) {
+        memset(table, 0, sizeof(*table));
+    }
+}
+
+static struct g5sbi_user_node *find_node(struct g5sbi_user_table *table, const char *key)
+{
+    size_t i;
+
+    for (i = 0U; i < G5SBI_MAX_USERS; i++) {
+        if (table->nodes[i].used && strcmp(table->nodes[i].key, key) == 0) {
+            return &table->nodes[i];
+        }
+    }
+    return NULL;
+}
+
+const struct g5sbi_user_node *g5sbi_user_table_find(const struct g5sbi_user_table *table,
+                                                    const char *key)
+{
+    size_t i;
+
+    if (table == NULL || key == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < G5SBI_MAX_USERS; i++) {
+        if (table->nodes[i].used && strcmp(table->nodes[i].key, key) == 0) {
+            return &table->nodes[i];
+        }
+    }
+    return NULL;
+}
+
+const struct g5sbi_user_node *g5sbi_user_table_find_context(const struct g5sbi_user_table *table,
+                                                            const char *sm_context_ref)
+{
+    size_t i;
+
+    if (table == NULL || sm_context_ref == NULL || sm_context_ref[0] == '\0') {
+        return NULL;
+    }
+    for (i = 0U; i < G5SBI_MAX_USERS; i++) {
+        if (table->nodes[i].used && strcmp(table->nodes[i].sm_context_ref, sm_context_ref) == 0) {
+            return &table->nodes[i];
+        }
+    }
+    return NULL;
+}
+
+struct g5sbi_user_node *g5sbi_user_table_upsert(struct g5sbi_user_table *table,
+                                                struct g5sbi_signal *signal, uint64_t ts_ns)
+{
+    struct g5sbi_user_node *node;
+    size_t i;
+
+    if (table == NULL || signal == NULL || signal->user_key[0] == '\0') {
+        return NULL;
+    }
+    node = find_node(table, signal->user_key);
+    if (node == NULL) {
+        bool reuse = table->count >= G5SBI_MAX_USERS;
+        uint64_t oldest = UINT64_MAX;
+
+        if (!reuse) {
+            for (i = 0U; i < G5SBI_MAX_USERS; i++) {
+                if (!table->nodes[i].used) {
+                    node = &table->nodes[i];
+                    break;
+                }
+            }
+        } else {
+            for (i = 0U; i < G5SBI_MAX_USERS; i++) {
+                if (table->nodes[i].used && table->nodes[i].last_seen_ns < oldest) {
+                    oldest = table->nodes[i].last_seen_ns;
+                    node = &table->nodes[i];
+                }
+            }
+        }
+        if (node == NULL) {
+            return NULL;
+        }
+        memset(node, 0, sizeof(*node));
+        node->used = true;
+        node->node_id = fnv1a64(signal->user_key);
+        copy_text(node->key, sizeof(node->key), signal->user_key);
+        node->first_seen_ns = ts_ns;
+        if (!reuse) {
+            table->count++;
+        }
+    }
+    node->last_seen_ns = ts_ns;
+    node->last_procedure = signal->procedure;
+    node->roaming = signal->roaming;
+    if (signal->procedure < ARRAY_LEN(node->procedure_seen)) {
+        node->procedure_seen[signal->procedure]++;
+    }
+    copy_text(node->supi, sizeof(node->supi), signal->supi);
+    copy_text(node->gpsi, sizeof(node->gpsi), signal->gpsi);
+    copy_text(node->pei, sizeof(node->pei), signal->pei);
+    copy_text(node->home_plmn, sizeof(node->home_plmn), signal->home_plmn);
+    copy_text(node->serving_plmn, sizeof(node->serving_plmn), signal->serving_plmn);
+    copy_text(node->guami, sizeof(node->guami), signal->guami);
+    copy_text(node->dnn, sizeof(node->dnn), signal->dnn);
+    copy_text(node->ue_ip, sizeof(node->ue_ip), signal->ue_ip);
+    copy_text(node->ue_ipv6_prefix, sizeof(node->ue_ipv6_prefix), signal->ue_ipv6_prefix);
+    copy_text(node->sm_context_ref, sizeof(node->sm_context_ref), signal->sm_context_ref);
+    if (signal->has_pdu_session_id) {
+        node->pdu_session_id = signal->pdu_session_id;
+        node->has_pdu_session_id = true;
+    }
+    signal->user_node_id = node->node_id;
+    return node;
+}
+
+static void put_u16le(uint8_t output[2], uint16_t value)
+{
+    output[0] = (uint8_t)value;
+    output[1] = (uint8_t)(value >> 8U);
+}
+
+static void put_u32le(uint8_t output[4], uint32_t value)
+{
+    output[0] = (uint8_t)value;
+    output[1] = (uint8_t)(value >> 8U);
+    output[2] = (uint8_t)(value >> 16U);
+    output[3] = (uint8_t)(value >> 24U);
+}
+
+static void put_u64le(uint8_t output[8], uint64_t value)
+{
+    size_t i;
+
+    for (i = 0U; i < 8U; i++) {
+        output[i] = (uint8_t)(value >> (i * 8U));
+    }
+}
+
+static void add_scalar_tlvs(const struct g5sbi_signal *s, struct dp_event_tlv *tlvs, size_t *count,
+                            const uint8_t *interface_u8, const uint8_t *msg_u8,
+                            const uint8_t *proc_u8, const uint8_t *roaming_u8,
+                            const uint8_t status_le[2], const uint8_t pdu_le[2],
+                            const uint8_t node_le[8], const uint8_t n1_le[4],
+                            const uint8_t n2_le[4])
+{
+    tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_INTERFACE, 1U, interface_u8};
+    tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_MESSAGE_TYPE, 1U, msg_u8};
+    tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_PROCEDURE, 1U, proc_u8};
+    tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_ROAMING, 1U, roaming_u8};
+    if (s->http_status != 0U) {
+        tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_HTTP_STATUS, 2U, status_le};
+    }
+    if (s->has_pdu_session_id) {
+        tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_PDU_SESSION_ID, 2U, pdu_le};
+    }
+    if (s->user_node_id != 0U) {
+        tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_USER_NODE_ID, 8U, node_le};
+    }
+    if (s->n1_sm_msg_len != 0U) {
+        tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_N1_SM_MSG_LEN, 4U, n1_le};
+    }
+    if (s->n2_sm_info_len != 0U) {
+        tlvs[(*count)++] = (struct dp_event_tlv){G5SBI_TLV_N2_SM_INFO_LEN, 4U, n2_le};
+    }
+}
+
+static void add_string_tlv(struct dp_event_tlv *tlvs, size_t *count, uint16_t field,
+                           const char *value)
+{
+    if (value != NULL && value[0] != '\0') {
+        tlvs[(*count)++] =
+            (struct dp_event_tlv){field, (uint16_t)strlen(value), (const uint8_t *)value};
+    }
+}
+
+int g5sbi_encode_tlvs(const struct g5sbi_signal *signal, uint8_t *output, size_t capacity,
+                      size_t *written)
+{
+    struct dp_event_tlv tlvs[40];
+    size_t count = 0U;
+    uint8_t interface_u8;
+    uint8_t msg_u8;
+    uint8_t proc_u8;
+    uint8_t roaming_u8;
+    uint8_t status_le[2] = {0};
+    uint8_t pdu_le[2] = {0};
+    uint8_t node_le[8] = {0};
+    uint8_t n1_le[4] = {0};
+    uint8_t n2_le[4] = {0};
+    enum dp_event_status status;
+
+    if (signal == NULL || output == NULL || written == NULL) {
+        return -1;
+    }
+    interface_u8 = signal->interface_type;
+    msg_u8 = signal->message_type;
+    proc_u8 = signal->procedure;
+    roaming_u8 = signal->roaming;
+    put_u16le(status_le, signal->http_status);
+    put_u16le(pdu_le, signal->pdu_session_id);
+    put_u64le(node_le, signal->user_node_id);
+    put_u32le(n1_le, signal->n1_sm_msg_len);
+    put_u32le(n2_le, signal->n2_sm_info_len);
+
+    add_scalar_tlvs(signal, tlvs, &count, &interface_u8, &msg_u8, &proc_u8, &roaming_u8, status_le,
+                    pdu_le, node_le, n1_le, n2_le);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_METHOD, signal->method);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_PATH, signal->path);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_SUPI, signal->supi);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_GPSI, signal->gpsi);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_PEI, signal->pei);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_HOME_PLMN, signal->home_plmn);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_SERVING_PLMN, signal->serving_plmn);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_GUAMI, signal->guami);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_DNN, signal->dnn);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_SNSSAI_SST, signal->snssai_sst);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_SNSSAI_SD, signal->snssai_sd);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_SM_CONTEXT_REF, signal->sm_context_ref);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_UE_LOCATION, signal->ue_location);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_UE_IP, signal->ue_ip);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_UE_IPV6_PREFIX, signal->ue_ipv6_prefix);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_CAUSE, signal->cause);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_REQUEST_TYPE, signal->request_type);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_RAT_TYPE, signal->rat_type);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_ACCESS_TYPE, signal->access_type);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_SERVING_NF_ID, signal->serving_nf_id);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_SMF_URI, signal->smf_uri);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_USER_KEY, signal->user_key);
+    add_string_tlv(tlvs, &count, G5SBI_TLV_ROAMING_BASIS, signal->roaming_basis);
+
+    status = dp_event_tlvs_encode(output, capacity, tlvs, count, written);
+    return status == DP_EVENT_OK ? 0 : -1;
+}
+
+int g5sbi_encode_tlv_frame(const struct g5sbi_signal *signal, uint64_t ts_ns, uint8_t *output,
+                           size_t capacity, size_t *written)
+{
+    size_t payload_len = 0U;
+    uint8_t *payload;
+
+    if (output == NULL || written == NULL || capacity < G5SBI_TLVLOG_HEADER_SIZE) {
+        return -1;
+    }
+    payload = output + G5SBI_TLVLOG_HEADER_SIZE;
+    if (g5sbi_encode_tlvs(signal, payload, capacity - G5SBI_TLVLOG_HEADER_SIZE, &payload_len) !=
+            0 ||
+        payload_len > UINT16_MAX) {
+        return -1;
+    }
+    put_u32le(output, G5SBI_TLVLOG_MAGIC);
+    put_u16le(output + 4U, G5SBI_TLVLOG_VERSION);
+    put_u16le(output + 6U, (uint16_t)payload_len);
+    put_u64le(output + 8U, ts_ns);
+    *written = G5SBI_TLVLOG_HEADER_SIZE + payload_len;
+    return 0;
+}
+
+const char *g5sbi_interface_name(uint8_t interface_type)
+{
+    switch ((enum g5sbi_interface)interface_type) {
+    case G5SBI_IF_N11:
+        return "N11";
+    case G5SBI_IF_N16:
+        return "N16";
+    default:
+        return "unknown";
+    }
+}
+
+const char *g5sbi_procedure_name(uint8_t procedure)
+{
+    switch ((enum g5sbi_procedure)procedure) {
+    case G5SBI_PROC_CREATE_SM_CONTEXT:
+        return "create-sm-context";
+    case G5SBI_PROC_UPDATE_SM_CONTEXT:
+        return "update-sm-context";
+    case G5SBI_PROC_RELEASE_SM_CONTEXT:
+        return "release-sm-context";
+    case G5SBI_PROC_RETRIEVE_SM_CONTEXT:
+        return "retrieve-sm-context";
+    case G5SBI_PROC_CREATE_UE_CONTEXT:
+        return "create-ue-context";
+    case G5SBI_PROC_N1N2_MESSAGE_TRANSFER:
+        return "n1n2-message-transfer";
+    case G5SBI_PROC_HANDOVER_UPDATE:
+        return "handover-update";
+    default:
+        return "unknown";
+    }
+}
+
+const char *g5sbi_roaming_name(uint8_t roaming)
+{
+    switch ((enum g5sbi_roaming)roaming) {
+    case G5SBI_ROAMING_NONE:
+        return "non-roaming";
+    case G5SBI_ROAMING_IN:
+        return "roam-in";
+    case G5SBI_ROAMING_OUT:
+        return "roam-out";
+    case G5SBI_ROAMING_FOREIGN:
+        return "foreign-roaming";
+    default:
+        return "unknown";
+    }
+}

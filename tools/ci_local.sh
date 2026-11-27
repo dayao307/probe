@@ -450,6 +450,11 @@ fuzzer_check() {
     local app_sig_corpus_dir="build/fuzz/corpus-app-sig-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_app.py --sig-fuzz-corpus "$app_sig_corpus_dir" || return 1
     build/fuzz/dp/app/fuzz-app-sig -runs=1000 "$app_sig_corpus_dir" || fuzz_status=1
+    local g5sbi_corpus_dir="build/fuzz/corpus-g5sbi-ci-$(date +%s)"
+    mkdir -p "$g5sbi_corpus_dir"
+    cp tests/fuzz/corpus-g5sbi/* "$g5sbi_corpus_dir/" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-g5sbi-libfuzzer" \
+        build/fuzz/tests/fuzz/fuzz-g5sbi -runs=1000 "$g5sbi_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
