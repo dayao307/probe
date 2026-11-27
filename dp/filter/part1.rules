@@ -1,0 +1,8 @@
+# T24 PCAP 回归规则（对应 tests/pcap/decode/part1.pcap）
+default_action=detect
+elephant_bytes=1048576
+acl id=1001 priority=200 action=detect_store proto=tcp src=192.0.2.0/24 dst=198.51.100.0/24 dport=80
+acl id=1002 priority=180 action=stats_only proto=udp dport=53 vlan=7
+acl id=1003 priority=150 action=drop family=ipv6 proto=udp src=2001:db8::/32 dport=53
+acl id=1004 priority=120 action=detect_store family=ipv6 proto=sctp src=2001:db8::/32 dport=5000:5010
+bpf id=2001 action=stats_only expr="icmp"
