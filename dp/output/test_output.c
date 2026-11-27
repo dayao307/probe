@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cmocka.h>
@@ -109,18 +110,28 @@ static void test_json(void **state)
 static void test_syslog_headers(void **state)
 {
     (void)state;
+    const char *tz = getenv("TZ");
+    char *saved_tz = tz == NULL ? NULL : strdup(tz);
+    if (tz != NULL) {
+        assert_non_null(saved_tz);
+    }
+    assert_int_equal(setenv("TZ", "UTC-8", 1), 0);
+    tzset();
     char header[128];
     assert_true(output_syslog_header(DP_OUTPUT_RFC5424, "probe01", 134U, SAMPLE_NS, header,
                                      sizeof(header)) > 0U);
     assert_string_equal(header, "<134>1 2023-11-14T22:13:20.123456Z probe01 probe - - - ");
     assert_true(output_syslog_header(DP_OUTPUT_RFC3164, "probe01", 13U, SAMPLE_NS, header,
                                      sizeof(header)) > 0U);
-    assert_string_equal(header, "<13>Nov 14 22:13:20 probe01 probe: ");
+    assert_string_equal(header, "<13>Nov 15 06:13:20 probe01 probe: ");
     assert_int_equal(
         output_syslog_header(DP_OUTPUT_RFC5424, "host two", 13U, SAMPLE_NS, header, sizeof(header)),
         0U);
     assert_int_equal(output_syslog_header(DP_OUTPUT_RFC5424, "host", 13U, SAMPLE_NS, header, 8U),
                      0U);
+    assert_int_equal(saved_tz == NULL ? unsetenv("TZ") : setenv("TZ", saved_tz, 1), 0);
+    free(saved_tz);
+    tzset();
 }
 
 static void test_file_append(void **state)

@@ -54,10 +54,12 @@ size_t output_syslog_header(enum dp_output_syslog_format format, const char *hos
         return 0U;
     }
     const time_t seconds = (time_t)(ts_ns / UINT64_C(1000000000));
-    struct tm utc;
+    struct tm timestamp;
+    struct tm *converted = format == DP_OUTPUT_RFC3164 ? localtime_r(&seconds, &timestamp)
+                                                       : gmtime_r(&seconds, &timestamp);
     int n;
-    if (gmtime_r(&seconds, &utc) == NULL || utc.tm_year < 0 || utc.tm_year > 8099 ||
-        utc.tm_mon < 0 || utc.tm_mon >= 12) {
+    if (converted == NULL || timestamp.tm_year < 0 || timestamp.tm_year > 8099 ||
+        timestamp.tm_mon < 0 || timestamp.tm_mon >= 12) {
         return 0U;
     }
     if (format == DP_OUTPUT_RFC5424) {
@@ -68,12 +70,14 @@ size_t output_syslog_header(enum dp_output_syslog_format format, const char *hos
             n = snprintf(buffer, capacity,
                          "<%u>1 %04d-%02d-%02dT%02d:%02d:%02d.%06uZ %s "
                          "probe - - - ",
-                         priority, utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour,
-                         utc.tm_min, utc.tm_sec, usec, host);
+                         priority, timestamp.tm_year + 1900, timestamp.tm_mon + 1,
+                         timestamp.tm_mday, timestamp.tm_hour, timestamp.tm_min, timestamp.tm_sec,
+                         usec, host);
         }
     } else if (format == DP_OUTPUT_RFC3164) {
         n = snprintf(buffer, capacity, "<%u>%s %2d %02d:%02d:%02d %s probe: ", priority,
-                     months[utc.tm_mon], utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec, host);
+                     months[timestamp.tm_mon], timestamp.tm_mday, timestamp.tm_hour,
+                     timestamp.tm_min, timestamp.tm_sec, host);
     } else {
         return 0U;
     }

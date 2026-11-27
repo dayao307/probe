@@ -14,7 +14,7 @@
 
 - TLV 标量用定宽小端；IP 是 4 或 16 字节网络序地址，MAC 是 6 字节，bytes 以 base64 输出。字符串/枚举为无终止符的 UTF‑8，`list_u16` 是紧凑小端数组，`list_string` 每个元素为 `u16le 长度 + UTF‑8`，数组上限按 T12 字段描述符。除 `record_type` 的分流值外，不校验枚举文本的值域（冻结 C 生成物未提供值表）。
 - `DP_EVENT_XDR` 必须带 `record_type` TLV 以选择协议；session/file/alert 类型可省略该字段，自动由事件头推导。统计事件只接受已有 T12 公共字段。正式指标与设备状态 schema 见接口申请；不输出自造 JSON 键。
-- 设备 ID、链路标签、绝对 UTC 纳秒时间由生产者提供相应 TLV；原始 TSC 不作为绝对时间。缺少常量格式版本时注入 T12 schema 版本；缺少全局会话 ID 时以头部非零 ID 的十六进制作实例内回退。跨设备全局串与 `record_id/out_seq/boot_id` 仍由 T28 定义。Syslog 无时间时 RFC 5424 使用 NILVALUE，RFC 3164 使用 UTC epoch 回退。
+- 设备 ID、链路标签、绝对 UTC 纳秒时间由生产者提供相应 TLV；原始 TSC 不作为绝对时间。缺少常量格式版本时注入 T12 schema 版本；缺少全局会话 ID 时以头部非零 ID 的十六进制作实例内回退。跨设备全局串与 `record_id/out_seq/boot_id` 仍由 T28 定义。Syslog RFC 5424 输出 UTC（无时间时使用 NILVALUE）；RFC 3164 按探针进程本地时区输出（无时间时将 Unix epoch 转为当地时间）。
 - 本分片没有磁盘缓存、断点续传或丢弃优先级。即使 Kafka 自带重试，队列满、交付超时或关机仍可能丢失。ClickHouse、IPFIX 与公开目的地插件 API 均留到第 2 部分。
 
 ## 验证
