@@ -58,6 +58,30 @@ static void print_stage(const struct pkt_meta *meta)
            meta->tunnel_type, meta->tunnel_depth);
 }
 
+/* 按 mbuf 数据区大小拆段复制，支持超长帧。 / Copy into a segment chain for jumbo frames. */
+static struct rte_mbuf *copy_chain(struct rte_mempool *pool, const uint8_t *data, uint32_t size)
+{
+    struct rte_mbuf *head = NULL;
+    uint32_t done = 0U;
+    while (size <= UINT16_MAX && (done < size || head == NULL)) {
+        struct rte_mbuf *seg = rte_pktmbuf_alloc(pool);
+        uint16_t room = seg == NULL ? 0U : rte_pktmbuf_tailroom(seg);
+        uint16_t chunk = (uint16_t)(size - done < room ? size - done : room);
+        if (seg == NULL || (head != NULL && rte_pktmbuf_chain(head, seg) != 0)) {
+            rte_pktmbuf_free(seg);
+            rte_pktmbuf_free(head);
+            return NULL;
+        }
+        head = head == NULL ? seg : head;
+        memcpy(rte_pktmbuf_append(seg, chunk), data + done, chunk);
+        if (seg != head) {
+            head->pkt_len += chunk;
+        }
+        done += chunk;
+    }
+    return done == size ? head : (rte_pktmbuf_free(head), NULL);
+}
+
 #define STAGE_POOL 255U
 #define STAGE_ENTRIES 64U
 #define STAGE_FRAGS 8U
@@ -92,14 +116,11 @@ static int run_stage(pcap_t *capture)
     const u_char *data;
     int status;
     while ((status = pcap_next_ex(capture, &header, &data)) == 1) {
-        struct rte_mbuf *packet = rte_pktmbuf_alloc(pool);
-        void *room = packet == NULL ? NULL : rte_pktmbuf_append(packet, (uint16_t)header->caplen);
-        if (room == NULL || header->caplen > UINT16_MAX) {
-            rte_pktmbuf_free(packet);
+        struct rte_mbuf *packet = copy_chain(pool, data, header->caplen);
+        if (packet == NULL) {
             status = PCAP_ERROR;
             break;
         }
-        memcpy(room, data, header->caplen);
         struct pkt_meta *meta = pkt_meta_from_mbuf(packet);
         pkt_meta_init(meta);
         meta->timestamp_tsc =
