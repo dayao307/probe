@@ -105,7 +105,7 @@ void dp_decode_redist_send(struct dp_decode_worker *worker, struct rte_mbuf **pa
                            uint8_t *next, const uint16_t *dest, uint16_t count, uint32_t pending)
 {
     struct dp_decode_redist *r = worker->redist;
-    struct rte_mbuf *group[DP_MAX_BURST];
+    struct rte_mbuf *group[DP_MAX_BURST] = {NULL};
     uint16_t index[DP_MAX_BURST];
     while (pending != 0U) {
         uint16_t first = (uint16_t)__builtin_ctz(pending);
