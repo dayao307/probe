@@ -5,6 +5,7 @@
 #include "filter.h"
 
 #include <inttypes.h>
+#include <netinet/in.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -196,6 +197,10 @@ bool dp_filter_rule_valid(const struct dp_filter_rule *rule)
     if (rule->vlan_id > 4095U || rule->vlan_mask > 4095U) {
         return false;
     }
+    if (rule->tcp_flags_mask != 0U && rule->proto_mask != 0U &&
+        (rule->proto & rule->proto_mask) != (IPPROTO_TCP & rule->proto_mask)) {
+        return false;
+    }
     if (rule->ip_version == 4U) {
         if (rule->addr.ipv4.src_prefix > 32U || rule->addr.ipv4.dst_prefix > 32U) {
             return false;
@@ -271,8 +276,14 @@ static struct rte_acl_ctx *build_acl_v4(const struct dp_filter_rule *rules, uint
         ar->data.priority = (int32_t)r->priority;
         ar->data.userdata = idx + 1U;
 
-        ar->field[0].value.u8 = (uint8_t)(r->proto & r->proto_mask);
-        ar->field[0].mask_range.u8 = r->proto_mask;
+        uint8_t proto_val = (uint8_t)(r->proto & r->proto_mask);
+        uint8_t proto_mask = r->proto_mask;
+        if (r->tcp_flags_mask != 0U && proto_mask == 0U) {
+            proto_val = IPPROTO_TCP;
+            proto_mask = 0xFFU;
+        }
+        ar->field[0].value.u8 = proto_val;
+        ar->field[0].mask_range.u8 = proto_mask;
 
         ar->field[1].value.u32 = r->addr.ipv4.src_ip;
         ar->field[1].mask_range.u32 = r->addr.ipv4.src_prefix;
@@ -373,8 +384,14 @@ static struct rte_acl_ctx *build_acl_v6(const struct dp_filter_rule *rules, uint
         ar->data.priority = (int32_t)r->priority;
         ar->data.userdata = idx + 1U;
 
-        ar->field[0].value.u8 = (uint8_t)(r->proto & r->proto_mask);
-        ar->field[0].mask_range.u8 = r->proto_mask;
+        uint8_t proto_val = (uint8_t)(r->proto & r->proto_mask);
+        uint8_t proto_mask = r->proto_mask;
+        if (r->tcp_flags_mask != 0U && proto_mask == 0U) {
+            proto_val = IPPROTO_TCP;
+            proto_mask = 0xFFU;
+        }
+        ar->field[0].value.u8 = proto_val;
+        ar->field[0].mask_range.u8 = proto_mask;
 
         for (uint32_t s = 0U; s < 4U; ++s) {
             ar->field[1U + s].value.u32 = be32_load(&r->addr.ipv6.src_ip[s * 4U]);
