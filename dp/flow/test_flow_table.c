@@ -137,6 +137,43 @@ static void aging(void **state)
     teardown(worker);
 }
 
+static void expired_hash_hit(void **state)
+{
+    struct flow_worker_params params = flow_test_params(4U);
+    struct flow_worker *worker;
+    struct pkt_meta a = {0};
+    struct pkt_meta b = {0};
+    struct pkt_meta *metas[] = {&a, &b};
+    const uint32_t lengths[] = {64U, 64U};
+    struct dp_flow *old;
+
+    (void)state;
+    params.tcp_timeout = FLOW_TIMEOUT_MAX;
+    worker = flow_worker_create("flow-expired-hit", &params);
+    assert_non_null(worker);
+    flow_test_meta(&a, 1U, 10U, false);
+    old = send_meta(worker, &a);
+    assert_non_null(old);
+    a.timestamp_tsc = 3610U;
+    flow_test_meta(&b, 1U, 3610U, true);
+    assert_true(dp_flow_inflight_acquire(old));
+    flow_worker_process(worker, metas, lengths, 2U);
+    assert_null(a.flow);
+    assert_null(b.flow);
+    assert_int_equal(old->cl0.last_tsc, 10U);
+    assert_int_equal(flow_worker_stats(worker)->not_created_expired_busy, 2U);
+    assert_true(dp_flow_inflight_release(old));
+
+    flow_worker_process(worker, metas, lengths, 2U);
+    assert_non_null(a.flow);
+    assert_ptr_equal(b.flow, a.flow);
+    assert_int_equal(b.direction, PKT_DIR_S2C);
+    assert_int_equal(a.flow->cl0.first_tsc, 3610U);
+    assert_int_equal(flow_worker_stats(worker)->created, 2U);
+    assert_int_equal(flow_worker_stats(worker)->expired, 1U);
+    teardown(worker);
+}
+
 static void rate_limit(void **state)
 {
     struct flow_worker_params params = flow_test_params(16U);
@@ -291,11 +328,9 @@ static void ten_million(void **state)
 int main(int argc, char **argv)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(normalize),
-        cmocka_unit_test(burst_eviction),
-        cmocka_unit_test(aging),
-        cmocka_unit_test(rate_limit),
-        cmocka_unit_test(deallocated_after_qsbr),
+        cmocka_unit_test(normalize),      cmocka_unit_test(burst_eviction),
+        cmocka_unit_test(aging),          cmocka_unit_test(expired_hash_hit),
+        cmocka_unit_test(rate_limit),     cmocka_unit_test(deallocated_after_qsbr),
         cmocka_unit_test(stage_contract),
     };
     const struct CMUnitTest capacity[] = {cmocka_unit_test(ten_million)};

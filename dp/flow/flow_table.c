@@ -39,6 +39,7 @@ struct flow_node {
     uint8_t origin;
     uint8_t timeout_class;
     bool pinned;
+    bool bound;
 };
 
 struct source_key {
@@ -521,8 +522,29 @@ static void flow_touch(struct flow_worker *w, struct dp_flow *flow, struct pkt_m
         lru_append(w, id);
     }
     w->nodes[id].pinned = true;
+    w->nodes[id].bound = true;
     meta->flow = flow;
     meta->direction = direction;
+}
+
+static bool flow_expire_hit(struct flow_worker *w, struct dp_flow *flow, uint16_t offset,
+                            uint16_t count, void *const *matches, uint64_t *hits)
+{
+    uint32_t id = (uint32_t)(flow - w->flows);
+    struct flow_node *node = &w->nodes[id];
+
+    if (node->bound) {
+        return false;
+    }
+    for (uint16_t i = offset + 1U; i < count; i++) {
+        uint64_t bit = UINT64_C(1) << i;
+
+        if ((*hits & bit) != 0U && matches[i] == flow) {
+            *hits &= ~bit;
+        }
+    }
+    node->pinned = false;
+    return flow_release(w, id, CLOSE_EXPIRED);
 }
 
 void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
@@ -584,6 +606,17 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
         } else if (rte_hash_lookup_with_hash_data(w->table, lookup[i], hashes[i], &existing) >= 0) {
             flow = existing;
         } else {
+            flow = NULL;
+        }
+        if (flow != NULL && metas[pos]->timestamp_tsc > flow->cl0.last_tsc &&
+            metas[pos]->timestamp_tsc / w->hz >= deadline(w, (uint32_t)(flow - w->flows))) {
+            if (!flow_expire_hit(w, flow, i, n, matches, &hits)) {
+                w->stats.not_created_expired_busy++;
+                continue;
+            }
+            flow = NULL;
+        }
+        if (flow == NULL) {
             flow = flow_create(w, metas[pos], &keys[i], hashes[i], dirs[i]);
         }
         if (flow != NULL) {
@@ -595,6 +628,7 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
 
         if (flow != NULL) {
             w->nodes[flow - w->flows].pinned = false;
+            w->nodes[flow - w->flows].bound = false;
         }
     }
 }

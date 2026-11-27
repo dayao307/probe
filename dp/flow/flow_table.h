@@ -32,6 +32,7 @@ struct flow_worker_stats {
     uint64_t evicted;
     uint64_t flushed;
     uint64_t not_created_full;
+    uint64_t not_created_expired_busy;
     uint64_t rate_limited;
     uint64_t source_table_full;
     uint64_t invalid_key;
