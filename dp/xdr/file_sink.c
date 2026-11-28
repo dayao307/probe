@@ -815,25 +815,26 @@ static bool open_kind_file(struct dp_xdr_file_sink *sink, enum dp_xdr_kind kind,
     if (!format_utc_stamp(now_ns, stamp)) {
         return false;
     }
-    char final_name[XDR_NAME_MAX], path[XDR_PATH_MAX], ok_probe[XDR_PATH_MAX];
+    char path[XDR_PATH_MAX];
+    char ok_probe[XDR_PATH_MAX];
     bool found_slot = false;
     uint64_t seq = 0U;
     for (unsigned attempt = 0U; attempt < 100000U; attempt++) {
         seq = ++sink->next_seq[kind];
-        int nn =
-            snprintf(final_name, sizeof(final_name), "%s_%s_%s_%06" PRIu64 ".%s%s", sink->device_id,
-                     kind_str, stamp, seq, format_ext(sink->format), comp_ext(sink->compression));
-        if (nn <= 0 || (size_t)nn >= sizeof(final_name)) {
+        int nn = snprintf(f->final_name, sizeof(f->final_name), "%s_%s_%s_%06" PRIu64 ".%s%s",
+                          sink->device_id, kind_str, stamp, seq, format_ext(sink->format),
+                          comp_ext(sink->compression));
+        if (nn <= 0 || (size_t)nn >= sizeof(f->final_name)) {
             return false;
         }
-        int fn = snprintf(path, sizeof(path), "%s/%s", sink->dir, final_name);
-        int on = snprintf(ok_probe, sizeof(ok_probe), "%s/%s.ok", sink->dir, final_name);
-        if (fn <= 0 || (size_t)fn >= sizeof(path) || on <= 0 || (size_t)on >= sizeof(ok_probe)) {
+        int fn = snprintf(path, sizeof(path), "%s/%s", sink->dir, f->final_name);
+        int on = snprintf(ok_probe, sizeof(ok_probe), "%s/%s.ok", sink->dir, f->final_name);
+        if (fn <= 0 || (size_t)fn >= sizeof(f->final_path) || on <= 0 ||
+            (size_t)on >= sizeof(ok_probe)) {
             return false;
         }
-        if (access(path, F_OK) != 0 && access(ok_probe, F_OK) != 0) {
-            memcpy(f->final_name, final_name, (size_t)nn + 1U);
-            memcpy(f->final_path, path, (size_t)fn + 1U);
+        memcpy(f->final_path, path, (size_t)fn + 1U);
+        if (access(f->final_path, F_OK) != 0 && access(ok_probe, F_OK) != 0) {
             found_slot = true;
             break;
         }
@@ -841,13 +842,9 @@ static bool open_kind_file(struct dp_xdr_file_sink *sink, enum dp_xdr_kind kind,
     if (!found_slot) {
         return false;
     }
-    int tn;
-    if (sink->compression == DP_XDR_COMP_NONE) {
-        tn = snprintf(path, sizeof(path), "%s/.%s.tmp", sink->dir, final_name);
-    } else {
-        tn = snprintf(path, sizeof(path), "%s/.%s.raw.tmp", sink->dir, final_name);
-    }
-    if (tn <= 0 || (size_t)tn >= sizeof(path)) {
+    const char *suffix = sink->compression == DP_XDR_COMP_NONE ? ".tmp" : ".raw.tmp";
+    int tn = snprintf(path, sizeof(path), "%s/.%s%s", sink->dir, f->final_name, suffix);
+    if (tn <= 0 || (size_t)tn >= sizeof(f->tmp_path)) {
         return false;
     }
     memcpy(f->tmp_path, path, (size_t)tn + 1U);
