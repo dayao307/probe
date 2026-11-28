@@ -19,10 +19,10 @@
 | 8 | T23 | 已合并 | 第 1 部分：#11；第 2 部分：#17 | 2 | 第 2 部分缺口处理、单会话/全局内存上限、降级计数与检测深度控制已合入，x86 与鲲鹏原生均 0 FAIL |
 | 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
 | 10 | T25 | 已合并（#16） | 第 1 部分：#14；第 2 部分：#16 | 2 | x86 与鲲鹏原生门禁均 0 失败；下一步 T28 第 1 部分 |
-| 11 | T28 | 已合并 | 第 1 部分：#22；第 2 部分：#24 | 2 | 话单输出框架、文件 sink（JSONL/CSV、切分、.ok 清单、压缩线程、目录上限）与 `probe-xdr-up`（SFTP/FTP/Redis）已完成；鲲鹏原生门禁待补测 |
+| 11 | T28 | 已合并 | 第 1 部分：#22；第 2 部分：#24 | 2 | 话单输出框架、文件 sink（JSONL/CSV、切分、.ok 清单、压缩线程、目录上限）与 `probe-xdr-up`（SFTP/FTP/Redis）已完成；鲲鹏原生门禁已随 T30 第 1 部分（#25）补测通过 |
 | 12 | T26 | 已合并（#20） | 第 1 部分：#18；第 2 部分：#20 | 2 | ClickHouse 索引、热区覆盖与温区迁移已实现；告警回填及主链装配待接入 |
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
-| 14 | T30 | 未开始 | — | 0 | |
+| 14 | T30 | 待评审（第 1 部分） | `feature/T30-part1` | 1 | nDPI 有界封装；第 2 部分待本分片合并 |
 | 15 | T31 | 进行中 | 第 1 部分：#26 | 1 | HTTP/1.x 行/头/字段、chunked、gzip/deflate（限解压比与输出）已完成；第 2 部分待做 |
 | 16 | T32 | 未开始 | — | 0 | |
 | 17 | T33 | 未开始 | — | 0 | |
@@ -65,7 +65,7 @@
 
 ### 2026-11-28｜T31 第 1 部分交接
 
-- **任务/分片**：T31 第 1 部分（`feature/T31-part1`，PR #26，基于 `origin/main` `e722f36`）。
+- **任务/分片**：T31 第 1 部分（`feature/T31-part1`，PR #26，基于 `origin/main` `e722f36`，已合入含 T30 第 1 部分 `#25` 的最新 `main`）。
 - **完成内容**：
   - 新增 `dp/proto/http`：HTTP/1.x 双向流式状态机（任意字节切分）、请求/状态行与头部解析，提取 method/host/uri/version/status/UA/referer/XFF/cookie/请求与响应 Content-Type/体长度/location/server/auth_user（Basic/Digest，不存口令），字段截断可配置并输出 `*_truncated`。
   - chunked（含扩展与 trailer）、CL/TE 判定（RFC 9112 §6.3，走私类异常计数）、HEAD/1xx/204/304/CONNECT/101 处理；每会话 8 个事务表，满时最旧事务提前输出并计数；会话结束冲刷 `incomplete`/`gap`；缺口跳过或重新同步。
@@ -75,6 +75,16 @@
 - **未完成事项**：URL 多重解码与路径归一化（`http_uri_path`）、`http.*` 检测缓冲区、文件还原钩子接入、fuzz 1 小时长跑（第 2 部分）；解析阶段装配依赖 T30 注册表。zlib-ng/zlib 为 Zlib 许可证，不在 `DEPENDENCIES.yaml` 白名单内，待评审确认后登记。
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md)（probe/session_init/gap/session_free/buffers/session_size、注册表与事件出口）；模块内以 `http_parser_ops` 过渡，未修改 `dp/include/`、`schema/`。
 - **下一步**：**T31 第 2 部分**（`feature/T31-part2`），提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「续接提示词（第 2 个会话）」。
+
+### 2026-11-28｜T30 第 1 部分交接
+
+- **任务/分片**：T30 第 1 部分（`feature/T30-part1`，基于 `origin/main` `e722f36`）。
+- **完成内容**：新增 `dp/app` 的 nDPI 6.0 动态封装；每会话最多提交前八个载荷包，分类完成或退出时释放状态，结果写入 flow 和当前包；预分配有界内存并对容量不足降级计数。加入 cmocka、RTC/pipeline3 PCAP 回归、libFuzzer 和微基准，数据见 [T30 测试与调优报告](reports/T30-part1-ndpi.md)。
+- **未完成事项**：自研域名/SNI/IP 前缀特征库、RCU 热更新及自定义应用留给第 2 部分；生产主链及最终话单接线待接口评审。
+- **验证**：x86 `tools/ci_local.sh` 26 通过、5 跳过、0 失败；aarch64 交叉编译及 qemu-user 下 T30 单测、RTC/pipeline3 PCAP 验证通过；鲲鹏 920 原生（70 设备，提交 `579c827`）`tools/ci_local.sh` 25 通过、4 跳过、0 失败，应用识别微基准 3558.36 ns/包、已识别快速路径 5.02 ns/包。该结果同时补齐 T28 鲲鹏原生门禁。
+- **鲲鹏门禁修复**：T28 话单文件 sink 先在局部缓冲区格式化路径，检查长度后再复制到 sink，避免 openEuler GCC 12.3.1 的 `-Wrestrict` 编译失败；文件命名和边界不变。
+- **接口变更申请**：[T30 应用识别阶段接入](interface-change/T30-应用识别阶段接入.md)，需要在最终话单读取和会话回收前收尾识别；未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：本分片合入后继续 **T30 第 2 部分**（`feature/T30-part2`）；提示词位于 `docs/AI开发提示词.md`「T30 应用识别」→「续接提示词（第 2 个会话）」。
 
 ### 2026-11-28｜T28 第 2 部分交接
 

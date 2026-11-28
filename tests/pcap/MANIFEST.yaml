@@ -1546,3 +1546,13 @@ samples:
   sha256: 31b6d55828df059fe7c1382aa5b24d88712cebbe7a139f7c331c2eafb34029a3
   size_bytes: 1126
   expected_points: 缺口超时跳过与后续交付、乱序窗口跳过、单会话内存上限逐包降级、检测深度到限释放状态与 RTC/pipeline3 一致性
+- file: tests/pcap/protocols/http-1x/t30-port-8443.pcap
+  kind: support
+  category: t30-app
+  name: T30 非标准端口 HTTP 应用识别回归
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T30-part1/tests/pcap/gen/generate_app.py
+  license: 项目自有
+  sha256: caca86de700589c376dad16206da2318b0a8a104d66ac17d161d6bb8abd2a1f2
+  size_bytes: 527
+  expected_points: TCP 握手不占载荷额度、非标准端口双向载荷分类、识别后释放状态、RTC/pipeline3 一致性
