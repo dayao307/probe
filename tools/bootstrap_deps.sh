@@ -113,7 +113,7 @@ fetch_archive() {
     elif [[ "$PROBE_DEPS_MIRROR" =~ ^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)$ ]] &&
         command -v gh >/dev/null 2>&1; then
         gh release download --repo "${BASH_REMATCH[1]}" --pattern "$filename" \
-            --output "$destination" -- "${BASH_REMATCH[2]}"
+            --dir "${destination%/*}" -- "${BASH_REMATCH[2]}"
     elif [ -n "$PROBE_DEPS_MIRROR" ]; then
         curl -fL "$PROBE_DEPS_MIRROR/$filename" -o "$destination"
     else
