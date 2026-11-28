@@ -137,4 +137,8 @@ bool dp_xdr_get_stats(const struct dp_xdr *xdr, enum dp_xdr_kind kind, struct dp
 uint64_t dp_xdr_final_count(const struct dp_xdr *xdr);
 uint64_t dp_xdr_invalid_count(const struct dp_xdr *xdr);
 
+/* 返回记录类型规范名及最近一次分配的通道序号。 / Canonical kind name and last assigned sequence. */
+const char *dp_xdr_kind_name(enum dp_xdr_kind kind);
+uint64_t dp_xdr_last_seq(const struct dp_xdr *xdr);
+
 #endif

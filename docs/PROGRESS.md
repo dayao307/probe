@@ -19,7 +19,7 @@
 | 8 | T23 | 已合并 | 第 1 部分：#11；第 2 部分：#17 | 2 | 第 2 部分缺口处理、单会话/全局内存上限、降级计数与检测深度控制已合入，x86 与鲲鹏原生均 0 FAIL |
 | 9 | T24 | 已合并 | #13 | 1 | 用户确认合入 |
 | 10 | T25 | 已合并（#16） | 第 1 部分：#14；第 2 部分：#16 | 2 | x86 与鲲鹏原生门禁均 0 失败；下一步 T28 第 1 部分 |
-| 11 | T28 | 进行中（第 1 部分已合并） | 第 1 部分：见 `feature/T28-part1` PR | 1 | 输出线程话单框架；下一步 T28 第 2 部分 |
+| 11 | T28 | 已合并 | 第 1 部分：#22；第 2 部分：#24 | 2 | 话单输出框架、文件 sink（JSONL/CSV、切分、.ok 清单、压缩线程、目录上限）与 `probe-xdr-up`（SFTP/FTP/Redis）已完成；鲲鹏原生门禁待补测 |
 | 12 | T26 | 已合并（#20） | 第 1 部分：#18；第 2 部分：#20 | 2 | ClickHouse 索引、热区覆盖与温区迁移已实现；告警回填及主链装配待接入 |
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
 | 14 | T30 | 未开始 | — | 0 | |
@@ -63,6 +63,18 @@
 
 ## 交接记录（最新在最上）
 
+### 2026-11-28｜T28 第 2 部分交接
+
+- **任务/分片**：T28 第 2 部分（`feature/T28-part2`，PR #24，基于 `origin/main` `d9b6d18` 并合入含 T27 第 2 部分 `#23` 的最新 `main`）。
+- **完成内容**：
+  - `dp/xdr` 话单文件 sink（`file_sink.h`/`file_sink.c`）：支持 JSON Lines 与带 `#schema_version` 表头的 CSV（支持模板字段重排/重命名与 RFC 4180 转义），按时间（默认 60 秒）与大小（默认 64 MiB）切分；临时文件写入 + `fdatasync` + 原子改名；生成同名 `.ok` 清单（记录数、首末 `out_seq`、格式/schema 版本、压缩类型、文件大小与 SHA-256）；独立压缩线程（有界环形队列，支持 gzip 与可选 libzstd）；目录容量上限满时按 mtime 淘汰最旧已完成文件（先删 `.ok` 再删数据文件）。新增 `test-xdr-file-sink`、`bench-xdr-file`（已接入 `tools/ci_local.sh`），并扩展 `xdr-pcap` 与 `compare_pcap.py` 验证 `.ok` 与文件内容 SHA-256。
+  - `ctl/xdrup` 上传进程 `probe-xdr-up`（Go 1.22）：仅处理带 `.ok` 清单的完整文件并校验大小与 SHA-256；支持 SFTP（密码/私钥、`known_hosts` 主机校验、远端临时名、偏移续传、`PosixRename`/安全备份改名）与 FTP（`PASV` 同源对端 IP、`TYPE I`、`SIZE`/`REST` 续传、`RNFR`/`RNTO` 改名）；I/O 超时与上下文取消；指数退避重试；Redis RESP2（可选 TLS、回复限长、`HSET`/`HDEL`）状态写入；支持成功后删除/保留/TTL 本地保留策略（重启持久化标记校验 SHA-256）。覆盖单元测试、进程内 SFTP 故障注入测试及 Docker `atmoz/sftp:alpine` 断连恢复续传测试。
+  - 更新 `dp/xdr/README.md`、`ctl/xdrup/README.md` 与 `DEPENDENCIES.yaml`（记录 `libzstd`、`golang.org/x/crypto`、`github.com/pkg/sftp`）。
+- **未完成事项**：鲲鹏 920 原生 `tools/ci_local.sh` 与 ARM64 话单文件写入微基准因本次未连接鲲鹏机器暂未执行（用户指示直接合入），待连接鲲鹏后补跑验证；主链装配与上游/管理汇总接线延续第 1 部分接口变更申请。
+- **验证**：x86 `tools/ci_local.sh` 为 25 通过、5 跳过、0 失败（退出码 0，日志 `ci-local-20261128-043929.log`），单输出线程话单文件写入微基准 `bench-xdr-file` 为 1,017,101 条/秒（983.19 ns/条，阈值 ≥ 100,000 条/秒），`ctl/xdrup` 含 Docker SFTP 断连恢复测试全部通过。鲲鹏原生门禁：未执行（待补测）。
+- **接口变更申请**：无新增；延续 [T28-话单输出衔接](interface-change/T28-话单输出衔接.md)，未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：T28 与阶段 2 全部完成。按主序列继续 **T30 第 1 部分**（`feature/T30-part1`，应用识别），提示词位于 `docs/AI开发提示词.md`「T30 应用识别」→「提示词（第 1 个会话）」。
+
 ### 2026-11-28｜T27 第 2 部分交接
 
 - **任务/分片**：T27 第 2 部分（`feature/T27-part2`，基于 `origin/main` `0327401`，第 1 部分已由 #21 合入；合入前已合并含 T28 第 1 部分（#22）的 main）。
@@ -71,7 +83,6 @@
 - **验证**：两平台 `tools/ci_local.sh` 汇总见本 PR 描述；本模块 cmocka 扩到 11 项，RTC/三级 pipeline PCAP 对独立离线脚本逐字段对照 TopN、HLL 寄存器与 CMS 行，另有 ASan/UBSan、libFuzzer 和微基准。
 - **接口变更申请**：在 [T27-流量统计接入](interface-change/T27-流量统计接入.md) 追加第 2 部分（域名生产者、摘要记录的传输与落表、配置项）；未修改 `dp/include/` 或 `schema/`。
 - **下一步**：T27 完成。串行序号更早的 **T28 第 2 部分**（`feature/T28-part2`）待做，提示词见 `docs/AI开发提示词.md`「T28 dp/xdr 话单框架」→「续接提示词（第 2 个会话）」；T27 的直接后继为 **T30 第 1 部分**（`feature/T30-part1`），提示词见同文件「T30 应用识别」→「提示词（第 1 个会话）」。
-
 ### 2026-11-28｜T28 第 1 部分交接
 
 - **任务/分片**：T28 第 1 部分（`feature/T28-part1`，基于 `origin/main` `43392d7`）。

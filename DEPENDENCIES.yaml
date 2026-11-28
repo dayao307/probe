@@ -87,6 +87,26 @@ dependencies:
       apt: python3-yaml
       dnf: python3-pyyaml
     purpose: schema YAML parsing and validation
+  - name: libzstd
+    version: system
+    license: BSD-3-Clause
+    pkg_config: libzstd
+    linkage: shared
+    optional: true
+    packages:
+      apt: libzstd-dev
+      dnf: libzstd-devel
+    purpose: optional zstd compression in dp/xdr file sink compression thread
+  - name: golang.org/x/crypto
+    version: "v0.29.0"
+    license: BSD-3-Clause
+    linkage: static
+    purpose: SSH client transport for ctl/xdrup SFTP uploader
+  - name: github.com/pkg/sftp
+    version: "v1.13.7"
+    license: BSD-2-Clause
+    linkage: static
+    purpose: SFTP file transfer and resume for ctl/xdrup uploader
   - name: nDPI
     version: "6.0"
     pkg_version: "6.0.0"

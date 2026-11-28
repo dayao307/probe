@@ -435,6 +435,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
         build/native/dp/flow/bench-reasm tests/pcap/reasm/part1.pcap
     run_gate "单输出线程微基准（≥ 5 万条/秒）" \
         build/native/dp/output/bench-output tests/pcap/decode/part1.pcap
+    run_gate "单输出线程话单文件写入微基准（≥ 10 万条/秒）" \
+        build/native/dp/xdr/bench-xdr-file 100000
     run_gate "PCAP 策略存储热路径与写盘微基准（< 1000 ns/包）" \
         build/native/dp/pcap/bench-pcap-store
     if [ -f tests/pcap/MANIFEST.yaml ]; then

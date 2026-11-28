@@ -21,5 +21,6 @@ const char *xdr_lookup_app(const struct xdr_snapshot *snapshot, const char *app)
 bool xdr_net_valid(const struct dp_xdr_network *network);
 bool xdr_net_match(const struct dp_xdr_network *network, const struct dp_xdr_network *address);
 bool xdr_process(struct dp_xdr *xdr, const struct dp_output_json *input, uint16_t flags);
+const struct dp_xdr_field_desc *xdr_kind_fields(enum dp_xdr_kind kind, size_t *count);
 
 #endif
