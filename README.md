@@ -75,6 +75,25 @@ PROBE_DEPS_MIRROR=https://github.com/dayao307/probe/releases/download/deps-2026.
   tools/setup_env.sh
 ```
 
+#### 安装预编译库
+
+| 目标系统 | 归档 | 所含组件 |
+| --- | --- | --- |
+| Ubuntu 22.04 x86_64 | `probe-deps-x86_64-ubuntu22.04.tar.gz` | DPDK 24.11.3、nDPI 6.0、librdkafka 2.6.1、YARA 4.5.2、yyjson 0.10.0 |
+| openEuler 24.03 aarch64（鲲鹏 920） | `probe-deps-aarch64-openeuler24.03.tar.gz` | 同上，另含 Vectorscan 5.4.11、DPDK hns3 驱动 |
+
+在空目录执行以下命令，鲲鹏主机将 `bundle` 改为对应的归档名。归档含头文件和 pkg-config 配置，会写入 `/opt/probe-deps` 和 `/usr/local`；不要在不同系统或架构上混装，覆盖前请备份已有安装。nDPI（LGPLv3）只提供动态库，不含 `libndpi.a`。
+
+```sh
+bundle=probe-deps-x86_64-ubuntu22.04.tar.gz
+gh release download deps-2026.11 -R dayao307/probe -p "$bundle" -p SHA256SUMS &&
+  (awk -v bundle="$bundle" '$2 == bundle' SHA256SUMS | sha256sum -c -) &&
+  sudo tar -xzf "$bundle" -C / &&
+  sudo ldconfig
+```
+
+系统依赖仍由系统包管理器安装。安装完成后，`tools/setup_env.sh` 与 `tools/ci_local.sh` 会将预编译包的库和 pkg-config 目录加入对应的搜索路径。
+
 ## openEuler 24.03 鲲鹏构建依赖
 
 执行 `tools/setup_env.sh` 前，需有可用的 dnf 仓库并安装以下包：
