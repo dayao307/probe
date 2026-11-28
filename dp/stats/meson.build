@@ -1,9 +1,11 @@
+traffic_math = cc.find_library('m', required: false)
 traffic_includes = include_directories('.', '../include', '../core', '../io', '../flow')
-traffic_sources = files('traffic_stats.c', 'traffic_aggregate.c')
+traffic_sources = files('traffic_stats.c', 'traffic_aggregate.c', 'traffic_topn.c',
+  'traffic_sketch.c')
 traffic_library = static_library(
   'probe-dp-stats', traffic_sources,
   include_directories: traffic_includes,
-  dependencies: dpdk_dep,
+  dependencies: [dpdk_dep, traffic_math],
   install: false,
 )
 
@@ -11,7 +13,7 @@ if not cross_configure_only
   traffic_dep = declare_dependency(
     link_with: [traffic_library, dp_interfaces_lib],
     include_directories: traffic_includes,
-    dependencies: dpdk_dep,
+    dependencies: [dpdk_dep, traffic_math],
   )
   traffic_tests = executable('test-traffic-stats', 'test_traffic_stats.c',
     dependencies: [traffic_dep, cmocka_dep])
@@ -31,7 +33,7 @@ if not cross_configure_only
     traffic_fuzz_flags = ['-fsanitize=fuzzer,address,undefined', '-fno-sanitize-recover=all']
     traffic_fuzz = executable('fuzz-traffic-stats', 'fuzz_traffic_stats.c', traffic_sources,
       include_directories: traffic_includes,
-      dependencies: dpdk_dep,
+      dependencies: [dpdk_dep, traffic_math],
       link_with: dp_interfaces_lib,
       c_args: traffic_fuzz_flags + ['-fno-pie'],
       link_args: traffic_fuzz_flags + ['-no-pie'])
