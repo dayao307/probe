@@ -1,0 +1,324 @@
+#include "app_ndpi.h"
+#include "ndpi_pool.h"
+
+#include <string.h>
+#include <sys/types.h>
+
+#include <ndpi_api.h>
+#include <rte_malloc.h>
+
+#include "flow.h"
+#include "pkt_meta.h"
+
+#if NDPI_MAJOR != 6 || NDPI_MINOR != 0
+#error "DP-APP requires nDPI 6.0"
+#endif
+
+#define APP_SLOT_BASE (APP_NDPI_INSPECTING + 1U)
+#define APP_SLOT_NONE UINT32_MAX
+#define APP_MAX_SEGMENTS 64U
+
+struct app_slot {
+    struct dp_flow *flow;
+    uint32_t next;
+    uint8_t packets;
+    struct ndpi_flow_struct dpi;
+} __rte_cache_aligned;
+
+struct app_ndpi_worker {
+    struct ndpi_detection_module_struct *module;
+    struct app_slot *slots;
+    uint64_t tsc_hz;
+    uint32_t capacity;
+    uint32_t free_slot;
+    struct app_ndpi_stats stats;
+    struct app_ndpi_pool pool;
+    uint8_t scratch[UINT16_MAX];
+} __rte_cache_aligned;
+
+static bool initialized;
+
+bool app_ndpi_init(void)
+{
+    if (!initialized) {
+        app_ndpi_pool_install();
+        initialized =
+            ndpi_get_api_version() == NDPI_API_VERSION &&
+            ndpi_detection_get_sizeof_ndpi_flow_struct() == sizeof(struct ndpi_flow_struct);
+    }
+    return initialized;
+}
+
+static bool configure(struct ndpi_detection_module_struct *module)
+{
+    set_ndpi_debug_function(module, NULL);
+    return ndpi_set_config(module, NULL, "log.level", "0") == NDPI_CFG_OK &&
+           ndpi_set_config(module, "netflow", "enable", "disable") == NDPI_CFG_OK &&
+           ndpi_set_config(module, "tls", "metadata.cert_validity", "disable") == NDPI_CFG_OK &&
+           ndpi_set_config(module, NULL, "dpi.address_cache_size", "0") == NDPI_CFG_OK &&
+           ndpi_set_config(module, NULL, "hostname_dns_check", "disable") == NDPI_CFG_OK &&
+#ifdef HAVE_LIBGCRYPT
+           ndpi_set_config(module, "quic", "enable", "disable") == NDPI_CFG_OK &&
+#endif
+           ndpi_finalize_initialization(module) == 0;
+}
+
+struct app_ndpi_worker *app_ndpi_worker_create(uint32_t capacity, uint64_t tsc_hz, int socket_id)
+{
+    if (!initialized || capacity == 0U || capacity > APP_NDPI_MAX_FLOWS || tsc_hz == 0U ||
+        tsc_hz > UINT64_MAX / 1000U) {
+        return NULL;
+    }
+    struct app_ndpi_worker *worker =
+        rte_zmalloc_socket("app-ndpi-worker", sizeof(*worker), RTE_CACHE_LINE_SIZE, socket_id);
+    if (worker == NULL) {
+        return NULL;
+    }
+    worker->capacity = capacity;
+    worker->tsc_hz = tsc_hz;
+    worker->slots = rte_zmalloc_socket("app-ndpi-slots", capacity * sizeof(*worker->slots),
+                                       RTE_CACHE_LINE_SIZE, socket_id);
+    if (worker->slots == NULL || !app_ndpi_pool_init(&worker->pool, capacity, socket_id)) {
+        (void)app_ndpi_worker_destroy(worker);
+        return NULL;
+    }
+    for (uint32_t i = 0U; i < capacity; i++) {
+        worker->slots[i].next = i + 1U < capacity ? i + 1U : APP_SLOT_NONE;
+    }
+    worker->module = ndpi_init_detection_module(NULL, NDPI_LICENSE_FOR_PROFIT_LGPL);
+    if (worker->module == NULL || !configure(worker->module)) {
+        (void)app_ndpi_worker_destroy(worker);
+        return NULL;
+    }
+    return worker;
+}
+
+bool app_ndpi_worker_destroy(struct app_ndpi_worker *worker)
+{
+    if (worker == NULL || worker->stats.active != 0U) {
+        return false;
+    }
+    if (worker->module != NULL) {
+        ndpi_exit_detection_module(worker->module);
+    }
+    app_ndpi_pool_destroy(&worker->pool);
+    rte_free(worker->slots);
+    rte_free(worker);
+    return true;
+}
+
+const struct app_ndpi_stats *app_ndpi_worker_stats(const struct app_ndpi_worker *worker)
+{
+    return worker != NULL ? &worker->stats : NULL;
+}
+
+enum app_ndpi_status app_ndpi_flow_status(const struct dp_flow *flow)
+{
+    uint32_t status = flow != NULL ? flow->cl2.recognition_state : APP_NDPI_NEW;
+    return status >= APP_SLOT_BASE ? APP_NDPI_INSPECTING : (enum app_ndpi_status)status;
+}
+
+static struct app_slot *find_slot(struct app_ndpi_worker *worker, const struct dp_flow *flow)
+{
+    uint32_t handle = flow->cl2.recognition_state;
+    if (handle < APP_SLOT_BASE || handle - APP_SLOT_BASE >= worker->capacity) {
+        return NULL;
+    }
+    struct app_slot *slot = &worker->slots[handle - APP_SLOT_BASE];
+    return slot->flow == flow ? slot : NULL;
+}
+
+static struct app_slot *take_slot(struct app_ndpi_worker *worker, struct dp_flow *flow)
+{
+    uint32_t index = worker->free_slot;
+    if (index == APP_SLOT_NONE) {
+        worker->stats.flow_pool_full++;
+        flow->cl2.app_id = NDPI_PROTOCOL_UNKNOWN;
+        flow->cl2.recognition_state = APP_NDPI_DEGRADED;
+        return NULL;
+    }
+    struct app_slot *slot = &worker->slots[index];
+    worker->free_slot = slot->next;
+    slot->flow = flow;
+    slot->packets = 0U;
+    memset(&slot->dpi, 0, sizeof(slot->dpi));
+    flow->cl2.recognition_state = APP_SLOT_BASE + index;
+    worker->stats.active++;
+    return slot;
+}
+
+static void finish(struct app_ndpi_worker *worker, struct app_slot *slot, ndpi_protocol result)
+{
+    struct dp_flow *flow = slot->flow;
+    uint16_t id = result.proto.app_protocol != NDPI_PROTOCOL_UNKNOWN ? result.proto.app_protocol
+                                                                     : result.proto.master_protocol;
+    if (worker->pool.exhausted) {
+        worker->stats.memory_pool_full++;
+        id = NDPI_PROTOCOL_UNKNOWN;
+        flow->cl2.recognition_state = APP_NDPI_DEGRADED;
+    } else if (id == NDPI_PROTOCOL_UNKNOWN) {
+        worker->stats.unknown++;
+        flow->cl2.recognition_state = APP_NDPI_UNKNOWN;
+    } else {
+        worker->stats.classified++;
+        flow->cl2.recognition_state = APP_NDPI_CLASSIFIED;
+    }
+    flow->cl2.app_id = id;
+    ndpi_free_flow_data(&slot->dpi);
+    slot->flow = NULL;
+    slot->next = worker->free_slot;
+    worker->free_slot = (uint32_t)(slot - worker->slots);
+    worker->stats.active--;
+}
+
+bool app_ndpi_flow_close(struct app_ndpi_worker *worker, struct dp_flow *flow)
+{
+    if (worker == NULL || flow == NULL) {
+        return false;
+    }
+    enum app_ndpi_status status = app_ndpi_flow_status(flow);
+    if (status == APP_NDPI_INSPECTING) {
+        struct app_slot *slot = find_slot(worker, flow);
+        if (slot == NULL) {
+            return false;
+        }
+        app_ndpi_pool_enter(&worker->pool);
+        finish(worker, slot, ndpi_detection_giveup(worker->module, &slot->dpi));
+        app_ndpi_pool_leave();
+    } else if (status == APP_NDPI_NEW) {
+        flow->cl2.app_id = NDPI_PROTOCOL_UNKNOWN;
+        flow->cl2.recognition_state = APP_NDPI_UNKNOWN;
+        worker->stats.unknown++;
+    }
+    return true;
+}
+
+static bool readable_mbuf(const struct rte_mbuf *mbuf)
+{
+    if (mbuf->nb_segs == 0U || mbuf->nb_segs > APP_MAX_SEGMENTS) {
+        return false;
+    }
+    uint32_t length = 0U;
+    const struct rte_mbuf *segment = mbuf;
+    for (uint16_t i = 0U; i < mbuf->nb_segs; i++) {
+        if (segment == NULL || segment->buf_addr == NULL || segment->data_off > segment->buf_len ||
+            segment->data_len > segment->buf_len - segment->data_off) {
+            return false;
+        }
+        length += segment->data_len;
+        segment = segment->next;
+    }
+    return segment == NULL && length == mbuf->pkt_len;
+}
+
+static const uint8_t *read_ip(struct app_ndpi_worker *worker, const struct rte_mbuf *mbuf,
+                              const struct pkt_meta *meta, uint16_t *length)
+{
+    bool v4 = meta->key.ip_version == 4U;
+    uint32_t l3 = meta->offsets.inner_l3 != 0U ? meta->offsets.inner_l3 : meta->offsets.outer_l3;
+    uint32_t minimum = v4 ? 20U : 40U;
+    if ((!v4 && meta->key.ip_version != 6U) || !readable_mbuf(mbuf) || l3 > mbuf->pkt_len ||
+        minimum > mbuf->pkt_len - l3 || meta->payload_offset < l3 + minimum) {
+        return NULL;
+    }
+    uint8_t header[40];
+    const uint8_t *ip = rte_pktmbuf_read(mbuf, l3, minimum, header);
+    if (ip == NULL || (ip[0] >> 4) != meta->key.ip_version) {
+        return NULL;
+    }
+    uint32_t size =
+        v4 ? ((uint32_t)ip[2] << 8) | ip[3] : minimum + (((uint32_t)ip[4] << 8) | ip[5]);
+    if (v4) {
+        uint32_t ihl = (ip[0] & 0x0fU) * 4U;
+        if (ihl < minimum || ihl > meta->payload_offset - l3 || (ip[6] & 0x3fU) != 0U ||
+            ip[7] != 0U) {
+            return NULL;
+        }
+    }
+    uint32_t relative_payload = meta->payload_offset - l3;
+    if (size > UINT16_MAX || size > mbuf->pkt_len - l3 || relative_payload > size ||
+        meta->payload_length > size - relative_payload) {
+        return NULL;
+    }
+    *length = (uint16_t)size;
+    return rte_pktmbuf_read(mbuf, l3, size, worker->scratch);
+}
+
+static uint64_t packet_time_ms(const struct app_ndpi_worker *worker, uint64_t tsc)
+{
+    uint64_t sec = tsc / worker->tsc_hz;
+    uint64_t ms = (tsc % worker->tsc_hz) * 1000U / worker->tsc_hz;
+    return sec <= (UINT64_MAX - ms) / 1000U ? sec * 1000U + ms : UINT64_MAX;
+}
+
+static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf)
+{
+    struct pkt_meta *meta = pkt_meta_from_mbuf(mbuf);
+    struct dp_flow *flow = meta->flow;
+    if (flow == NULL) {
+        return;
+    }
+    meta->app_proto_id = (uint16_t)flow->cl2.app_id;
+    enum app_ndpi_status status = app_ndpi_flow_status(flow);
+    if ((status != APP_NDPI_NEW && status != APP_NDPI_INSPECTING) || meta->payload_length == 0U ||
+        (meta->flags & (PKT_META_F_FRAGMENT | PKT_META_F_TRUNCATED)) != 0U) {
+        return;
+    }
+    uint16_t length;
+    const uint8_t *ip = read_ip(worker, mbuf, meta, &length);
+    if (ip == NULL) {
+        worker->stats.invalid++;
+        return;
+    }
+    struct app_slot *slot =
+        status == APP_NDPI_NEW ? take_slot(worker, flow) : find_slot(worker, flow);
+    if (slot == NULL) {
+        return;
+    }
+    struct ndpi_flow_input_info input = {
+        .in_pkt_dir = meta->direction == PKT_DIR_C2S   ? NDPI_IN_PKT_DIR_C_TO_S
+                      : meta->direction == PKT_DIR_S2C ? NDPI_IN_PKT_DIR_S_TO_C
+                                                       : NDPI_IN_PKT_DIR_UNKNOWN,
+        .seen_flow_beginning = NDPI_FLOW_BEGINNING_UNKNOWN,
+    };
+    app_ndpi_pool_enter(&worker->pool);
+    ndpi_protocol result =
+        ndpi_detection_process_packet(worker->module, &slot->dpi, ip, length,
+                                      packet_time_ms(worker, meta->timestamp_tsc), &input);
+    worker->stats.submitted++;
+    slot->packets++;
+    bool done = result.state == NDPI_STATE_CLASSIFIED || result.state == NDPI_STATE_MONITORING;
+    if (!done && !worker->pool.exhausted && slot->packets == APP_NDPI_PACKET_LIMIT) {
+        worker->stats.budget_exhausted++;
+        result = ndpi_detection_giveup(worker->module, &slot->dpi);
+        done = true;
+    }
+    if (done || worker->pool.exhausted) {
+        finish(worker, slot, result);
+        meta->app_proto_id = (uint16_t)flow->cl2.app_id;
+    }
+    app_ndpi_pool_leave();
+}
+
+static uint16_t process_batch(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
+                              uint8_t *next)
+{
+    if (ctx == NULL || ctx->user_data == NULL || packets == NULL || next == NULL ||
+        count > DP_MAX_BURST) {
+        return 0U;
+    }
+    struct app_ndpi_worker *worker = ctx->user_data;
+    for (uint16_t i = 0U; i < count; i++) {
+        next[i] = DP_NEXT_CONTINUE;
+        if (packets[i] != NULL) {
+            process_packet(worker, packets[i]);
+        }
+    }
+    return count;
+}
+
+const struct dp_stage app_ndpi_stage = {
+    .name = "app-ndpi",
+    .process = process_batch,
+    .flags = DP_STAGE_F_FLOW_WRITE | DP_STAGE_F_MULTI_INSTANCE,
+};

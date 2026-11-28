@@ -262,7 +262,12 @@ ndpi_link_check() {
         printf 'nDPI 必须以动态库方式链接: %s\n' "$binary" >&2
         return 1
     fi
-    "$binary"
+    "$binary" || return 1
+    local app="build/native/dp/app/app-ndpi-pcap"
+    if ! ldd "$app" | grep -q 'libndpi\.so'; then
+        printf 'nDPI 必须以动态库方式链接: %s\n' "$app" >&2
+        return 1
+    fi
 }
 
 dataplane_deps_link_check() {
@@ -389,6 +394,9 @@ fuzzer_check() {
     mkdir -p "$xdr_corpus_dir" || return 1
     cp dp/xdr/fuzz-http.seed "$xdr_corpus_dir/" || return 1
     build/fuzz/dp/xdr/fuzz-xdr -runs=1000 "$xdr_corpus_dir" || fuzz_status=1
+    local app_ndpi_corpus_dir="build/fuzz/corpus-app-ndpi-ci-$(date +%s)"
+    python3 tests/pcap/gen/generate_app.py --fuzz-corpus "$app_ndpi_corpus_dir" || return 1
+    build/fuzz/dp/app/fuzz-app-ndpi -runs=1000 "$app_ndpi_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
@@ -439,6 +447,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
         build/native/dp/xdr/bench-xdr-file 100000
     run_gate "PCAP 策略存储热路径与写盘微基准（< 1000 ns/包）" \
         build/native/dp/pcap/bench-pcap-store
+    run_gate "应用识别与已识别快速路径微基准" \
+        build/native/dp/app/app-ndpi-pcap bench tests/pcap/protocols/http-1x/t30-port-8443.pcap
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else
