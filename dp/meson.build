@@ -100,3 +100,4 @@ endif
 subdir('flow')
 subdir('pcap')
 subdir('xdr')
+subdir('stats')
