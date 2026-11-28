@@ -53,10 +53,12 @@
   样本来源、许可证、散列见 `tests/pcap/MANIFEST.yaml`；脚本独立构造 JSON 预期和
   PCAP。重生成证书时密钥、日期、指纹会改变，应同时更新样本和清单。
 - GCC/gcov 单测和 PCAP 回归合计覆盖模块生产 C 源码 **725/829 行（87.45%）**。
-- x86 `tools/ci_local.sh`：**25 通过、5 跳过、0 失败**。持续 fuzz 与门禁分开绑核，
-  避免同时执行影响微基准。
-- aarch64：用 DPDK 24.11.3 ARMv8 交叉 SDK 和 GCC 编译模块及 cmocka，
-  `qemu-aarch64` 的 4 项单测全过。该测试不能替代鲲鹏原生全量门禁。
+- 提交 `88a6fd0` 的 x86 `tools/ci_local.sh`（libFuzzer 单独绑核）：
+  **26 通过、5 跳过、0 失败**（退出码 0）。
+- 同一提交在鲲鹏 72（openEuler 24.03 SP1、GCC 12.3.1、DPDK 24.11.3）原生运行
+  `tools/ci_local.sh`：**25 通过、4 跳过、0 失败**（退出码 0）。
+  跳过项：ClickHouse DDL（未安装 `clickhouse-local`）、aarch64 Meson configure（由原生构建覆盖）、
+  热路径性能基准（T71 未实现）、Suricata 夜间对照。
 - 模糊测试：`CC=clang meson setup build/fuzz -Dfuzzing=true`，编译 `fuzz-tls`；
   `python3 tests/pcap/gen/tls_fixture.py --fuzz-corpus build/fuzz/tls-corpus` 生成种子。
   执行 `build/fuzz/dp/proto/tls/fuzz-tls -max_total_time=3600 -max_len=65536 build/fuzz/tls-corpus`；
@@ -70,7 +72,7 @@
 | 实现方案 §3.9/§3.10、DP-ANO-06 | TLS SNI/指纹/证书检测缓冲区、自签名和有效期 |
 | DP-XDR-02/03/05 | 单事务有界表、结束冲刷、`txn_seq`/`txn_state`；输出层补充全局记录 ID |
 
-- **已完成**：TLS 解析、检测缓冲区、TLV 适配、单测、PCAP 回归、fuzz harness 和微基准。
-- **未完成**：生产接线、鲲鹏原生门禁、QUIC。
+- **已完成**：TLS 解析、检测缓冲区、TLV 适配、单测、PCAP 回归、fuzz harness、微基准和双架构原生门禁。
+- **未完成**：生产接线、QUIC。
 - **下一步**：第 1 部分合入 main 后，`feature/T33-part2` 实现 QUIC Initial 和 SNI/ALPN；
 见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
