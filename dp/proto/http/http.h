@@ -283,6 +283,7 @@ struct http_worker {
     uint8_t *out;
     uint8_t norm[HTTP_LINE_MAX];     /* URI 归一化工作区 */
     uint8_t emit_buf[HTTP_LINE_MAX]; /* 事务输出时的 UTF-8 整理区 */
+    uint8_t emit_uri[HTTP_LINE_MAX]; /* http_uri 输出时的 UTF-8 整理区 */
 };
 
 struct http_txn_slot {

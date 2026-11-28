@@ -272,6 +272,12 @@ static void txn_pop(struct http_session *s, enum http_txn_state state, bool with
             v.field[f].truncated = (t->truncated & (1U << f)) != 0U;
         }
     }
+    if (t->length[HTTP_F_URI] != 0U) {
+        v.field[HTTP_F_URI].data = w->emit_uri;
+        v.field[HTTP_F_URI].length =
+            (uint16_t)copy_utf8(w->emit_uri, s->arena + t->offset[HTTP_F_URI],
+                                t->length[HTTP_F_URI], v.field[HTTP_F_URI].truncated);
+    }
     uri_path_view(s, t, &v.field[HTTP_F_URI_PATH]);
     v.uri_flags = t->uri_flags;
     for (uint32_t i = 0; i < HTTP_FILE_IDS_MAX; i++) {
@@ -459,7 +465,13 @@ static void store_req(struct http_session *s, struct http_txn_slot *t, enum http
     }
     if (n != 0U) {
         t->offset[f] = (uint16_t)offset;
-        t->length[f] = (uint16_t)copy_utf8(s->arena + offset, p, n, truncated);
+        /* URI 保留原始字节供 http.uri.raw 检测，输出 xDR 时再整理 UTF-8。 */
+        if (f == HTTP_F_URI) {
+            memcpy(s->arena + offset, p, n);
+            t->length[f] = (uint16_t)n;
+        } else {
+            t->length[f] = (uint16_t)copy_utf8(s->arena + offset, p, n, truncated);
+        }
         t->arena_end = s->arena_head;
     }
     if (truncated) {
