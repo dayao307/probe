@@ -23,7 +23,7 @@ static uint32_t source(struct traffic_sketch *s, const struct traffic_topn_key *
         }
     }
     h->packets = traffic_add(h->packets, packets);
-    traffic_table_raise(&s->table, slot, 1U);
+    traffic_table_raise(&s->table, slot, packets);
     return slot;
 }
 
@@ -233,9 +233,23 @@ bool traffic_stats_sketch_collect(struct traffic_stats_worker *const workers[], 
 
         if (atomic_load_explicit(&slot->tag, memory_order_acquire) == index + 1U) {
             merge_sketch(out, s);
-            memset(s, 0, sizeof(*s));
-            atomic_store_explicit(&slot->tag, 0U, memory_order_release);
         }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        struct traffic_slot *slot = &workers[i]->sketch_ring.slots[index % TRAFFIC_STATS_SLOTS];
+        struct traffic_sketch *s = &workers[i]->sketches[index % TRAFFIC_STATS_SLOTS];
+
+        if (atomic_load_explicit(&slot->tag, memory_order_acquire) != index + 1U) {
+            continue;
+        }
+        /* 发生过淘汰的 Worker 未保留的源，可能在该 Worker 上丢失了观测 */
+        for (uint32_t j = 0; s->evicted != 0U && j < out->used; ++j) {
+            if (!traffic_table_contains(&s->table, &out->keys[j])) {
+                out->sources[j].partial = true;
+            }
+        }
+        memset(s, 0, sizeof(*s));
+        atomic_store_explicit(&slot->tag, 0U, memory_order_release);
     }
     return true;
 }

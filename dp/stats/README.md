@@ -19,8 +19,8 @@
 ## 第 2 部分：TopN 与行为摘要
 
 - **TopN（Space-Saving）**：每 Worker、每分钟窗口对源/目的 IP、源/目的端口、会话（五元组，来自最终话单）和域名（`traffic_stats_domain`，ASCII 小写并去末尾点）各维护 256 个候选。表为最小堆加 512 槽开放寻址索引，命中、插入与替换均为 O(log n)，不分配内存。表满时替换当前最小项，新项计数为旧最小值加本次权重，`error` 记旧最小值，真实值落在 `[weight-error, weight]`。权重为字节，另带包数。键最长 64 字节，超长域名截断并置 `truncated`，哈希仍取完整规范化域名。应用 TopN 直接按第 1 部分的精确应用分布排序。
-- **管理线程合并**：`traffic_stats_collect` 将各 Worker 的已封口表按键合并（同键相加，其中缺席方补其 `min_bound`），按 `(weight desc, key asc)` 确定性排序，输出前 `topn` 项（默认 100，上限 256，如 Top10 传 10）。每个维度另输出 `total`、`replaced`（替换次数）和 `min_bound`（任一未出现键的估计上界）。
-- **HyperLogLog**：摘要窗口内每 Worker 按包数用 Space-Saving 跟踪至多 256 个源 IP；表满时替换包数最少的源，新源置 `partial` 并计 `evicted`（其寄存器只含替换后的观测），每个源两组 p=8、256 字节寄存器，分别估算目的 IP 与目的端口基数（标准误差约 6.5%），小基数用线性计数修正。合并取寄存器逐项最大值，跨 Worker 不重复计数。另计源包数和失败连接数（最终话单中仅 SYN 或半开）。
+- **管理线程合并**：`traffic_stats_collect` 将各 Worker 的已封口表按键合并（同键相加，其中缺席方补其 `min_bound`），按 `(weight desc, key asc)` 确定性排序，输出前 `topn` 项（默认 100，上限 256，如 Top10 传 10）。每个维度另输出 `total`、`replaced`（替换次数）和 `min_bound`（任一未输出键的估计上界，含被 `topn` 截掉的项）。
+- **HyperLogLog**：摘要窗口内每 Worker 按包数用 Space-Saving 跟踪至多 256 个源 IP；表满时替换包数最少的源，新源置 `partial` 并计 `evicted`（其寄存器只含替换后的观测）；合并时，若某 Worker 发生过淘汰而未保留该源，该源也置 `partial`。失败连接只计入 `failures`，不提高保留分数，每个源两组 p=8、256 字节寄存器，分别估算目的 IP 与目的端口基数（标准误差约 6.5%），小基数用线性计数修正。合并取寄存器逐项最大值，跨 Worker 不重复计数。另计源包数和失败连接数（最终话单中仅 SYN 或半开）。
 - **Count-Min Sketch**：按目的 IP，4×1024，单元为 `[包, 字节, SYN]` 三个 uint64，单包一次计算 4 行哈希、更新相邻单元。估计值取 4 行最小值，仅可能高估，误差上界约为窗口总量的 `e/1024`（置信度 `1-e^-4`）。合并为逐单元饱和相加。
 - **摘要窗口**：`sketch_s` 为可整除 60 的秒数（1、5、10、60 等），与分钟窗口共用 TSC 锚点和相同的四槽 acquire/release 封口/回收协议；健康计数见 `traffic_stats_sketch_health`。管理线程用 `traffic_sketch_result_create` 预分配结果，调用 `traffic_stats_sketch_collect` 和 `traffic_stats_sketch_write`。
 - **输出**：每窗口一行 `"kind":"traffic_sketch"`、`"version":1` JSON，含窗口、哈希名和种子、HLL 每源估计值与十六进制寄存器（只输出失败连接数、目的 IP 或目的端口估计值不小于 `min_spread` 的源），以及 CMS 三组计数的 `total` 和全部行。probe-ana 可直接读估计值，也可用相同哈希（`fmix64-chain`，种子已输出）跨窗口/跨设备合并寄存器和行，或在任意目的 IP 上查询 CMS。字段语义变动须提升 `version`。

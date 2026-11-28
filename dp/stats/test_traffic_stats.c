@@ -549,6 +549,70 @@ static void sketch_source_eviction(void **state)
     assert_true(partial);
 }
 
+static void review_bounds_and_partial(void **state)
+{
+    (void)state;
+    static struct traffic_minute minute;
+    static struct traffic_sketch sk;
+    const struct traffic_topn *in[] = {&minute.topn[TRAFFIC_TOPN_SRC_PORT]};
+    struct traffic_topn_key k;
+    char *text = NULL;
+    size_t size = 0U;
+
+    memset(&minute, 0, sizeof(minute));
+    for (uint32_t i = 0; i < 3U; ++i) {
+        key_u32(&k, i);
+        traffic_topn_add(&minute.topn[TRAFFIC_TOPN_SRC_PORT], &k, 100U - 25U * i, 1U);
+    }
+    assert_true(traffic_topn_merge(&minute.topn[TRAFFIC_TOPN_SRC_IP], in, 1U));
+    FILE *out = open_memstream(&text, &size);
+    assert_non_null(out);
+    traffic_write_topn(out, &minute, 1U);
+    assert_int_equal(fclose(out), 0);
+    assert_non_null(strstr(text, "\"src_ip\":{\"unit\":\"bytes\",\"total\":225,\"replaced\":0,"
+                                 "\"min_bound\":75,"));
+    free(text);
+
+    memset(&sk, 0, sizeof(sk));
+    key_u32(&k, 7U);
+    traffic_sketch_packet(&sk, &k, &k, NULL, 60U, 0U);
+    uint64_t score = sk.table.score[0];
+    traffic_sketch_failure(&sk, &k);
+    assert_int_equal(sk.table.score[0], score);
+    assert_int_equal(sk.sources[0].failures, 1U);
+
+    struct traffic_stats_worker *workers[] = {&first, &second};
+    struct traffic_sketch_result *result = traffic_sketch_result_create(2U);
+    struct test_stats_frame frame;
+    uint32_t a = rte_cpu_to_be_32(0x0a0000aaU);
+    bool found = false;
+
+    assert_non_null(result);
+    assert_true(traffic_stats_init(&first, 0U, 1U, 0U, 1U));
+    assert_true(traffic_stats_init(&second, 0U, 1U, 0U, 1U));
+    test_stats_frame_init(&frame, 80U);
+    frame.meta.key.address.ipv4.src = a;
+    process(&first, &frame.mbuf);
+    process(&second, &frame.mbuf);
+    for (uint32_t i = 0; i < TRAFFIC_HLL_SOURCES + 8U; ++i) {
+        frame.meta.key.address.ipv4.src = rte_cpu_to_be_32(0x0b000000U + i);
+        for (uint32_t n = 0; n < 3U; ++n) {
+            process(&first, &frame.mbuf);
+        }
+    }
+    traffic_stats_tick(&first, 1U);
+    traffic_stats_tick(&second, 1U);
+    assert_true(traffic_stats_sketch_collect(workers, 2U, 0U, result));
+    for (uint32_t i = 0; i < result->used; ++i) {
+        if (memcmp(result->keys[i].data + 1, &a, sizeof(a)) == 0) {
+            found = true;
+            assert_true(result->sources[i].partial);
+        }
+    }
+    assert_true(found);
+    traffic_sketch_result_destroy(result);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -563,6 +627,7 @@ int main(void)
         cmocka_unit_test(hll_accuracy_and_merge),
         cmocka_unit_test(sketch_windows_cms_and_output),
         cmocka_unit_test(sketch_source_eviction),
+        cmocka_unit_test(review_bounds_and_partial),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

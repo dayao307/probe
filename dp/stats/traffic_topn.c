@@ -146,6 +146,14 @@ void traffic_table_raise(struct traffic_table *t, uint32_t slot, uint64_t delta)
     sift_down(t, t->pos[slot]);
 }
 
+bool traffic_table_contains(const struct traffic_table *t, const struct traffic_topn_key *key)
+{
+    bool found = false;
+
+    (void)index_find(t, key, &found);
+    return found;
+}
+
 uint64_t traffic_table_min(const struct traffic_table *t)
 {
     return t->used < TRAFFIC_TOPN_CAPACITY ? 0U : t->score[t->heap[0]];
@@ -376,12 +384,17 @@ void traffic_write_topn(FILE *f, const struct traffic_minute *m, uint32_t limit)
                   TRAFFIC_TOPN_CAPACITY);
     for (size_t kind = 0; kind < TRAFFIC_TOPN_KINDS; ++kind) {
         const struct traffic_topn *t = &m->topn[kind];
+        uint64_t bound = t->min_bound;
 
+        /* 被 limit 截掉的项也是未输出键，上界须覆盖它们 */
+        if (t->table.used > limit && limit < TRAFFIC_TOPN_CAPACITY) {
+            bound = RTE_MAX(bound, t->table.score[limit]);
+        }
         (void)fprintf(f,
                       ",\"%s\":{\"unit\":\"%s\",\"total\":%" PRIu64 ",\"replaced\":%" PRIu64
                       ",\"min_bound\":%" PRIu64 ",\"items\":[",
                       kind_names[kind], kind == TRAFFIC_TOPN_DOMAIN ? "names" : "bytes", t->total,
-                      t->replaced, t->min_bound);
+                      t->replaced, bound);
         for (uint32_t i = 0; i < t->table.used && i < limit && i < TRAFFIC_TOPN_CAPACITY; ++i) {
             (void)fprintf(f, "%s{", i == 0U ? "" : ",");
             write_key(f, (enum traffic_topn_kind)kind, &t->table.keys[i]);

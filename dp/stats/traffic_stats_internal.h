@@ -82,6 +82,7 @@ enum traffic_table_state {
 uint32_t traffic_table_slot(struct traffic_table *t, const struct traffic_topn_key *key,
                             enum traffic_table_state *state);
 void traffic_table_raise(struct traffic_table *t, uint32_t slot, uint64_t delta);
+bool traffic_table_contains(const struct traffic_table *t, const struct traffic_topn_key *key);
 uint64_t traffic_table_min(const struct traffic_table *t);
 int traffic_key_cmp(const struct traffic_topn_key *a, const struct traffic_topn_key *b);
 
