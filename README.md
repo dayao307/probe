@@ -53,7 +53,7 @@
 | cmocka | 系统提供版本 | Apache-2.0 | C 单元测试 |
 | Meson / Ninja | Meson 1.x / 系统 Ninja | Apache-2.0 | 构建 |
 | Go | 1.22.x | BSD-3-Clause | 控制面最小模块 |
-| golangci-lint | 1.x | MIT | Go 静态检查 |
+| golangci-lint | 1.64.8 | GPLv3 | 独立的 Go 静态检查工具，不链接产品 |
 | LLVM/Clang 工具 | 系统提供版本 | Apache-2.0 WITH LLVM-exception | 格式化、静态检查与 libFuzzer |
 | PyYAML | 系统提供版本 | MIT | 校验 PCAP 样本 YAML 清单 |
 
@@ -67,6 +67,8 @@
 gh release download deps-2026.11 -R dayao307/probe
 sha256sum -c SHA256SUMS
 ```
+
+同一 Release 也提供 Suricata 7.0.11 官方源码及签名（内含 libhtp 0.5.51，仅用于独立夜间对照，禁止拷贝或链接进产品）、golangci-lint 1.64.8 及其 GPL 模块源码，以及仅动态链接的 nDPI 6.0 源码。
 
 也可让环境安装脚本按需下载。脚本优先使用本地缓存；无论使用缓存、镜像还是上游下载，归档都须通过脚本内固定的 SHA-256 校验才会解包。未设置 `PROBE_DEPS_MIRROR` 时仍使用原上游下载地址。系统库（如 libpcap、cmocka）仍由系统包管理器提供。
 
