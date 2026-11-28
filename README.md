@@ -68,7 +68,7 @@ gh release download deps-2026.11 -R dayao307/probe
 sha256sum -c SHA256SUMS
 ```
 
-也可让环境安装脚本按需下载。脚本优先使用本地缓存；镜像模式使用脚本内固定的 SHA-256 校验归档，通过后才解包。未设置 `PROBE_DEPS_MIRROR` 时仍使用原上游下载地址。系统库（如 libpcap、cmocka）仍由系统包管理器提供。
+也可让环境安装脚本按需下载。脚本优先使用本地缓存；无论使用缓存、镜像还是上游下载，归档都须通过脚本内固定的 SHA-256 校验才会解包。未设置 `PROBE_DEPS_MIRROR` 时仍使用原上游下载地址。系统库（如 libpcap、cmocka）仍由系统包管理器提供。
 
 ```sh
 PROBE_DEPS_MIRROR=https://github.com/dayao307/probe/releases/download/deps-2026.11 \
