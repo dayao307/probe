@@ -20,6 +20,23 @@ static struct dp_flow flow;
 static struct dp_pipeline pipeline;
 static unsigned packet_index;
 
+/*************************************************************
+ function name    : decode_and_bind
+ function         : 测试解码阶段：解码报文并绑定到全局测试流，源端口 8443 视为 S2C，其余为 C2S；解码
+                    失败丢弃
+                    Test decode stage: decode packets and bind them to the global flow; source port
+                    8443 is S2C, else C2S; undecodable packets are dropped
+ author           : devin_ai
+ input parameters : ctx - 阶段上下文（未使用） / stage context (unused)
+                    packets - 报文数组 / packet array
+                    count - 报文数 / packet count
+ output parameters: next - 每包下一步动作 / per-packet verdict
+ return value     : 处理报文数 / packets processed
+ Note             : 所有报文共享单一全局流 / All packets share one global flow
+ created time     : 2026-11-28
+ modified history :
+ modified         :
+*************************************************************/
 static uint16_t decode_and_bind(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                 uint8_t *next)
 {
@@ -38,6 +55,23 @@ static uint16_t decode_and_bind(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
     return count;
 }
 
+/*************************************************************
+ function name    : record
+ function         : 测试记录阶段：每包向 stdout 输出一行 JSON（包序号、流/包应用 ID、识别状态、送检
+                    数、活跃流数）
+                    Test record stage: print one JSON line per packet (index, flow/packet app id,
+                    status, submitted, active) to stdout
+ author           : devin_ai
+ input parameters : ctx - 阶段上下文，user_data 为识别实例 / stage context, user_data is the worker
+                    packets - 报文数组 / packet array
+                    count - 报文数 / packet count
+ output parameters: next - 均为 DP_NEXT_CONTINUE / all DP_NEXT_CONTINUE
+ return value     : 处理报文数 / packets processed
+ Note             : 递增全局 packet_index / Increments the global packet_index
+ created time     : 2026-11-28
+ modified history :
+ modified         :
+*************************************************************/
 static uint16_t record(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                        uint8_t *next)
 {
@@ -53,6 +87,25 @@ static uint16_t record(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint
     return count;
 }
 
+/*************************************************************
+ function name    : replay
+ function         : 将 pcap 报文（最多 1024 个）依次经过 解码->app-ndpi->记录 阶段回放，支持 RTC 或
+                    三级流水线模式
+                    Replay up to 1024 pcap packets through decode -> app-ndpi -> record, in RTC or
+                    3-tier pipeline mode
+ author           : devin_ai
+ input parameters : capture - 已打开的离线 pcap / opened offline capture
+                    worker - 识别实例 / nDPI worker
+                    pipelined - true 用流水线，false 用 RTC / true for pipeline, false for RTC
+ output parameters: none / 无
+ return value     : true - 读完文件、每包均处理且流无在途引用；false - 否 / true if the capture
+                    ended, every packet was processed and the flow has no in-flight refs
+ Note             : 使用全局 flow/pipeline/packet_index，每进程只调用一次 / Uses global state; call
+                    once per process
+ created time     : 2026-11-28
+ modified history :
+ modified         :
+*************************************************************/
 static bool replay(pcap_t *capture, struct app_ndpi_worker *worker, bool pipelined)
 {
     const struct dp_stage stages[] = {
@@ -97,6 +150,8 @@ static bool replay(pcap_t *capture, struct app_ndpi_worker *worker, bool pipelin
     const u_char *bytes;
     for (uint32_t i = 0U; i < 1024U; i++) {
         int status = pcap_next_ex(capture, &header, &bytes);
+        /* 仅在读到文件尾且每包都已记录时成功。
+         * Succeed only at EOF with every packet recorded. */
         if (status == PCAP_ERROR_BREAK) {
             ok = packet_index == i && packet_index != 0U;
             break;
@@ -114,6 +169,8 @@ static bool replay(pcap_t *capture, struct app_ndpi_worker *worker, bool pipelin
             break;
         }
         memcpy(data, bytes, header->caplen);
+        /* 合成单调递增的 TSC 时间戳。
+         * Synthesize a monotonically increasing TSC timestamp. */
         uint64_t tsc = UINT64_C(1700000000000000) + 1000U * i;
         if (pipelined) {
             dp_pipe_ingest(rx, &packet, 1U, 0U, tsc);
@@ -140,6 +197,23 @@ static bool replay(pcap_t *capture, struct app_ndpi_worker *worker, bool pipelin
     return ok && atomic_load_explicit(&flow.cl0.inflight, memory_order_acquire) == 0U;
 }
 
+/*************************************************************
+ function name    : bench
+ function         : 基准测试：加载最多一批含载荷报文，分别测量每包完整识别开销与已识别流的旁路开销并
+                    打印
+                    Benchmark: load up to one burst of payload packets, measure and print per-packet
+                    classification cost and the classified-flow bypass cost
+ author           : devin_ai
+ input parameters : capture - 已打开的离线 pcap / opened offline capture
+                    worker - 识别实例 / nDPI worker
+ output parameters: none / 无
+ return value     : true - 每轮均识别成功且旁路阶段无新送检 / true if every round classified and the
+                    bypass pass submitted nothing
+ Note             : 报文缓冲在栈上（约 DP_MAX_BURST*2KB） / Packet buffers live on the stack
+ created time     : 2026-11-28
+ modified history :
+ modified         :
+*************************************************************/
 static bool bench(pcap_t *capture, struct app_ndpi_worker *worker)
 {
     struct decode_test_packet frames[DP_MAX_BURST] = {0};
@@ -168,6 +242,8 @@ static bool bench(pcap_t *capture, struct app_ndpi_worker *worker)
     }
     const double ns_per_tick = 1e9 / (double)rte_get_timer_hz();
     const double total = (double)rounds * count;
+    /* 第一轮：每轮重置流状态，测完整识别开销。
+     * Pass 1: reset the flow every round to time full classification. */
     uint64_t start = rte_get_timer_cycles();
     for (uint32_t i = 0U; i < rounds; i++) {
         flow.cl2.recognition_state = APP_NDPI_NEW;
@@ -179,6 +255,8 @@ static bool bench(pcap_t *capture, struct app_ndpi_worker *worker)
     const uint64_t submitted = app_ndpi_worker_stats(worker)->submitted;
     printf("app_ndpi classify: %.2f ns/packet (%" PRIu64 " submitted)\n",
            (double)elapsed * ns_per_tick / total, submitted);
+    /* 第二轮：流已识别完成，测旁路开销。
+     * Pass 2: the flow is already classified, time the bypass path. */
     start = rte_get_timer_cycles();
     for (uint32_t i = 0U; i < rounds; i++) {
         (void)app_ndpi_stage.process(&ctx, packets, count, next);
@@ -189,6 +267,20 @@ static bool bench(pcap_t *capture, struct app_ndpi_worker *worker)
            app_ndpi_worker_stats(worker)->submitted == submitted;
 }
 
+/*************************************************************
+ function name    : create_worker
+ function         : 创建容量为 4 的识别实例，期间将 stdout 临时重定向到 stderr
+                    Create a capacity-4 worker while stdout is temporarily redirected to stderr
+ author           : devin_ai
+ input parameters : none / 无
+ output parameters: none / 无
+ return value     : 识别实例；失败返回 NULL / worker, or NULL on failure
+ Note             : 避免 nDPI 初始化输出污染 stdout 的 JSON 结果 / Keeps nDPI init output out of the
+                    JSON on stdout
+ created time     : 2026-11-28
+ modified history :
+ modified         :
+*************************************************************/
 static struct app_ndpi_worker *create_worker(void)
 {
     int out = dup(STDOUT_FILENO);
@@ -208,6 +300,22 @@ static struct app_ndpi_worker *create_worker(void)
     return worker;
 }
 
+/*************************************************************
+ function name    : main
+ function         : app-ndpi-pcap 工具入口：初始化 EAL 与 nDPI，按 rtc|pipeline|bench 模式处理以太网
+                    pcap，结束后关流并清理
+                    app-ndpi-pcap entry: init EAL and nDPI, run rtc|pipeline|bench on an Ethernet
+                    capture, then close the flow and clean up
+ author           : devin_ai
+ input parameters : argc - 参数个数，须为 3 / argument count, must be 3
+                    argv - argv[1] 模式，argv[2] pcap 路径 / argv[1] mode, argv[2] capture path
+ output parameters: none / 无
+ return value     : 0 - 成功；1 - 用法错误或测试失败 / 0 on success, 1 on usage error or failure
+ Note             : none / 无
+ created time     : 2026-11-28
+ modified history :
+ modified         :
+*************************************************************/
 int main(int argc, char **argv)
 {
     if (argc != 3 || (strcmp(argv[1], "rtc") != 0 && strcmp(argv[1], "pipeline") != 0 &&
