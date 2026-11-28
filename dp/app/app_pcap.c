@@ -6,19 +6,36 @@
 #include <unistd.h>
 
 #include <pcap/pcap.h>
+#include <rte_byteorder.h>
 #include <rte_cycles.h>
 
 #include "../decode/test_mbuf.h"
 #include "../flow/reasm_test_eal.h"
 #include "app_ndpi.h"
+#include "app_sig.h"
 #include "dp_pipeline.h"
 #include "flow.h"
 
 #define FRAME_BYTES 2048U
+#define SIG_FLOW_COUNT 3U
 
 static struct dp_flow flow;
+static struct dp_flow sig_flows[SIG_FLOW_COUNT];
 static struct dp_pipeline pipeline;
 static unsigned packet_index;
+static bool sig_mode;
+
+static struct dp_flow *select_sig_flow(const struct pkt_meta *meta)
+{
+    uint16_t dport = rte_be_to_cpu_16(meta->key.dst_port);
+    if (dport == 443U) {
+        return &sig_flows[0];
+    }
+    if (dport == 9443U) {
+        return &sig_flows[1];
+    }
+    return &sig_flows[2];
+}
 
 static uint16_t decode_and_bind(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                 uint8_t *next)
@@ -27,7 +44,7 @@ static uint16_t decode_and_bind(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
     for (uint16_t i = 0U; i < count; i++) {
         struct pkt_meta *meta = pkt_meta_from_mbuf(packets[i]);
         if (dp_decode_packet(packets[i], meta, NULL) == DP_DECODE_OK) {
-            meta->flow = &flow;
+            meta->flow = sig_mode ? select_sig_flow(meta) : &flow;
             meta->direction =
                 rte_be_to_cpu_16(meta->key.src_port) == 8443U ? PKT_DIR_S2C : PKT_DIR_C2S;
             next[i] = DP_NEXT_CONTINUE;
@@ -41,13 +58,29 @@ static uint16_t decode_and_bind(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
 static uint16_t record(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                        uint8_t *next)
 {
-    const struct app_ndpi_stats *stats = app_ndpi_worker_stats(ctx->user_data);
+    const struct app_ndpi_worker *worker = ctx->user_data;
+    const struct app_ndpi_stats *stats = app_ndpi_worker_stats(worker);
     for (uint16_t i = 0U; i < count; i++) {
         const struct pkt_meta *meta = pkt_meta_from_mbuf(packets[i]);
-        printf("{\"packet\":%u,\"flow_app_id\":%u,\"packet_app_id\":%u,\"state\":%u,"
-               "\"submitted\":%" PRIu64 ",\"active\":%u}\n",
-               ++packet_index, flow.cl2.app_id, meta->app_proto_id,
-               (unsigned)app_ndpi_flow_status(&flow), stats->submitted, stats->active);
+        const struct dp_flow *f = meta->flow;
+        if (sig_mode) {
+            char name[APP_SIG_MAX_NAME] = "Unknown";
+            if (f->cl2.app_id != APP_ID_UNKNOWN) {
+                (void)app_ndpi_resolve_app(worker, (uint16_t)f->cl2.app_id, name, sizeof(name),
+                                           NULL, 0U);
+            }
+            printf("{\"packet\":%u,\"flow_app_id\":%u,\"packet_app_id\":%u,\"state\":%u,"
+                   "\"app_name\":\"%s\",\"sni\":%" PRIu64 ",\"custom\":%" PRIu64 ",\"ip\":%" PRIu64
+                   ",\"active\":%u}\n",
+                   ++packet_index, f->cl2.app_id, meta->app_proto_id,
+                   (unsigned)app_ndpi_flow_status(f), name, stats->sni_matched,
+                   stats->custom_matched, stats->ip_matched, stats->active);
+        } else {
+            printf("{\"packet\":%u,\"flow_app_id\":%u,\"packet_app_id\":%u,\"state\":%u,"
+                   "\"submitted\":%" PRIu64 ",\"active\":%u}\n",
+                   ++packet_index, f->cl2.app_id, meta->app_proto_id,
+                   (unsigned)app_ndpi_flow_status(f), stats->submitted, stats->active);
+        }
         next[i] = DP_NEXT_CONTINUE;
     }
     return count;
@@ -189,6 +222,110 @@ static bool bench(pcap_t *capture, struct app_ndpi_worker *worker)
            app_ndpi_worker_stats(worker)->submitted == submitted;
 }
 
+static bool sig_bench(pcap_t *capture, struct app_ndpi_worker *worker, struct app_sig_manager *mgr)
+{
+    struct decode_test_packet frames[DP_MAX_BURST] = {0};
+    uint8_t payloads[DP_MAX_BURST][FRAME_BYTES];
+    struct rte_mbuf *packets[DP_MAX_BURST];
+    uint8_t next[DP_MAX_BURST];
+    struct dp_stage_ctx ctx = {.user_data = worker};
+    struct pcap_pkthdr *header;
+    const u_char *bytes;
+    uint16_t count = 0U;
+    for (uint16_t i = 0U; i < DP_MAX_BURST && pcap_next_ex(capture, &header, &bytes) == 1; i++) {
+        if (header->caplen > FRAME_BYTES) {
+            return false;
+        }
+        memcpy(payloads[count], bytes, header->caplen);
+        struct rte_mbuf *packet = &frames[count].mbuf;
+        decode_test_mbuf(packet, payloads[count], (uint16_t)header->caplen);
+        (void)decode_and_bind(NULL, &packet, 1U, next);
+        if (next[0] == DP_NEXT_CONTINUE) {
+            packets[count++] = packet;
+        }
+    }
+    if (count < 5U) {
+        return false;
+    }
+
+    const uint32_t rounds = 200000U;
+    const double ns_per_tick = 1e9 / (double)rte_get_timer_hz();
+
+    /* 1. TLS SNI + RCU 识别微基准。 / TLS SNI + RCU hot-path benchmark. */
+    uint64_t start = rte_get_timer_cycles();
+    for (uint32_t i = 0U; i < rounds; i++) {
+        sig_flows[0].cl2.recognition_state = APP_NDPI_NEW;
+        sig_flows[0].cl2.app_id = 0U;
+        (void)app_ndpi_stage.process(&ctx, &packets[0], 1U, next);
+    }
+    uint64_t elapsed = rte_get_timer_cycles() - start;
+    printf("app_sig sni+rcu: %.2f ns/packet\n", (double)elapsed * ns_per_tick / (double)rounds);
+
+    /* 2. 自定义应用 + RCU 识别微基准。 / Custom app + RCU hot-path benchmark. */
+    start = rte_get_timer_cycles();
+    for (uint32_t i = 0U; i < rounds; i++) {
+        sig_flows[1].cl2.recognition_state = APP_NDPI_NEW;
+        sig_flows[1].cl2.app_id = 0U;
+        (void)app_ndpi_stage.process(&ctx, &packets[2], 1U, next);
+    }
+    elapsed = rte_get_timer_cycles() - start;
+    printf("app_sig custom+rcu: %.2f ns/packet\n", (double)elapsed * ns_per_tick / (double)rounds);
+
+    /* 3. IP 前缀 LPM + RCU 查找微基准。 / IP prefix LPM + RCU lookup benchmark. */
+    struct dp_rcu_reader reader;
+    dp_rcu_reader_init(&reader);
+    struct app_sig_match hit = {0};
+    uint64_t ip_hits = 0U;
+    start = rte_get_timer_cycles();
+    for (uint32_t i = 0U; i < rounds; i++) {
+        const struct app_sig_snapshot *snap = app_sig_manager_acquire(mgr, &reader, 0U);
+        if (app_sig_match_ip(snap, &frames[4].meta.key, &hit)) {
+            ip_hits++;
+        }
+        app_sig_manager_release(mgr, &reader);
+    }
+    elapsed = rte_get_timer_cycles() - start;
+    printf("app_sig ip_lpm+rcu: %.2f ns/packet\n", (double)elapsed * ns_per_tick / (double)rounds);
+
+    const struct app_ndpi_stats *st = app_ndpi_worker_stats(worker);
+    return st->sni_matched == rounds && st->custom_matched == rounds && ip_hits == rounds;
+}
+
+static bool load_sig_fixture(struct app_sig_manager *mgr)
+{
+    static const char sig_json[] =
+        "{"
+        "\"version\": 1,"
+        "\"apps\": ["
+        "  {\"id\": 32768, \"name\": \"WeChat\", \"category\": \"IM\"},"
+        "  {\"id\": 32770, \"name\": \"DingTalk\", \"category\": \"Collaboration\"}"
+        "],"
+        "\"domains\": ["
+        "  {\"domain\": \"*.weixin.qq.com\", \"app_id\": 32768},"
+        "  {\"domain\": \"*.dingtalk.com\", \"app_id\": 32770}"
+        "],"
+        "\"ip_prefixes\": ["
+        "  {\"cidr\": \"101.226.129.0/24\", \"app_id\": 32768, \"side\": \"dst\"}"
+        "],"
+        "\"custom_apps\": ["
+        "  {"
+        "    \"rule_id\": 1,"
+        "    \"app_id\": 49152,"
+        "    \"name\": \"CorpERP\","
+        "    \"category\": \"Custom\","
+        "    \"proto\": \"tcp\","
+        "    \"cidr\": \"10.20.0.0/16\","
+        "    \"port\": 9443,"
+        "    \"payload\": \"CORP-ERP-V1\""
+        "  }"
+        "]"
+        "}";
+    char err[APP_SIG_ERR_MAX] = {0};
+    return app_sig_manager_init(mgr, 2U) &&
+           app_sig_manager_reload_json(mgr, sig_json, sizeof(sig_json) - 1U, NULL, err,
+                                       sizeof(err)) == APP_SIG_OK;
+}
+
 static struct app_ndpi_worker *create_worker(void)
 {
     int out = dup(STDOUT_FILENO);
@@ -197,7 +334,7 @@ static struct app_ndpi_worker *create_worker(void)
     }
     struct app_ndpi_worker *worker = NULL;
     if (dup2(STDERR_FILENO, STDOUT_FILENO) >= 0) {
-        worker = app_ndpi_worker_create(4U, 1000000U, SOCKET_ID_ANY);
+        worker = app_ndpi_worker_create(8U, 1000000U, SOCKET_ID_ANY);
         (void)fflush(stdout);
         if (dup2(out, STDOUT_FILENO) < 0) {
             (void)app_ndpi_worker_destroy(worker);
@@ -211,28 +348,53 @@ static struct app_ndpi_worker *create_worker(void)
 int main(int argc, char **argv)
 {
     if (argc != 3 || (strcmp(argv[1], "rtc") != 0 && strcmp(argv[1], "pipeline") != 0 &&
-                      strcmp(argv[1], "bench") != 0)) {
-        fprintf(stderr, "Usage: app-ndpi-pcap rtc|pipeline|bench CAPTURE\n");
+                      strcmp(argv[1], "bench") != 0 && strcmp(argv[1], "sig-rtc") != 0 &&
+                      strcmp(argv[1], "sig-pipeline") != 0 && strcmp(argv[1], "sig-bench") != 0)) {
+        fprintf(stderr,
+                "Usage: app-ndpi-pcap rtc|pipeline|bench|sig-rtc|sig-pipeline|sig-bench CAPTURE\n");
         return 1;
     }
+    sig_mode = strncmp(argv[1], "sig-", 4U) == 0;
     if (reasm_test_eal_init("app-ndpi-pcap") < 0 || !app_ndpi_init()) {
         return 1;
     }
     struct app_ndpi_worker *worker = create_worker();
+    struct app_sig_manager mgr;
+    bool mgr_ready = false;
+    if (sig_mode && worker != NULL) {
+        mgr_ready = load_sig_fixture(&mgr) && app_ndpi_worker_attach_sig(worker, &mgr, 0U);
+    }
     char error[PCAP_ERRBUF_SIZE];
     pcap_t *capture = pcap_open_offline(argv[2], error);
     bool ok = false;
-    if (worker != NULL && capture != NULL && pcap_datalink(capture) == DLT_EN10MB) {
-        ok = strcmp(argv[1], "bench") == 0
-                 ? bench(capture, worker)
-                 : replay(capture, worker, strcmp(argv[1], "pipeline") == 0);
+    if (worker != NULL && (!sig_mode || mgr_ready) && capture != NULL &&
+        pcap_datalink(capture) == DLT_EN10MB) {
+        if (strcmp(argv[1], "bench") == 0) {
+            ok = bench(capture, worker);
+        } else if (strcmp(argv[1], "sig-bench") == 0) {
+            ok = sig_bench(capture, worker, &mgr);
+        } else {
+            bool pipelined =
+                strcmp(argv[1], "pipeline") == 0 || strcmp(argv[1], "sig-pipeline") == 0;
+            ok = replay(capture, worker, pipelined);
+        }
     }
     if (capture != NULL) {
         pcap_close(capture);
     }
     if (worker != NULL) {
-        ok = app_ndpi_flow_close(worker, &flow) && ok;
+        if (sig_mode) {
+            for (size_t i = 0U; i < SIG_FLOW_COUNT; i++) {
+                ok = app_ndpi_flow_close(worker, &sig_flows[i]) && ok;
+            }
+            app_ndpi_worker_detach_sig(worker);
+        } else {
+            ok = app_ndpi_flow_close(worker, &flow) && ok;
+        }
         ok = app_ndpi_worker_destroy(worker) && ok;
+    }
+    if (mgr_ready) {
+        app_sig_manager_destroy(&mgr);
     }
     (void)rte_eal_cleanup();
     return ok ? 0 : 1;
