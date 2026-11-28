@@ -389,6 +389,10 @@ fuzzer_check() {
     mkdir -p "$xdr_corpus_dir" || return 1
     cp dp/xdr/fuzz-http.seed "$xdr_corpus_dir/" || return 1
     build/fuzz/dp/xdr/fuzz-xdr -runs=1000 "$xdr_corpus_dir" || fuzz_status=1
+    local http_corpus_dir="build/fuzz/corpus-http-ci-$(date +%s)"
+    python3 dp/proto/http/fuzz_seed.py "$http_corpus_dir" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-http-libfuzzer" \
+        build/fuzz/dp/proto/http/fuzz-http -runs=1000 "$http_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 

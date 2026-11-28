@@ -1,0 +1,2 @@
+{"decoded": true, "direction": "s2c", "fnv1a": "7c03f7d391987be3", "length": 16800, "limit": false, "record_type": "http_body", "session_id": "0000000000000001", "txn_seq": 1}
+{"http_host": "gz.example.test", "http_method": "GET", "http_req_body_len": 0, "http_resp_body_len": 1040, "http_resp_content_type": "text/plain", "http_status": 200, "http_uri": "/big.txt", "http_version": "HTTP/1.1", "record_type": "http", "resp_time_ms": 1, "schema_version": "1.0.0", "session_id": "0000000000000001", "ts": 1700000000004500000, "txn_seq": 1, "txn_state": "complete"}
