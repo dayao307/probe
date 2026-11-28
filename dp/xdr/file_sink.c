@@ -196,7 +196,7 @@ static const char *comp_name(enum dp_xdr_compression comp)
     }
 }
 
-static bool write_all(int fd, const uint8_t *data, size_t len)
+static bool write_all_counted(int fd, const uint8_t *data, size_t len, size_t *written_out)
 {
     size_t off = 0U;
     while (off < len) {
@@ -205,14 +205,28 @@ static bool write_all(int fd, const uint8_t *data, size_t len)
             if (errno == EINTR) {
                 continue;
             }
+            if (written_out != NULL) {
+                *written_out = off;
+            }
             return false;
         }
         if (n == 0) {
+            if (written_out != NULL) {
+                *written_out = off;
+            }
             return false;
         }
         off += (size_t)n;
     }
+    if (written_out != NULL) {
+        *written_out = off;
+    }
     return true;
+}
+
+static bool write_all(int fd, const uint8_t *data, size_t len)
+{
+    return write_all_counted(fd, data, len, NULL);
 }
 
 static void sha256_to_hex(const uint8_t digest[XDR_SHA256_BYTES], char hex[XDR_SHA256_HEX_LEN + 1U])
@@ -628,11 +642,16 @@ static void run_compress_job(struct dp_xdr_file_sink *sink, const struct compres
         ok = write_ok_manifest(sink, job->kind, job->final_name, job->record_count,
                                job->first_out_seq, job->last_out_seq, final_size, sha_hex,
                                job->start_ts_ns, job->end_ts_ns, &ok_size);
+        if (!ok) {
+            (void)unlink(job->final_path);
+        }
     } else {
         ok = false;
         (void)unlink(job->tmp_path);
     }
-    (void)unlink(job->raw_path);
+    if (ok) {
+        (void)unlink(job->raw_path);
+    }
 
     pthread_mutex_lock(&sink->dir_mu);
     if (ok) {
@@ -681,15 +700,21 @@ static bool file_flush_buf(struct open_file *f)
     if (f->buf_used == 0U) {
         return true;
     }
-    if (!write_all(f->fd, f->buf, f->buf_used)) {
-        return false;
+    size_t written = 0U;
+    bool ok = write_all_counted(f->fd, f->buf, f->buf_used, &written);
+    if (written > 0U) {
+        if (f->sha != NULL && EVP_DigestUpdate(f->sha, f->buf, written) != 1) {
+            ok = false;
+        }
+        f->raw_bytes += written;
+        if (written < f->buf_used) {
+            memmove(f->buf, f->buf + written, f->buf_used - written);
+            f->buf_used -= written;
+        } else {
+            f->buf_used = 0U;
+        }
     }
-    if (f->sha != NULL && EVP_DigestUpdate(f->sha, f->buf, f->buf_used) != 1) {
-        return false;
-    }
-    f->raw_bytes += f->buf_used;
-    f->buf_used = 0U;
-    return true;
+    return ok;
 }
 
 static bool file_append(struct open_file *f, const uint8_t *data, size_t len)
@@ -790,14 +815,32 @@ static bool open_kind_file(struct dp_xdr_file_sink *sink, enum dp_xdr_kind kind,
     if (!format_utc_stamp(now_ns, stamp)) {
         return false;
     }
-    uint64_t seq = ++sink->next_seq[kind];
-    int nn = snprintf(f->final_name, sizeof(f->final_name), "%s_%s_%s_%06" PRIu64 ".%s%s",
-                      sink->device_id, kind_str, stamp, seq, format_ext(sink->format),
-                      comp_ext(sink->compression));
-    if (nn <= 0 || (size_t)nn >= sizeof(f->final_name)) {
+    char ok_probe[XDR_PATH_MAX];
+    bool found_slot = false;
+    uint64_t seq = 0U;
+    for (unsigned attempt = 0U; attempt < 100000U; attempt++) {
+        seq = ++sink->next_seq[kind];
+        int nn = snprintf(f->final_name, sizeof(f->final_name), "%s_%s_%s_%06" PRIu64 ".%s%s",
+                          sink->device_id, kind_str, stamp, seq, format_ext(sink->format),
+                          comp_ext(sink->compression));
+        if (nn <= 0 || (size_t)nn >= sizeof(f->final_name)) {
+            return false;
+        }
+        int fn = snprintf(f->final_path, sizeof(f->final_path), "%s/%s", sink->dir, f->final_name);
+        int on = snprintf(ok_probe, sizeof(ok_probe), "%s/%s.ok", sink->dir, f->final_name);
+        if (fn <= 0 || (size_t)fn >= sizeof(f->final_path) || on <= 0 ||
+            (size_t)on >= sizeof(ok_probe)) {
+            return false;
+        }
+        if (access(f->final_path, F_OK) != 0 && access(ok_probe, F_OK) != 0) {
+            found_slot = true;
+            break;
+        }
+    }
+    if (!found_slot) {
         return false;
     }
-    int fn = snprintf(f->final_path, sizeof(f->final_path), "%s/%s", sink->dir, f->final_name);
+    int fn = (int)strlen(f->final_path);
     int tn;
     if (sink->compression == DP_XDR_COMP_NONE) {
         tn = snprintf(f->tmp_path, sizeof(f->tmp_path), "%s/.%s.tmp", sink->dir, f->final_name);
@@ -1348,6 +1391,10 @@ bool dp_xdr_file_sink_flush(struct dp_xdr_file_sink *sink)
     if (sink == NULL) {
         return false;
     }
+    pthread_mutex_lock(&sink->dir_mu);
+    uint64_t comp_err_before = sink->stats.compress_errors;
+    pthread_mutex_unlock(&sink->dir_mu);
+
     bool ok = true;
     for (unsigned k = 0U; k < DP_XDR_KIND_COUNT; k++) {
         if (sink->files[k].fd >= 0) {
@@ -1362,6 +1409,12 @@ bool dp_xdr_file_sink_flush(struct dp_xdr_file_sink *sink)
             pthread_cond_wait(&sink->q_idle, &sink->q_mu);
         }
         pthread_mutex_unlock(&sink->q_mu);
+
+        pthread_mutex_lock(&sink->dir_mu);
+        if (sink->stats.compress_errors > comp_err_before) {
+            ok = false;
+        }
+        pthread_mutex_unlock(&sink->dir_mu);
     }
     return ok;
 }
