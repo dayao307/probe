@@ -9,12 +9,27 @@ enum content { CHANGE_CIPHER = 20, ALERT = 21, HANDSHAKE = 22, APPLICATION = 23,
 
 static uint16_t capped(uint16_t n, uint16_t max) { return !n || n > max ? max : n; }
 
+static void stream_init(struct tls_stream *stream)
+{
+    stream->record_left = stream->message_left = stream->used = 0;
+    memset(stream->record_header, 0, sizeof(stream->record_header));
+    memset(stream->message_header, 0, sizeof(stream->message_header));
+    memset(stream->alert, 0, sizeof(stream->alert));
+    stream->rh_used = stream->mh_used = stream->content = stream->alert_used = 0;
+    stream->ccs = stream->finished = false;
+}
+
 void tls_session_init(struct tls_session *s, const struct tls_limits *limits,
                       struct tls_stats *stats, tls_emit_fn emit, void *arg)
 {
-    memset(s, 0, offsetof(struct tls_session, stream));
+    s->now_ns = 0;
+    s->sequence = 0;
+    s->client_dir = 0;
+    s->active = s->have_server = s->retry = s->stopped = false;
+    memset(s->session_id, 0, sizeof(s->session_id));
+    s->session_id_len = 0;
     for (size_t i = 0; i < 2; ++i) {
-        memset(&s->stream[i], 0, offsetof(struct tls_stream, body));
+        stream_init(&s->stream[i]);
     }
     memset(&s->record, 0, sizeof(s->record));
     s->stats = stats;

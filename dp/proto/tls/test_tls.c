@@ -119,6 +119,31 @@ static void test_event_and_malformed(void **state)
     assert_false(tls_cert_verify_signature(&out.record.cert));
 }
 
+static void test_session_reuse(void **state)
+{
+    (void)state;
+    struct tls_session session;
+    struct expected out = {0};
+    tls_session_init(&session, NULL, NULL, collect, &out);
+    for (uint8_t dir = 0; dir < 2; ++dir) {
+        memset(session.stream[dir].body, 0xa5, sizeof(session.stream[dir].body));
+        assert_int_equal(feed(&session, client_hello, 6, dir), PROTO_PARSE_NEED_MORE);
+    }
+    tls_session_end(&session, false);
+    tls_session_init(&session, NULL, NULL, collect, &out);
+    for (uint8_t dir = 0; dir < 2; ++dir) {
+        const uint8_t *body = session.stream[dir].body;
+        for (size_t i = 0; i < sizeof(session.stream[dir].body); ++i) {
+            assert_int_equal(body[i], 0xa5);
+        }
+        assert_int_equal(feed(&session, client_hello, CLIENT_LENGTH, dir), PROTO_PARSE_OK);
+    }
+    tls_session_end(&session, true);
+    assert_int_equal(out.count, 2);
+    assert_int_equal(out.record.txn_state, TLS_TIMEOUT);
+    assert_int_equal(out.record.txn_seq, 2);
+}
+
 static void test_opaque_alpn_output(void **state)
 {
     (void)state;
@@ -144,9 +169,8 @@ static void test_opaque_alpn_output(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_split_and_buffers),
-        cmocka_unit_test(test_gap_limits_and_eviction),
-        cmocka_unit_test(test_event_and_malformed),
+        cmocka_unit_test(test_split_and_buffers),   cmocka_unit_test(test_gap_limits_and_eviction),
+        cmocka_unit_test(test_event_and_malformed), cmocka_unit_test(test_session_reuse),
         cmocka_unit_test(test_opaque_alpn_output),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
