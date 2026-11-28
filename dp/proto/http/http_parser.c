@@ -1230,11 +1230,10 @@ static void process(struct http_session *s, uint8_t dirn, const uint8_t *data, u
 void http_session_init(struct http_session *session, struct http_worker *worker,
                        struct dp_flow *flow, uint64_t session_id)
 {
-    memset(session, 0, offsetof(struct http_session, dir));
-    for (uint32_t i = 0; i < 2U; i++) {
-        memset(&session->dir[i], 0, offsetof(struct http_dir, line));
-        session->dir[i].slot = -1;
-    }
+    /* 字段存储区（resp_field、arena）按长度读取，无需清零。 */
+    memset(session, 0, offsetof(struct http_session, resp_field));
+    session->dir[0].slot = -1;
+    session->dir[1].slot = -1;
     session->worker = worker;
     session->flow = flow;
     session->session_id = flow != NULL && session_id == 0U ? flow->cl0.session_id : session_id;
