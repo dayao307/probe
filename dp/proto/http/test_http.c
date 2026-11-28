@@ -46,7 +46,9 @@ static void on_body(void *arg, const struct http_body_chunk *chunk)
     (void)arg;
     if (chunk->direction == PKT_DIR_S2C && chunk->length != 0U &&
         body_len + chunk->length <= BODY_CAP) {
-        assert_int_equal(chunk->offset, body_len);
+        if ((chunk->flags & HTTP_BODY_F_GAP) == 0U) {
+            assert_int_equal(chunk->offset, body_len);
+        }
         memcpy(body + body_len, chunk->data, chunk->length);
         body_len += chunk->length;
     }
@@ -265,8 +267,13 @@ static void test_pipeline_eviction_and_end(void **state)
     assert_int_equal(txn_count, 2U);
     assert_string_equal(txns[0].field[HTTP_F_URI], "/p0");
     assert_int_equal(txns[0].view.state, HTTP_TXN_INCOMPLETE);
+    /* 前两个响应属于已淘汰的 /p0、/p1，不得与 /p2 配对。 */
+    feed_str(f, PKT_DIR_S2C, "HTTP/1.1 500 A\r\nContent-Length: 0\r\n\r\n", 18U);
+    feed_str(f, PKT_DIR_S2C, "HTTP/1.1 501 B\r\nContent-Length: 0\r\n\r\n", 19U);
+    assert_int_equal(txn_count, 2U);
     feed_str(f, PKT_DIR_S2C, "HTTP/1.1 204 No Content\r\n\r\n", 20U);
     assert_int_equal(txn_count, 3U);
+    assert_int_equal(txns[2].view.status, 204U);
     assert_string_equal(txns[2].field[HTTP_F_URI], "/p2");
     assert_int_equal(txns[2].view.state, HTTP_TXN_COMPLETE);
     http_session_end(&f->session);
@@ -415,6 +422,62 @@ static void test_adapter_and_encode(void **state)
     teardown_fixture(f);
 }
 
+static void test_review_fixes(void **state)
+{
+    (void)state;
+    struct http_config cfg = {0};
+    cfg.field_max[HTTP_F_USER_AGENT] = 4U;
+    struct fixture *f = setup_with(&cfg);
+    /* 响应先于上传结束：事务在请求体结束后输出，体长度完整。 */
+    feed_str(f, PKT_DIR_C2S,
+             "POST /up HTTP/1.1\r\nContent-Length: 10, 10\r\n"
+             "User-Agent: ab\xE4\xBD\xA0\r\n"
+             "Authorization: Digest realm=\"r\", username = \"a\\\"b\"\r\n\r\n12345",
+             1U);
+    feed_str(f, PKT_DIR_S2C,
+             "HTTP/1.1 413 Too Large\r\nServer: x\xFFy\r\nContent-Length: 0\r\n\r\n", 2U);
+    assert_int_equal(txn_count, 0U);
+    feed_str(f, PKT_DIR_C2S, "67890", 3U);
+    assert_int_equal(txn_count, 1U);
+    assert_int_equal(txns[0].view.req_body_len, 10U);
+    assert_int_equal(txns[0].view.status, 413U);
+    assert_string_equal(txns[0].field[HTTP_F_USER_AGENT], "ab");
+    assert_string_equal(txns[0].field[HTTP_F_SERVER], "x?y");
+    assert_string_equal(txns[0].field[HTTP_F_AUTH_USER], "a\"b");
+    /* 超过头部行数上限后仍处理 Content-Length。 */
+    int n = snprintf(message, sizeof(message), "POST /many HTTP/1.1\r\n");
+    for (uint32_t i = 0; i < HTTP_MAX_HEADERS + 2U; i++) {
+        n += snprintf(message + n, sizeof(message) - (size_t)n, "X-%u: v\r\n", i);
+    }
+    n += snprintf(message + n, sizeof(message) - (size_t)n,
+                  "Content-Length: 3\r\n\r\nabcGET /next HTTP/1.1\r\n\r\n");
+    feed(f, PKT_DIR_C2S, message, (size_t)n, 4U);
+    http_session_end(&f->session);
+    assert_int_equal(txn_count, 3U);
+    assert_int_equal(txns[1].view.req_body_len, 3U);
+    assert_string_equal(txns[2].field[HTTP_F_URI], "/next");
+    teardown_fixture(f);
+
+    /* 裸 deflate 存储块（填充位非零）：首字节像 zlib 头，前两字节校验也可能碰巧通过。 */
+    for (uint32_t len = 2U; len <= 29U; len += 27U) {
+        f = setup_with(NULL);
+        uint8_t raw[64] = {0x08, (uint8_t)len, 0x00, (uint8_t)~len, 0xFF};
+        memset(raw + 5, 'r', len);
+        const uint8_t tail[] = {0x01, 0x00, 0x00, 0xFF, 0xFF};
+        memcpy(raw + 5 + len, tail, sizeof(tail));
+        const uint32_t total = 10U + len;
+        n = snprintf(message, sizeof(message),
+                     "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: %u\r\n\r\n",
+                     total);
+        memcpy(message + n, raw, total);
+        feed_str(f, PKT_DIR_C2S, "GET / HTTP/1.1\r\n\r\n", 1U);
+        feed(f, PKT_DIR_S2C, message, (size_t)n + total, 2U);
+        assert_int_equal(body_len, len);
+        assert_int_equal(f->worker.stats.decomp_error, 0U);
+        teardown_fixture(f);
+    }
+}
+
 static void test_orphan_and_close(void **state)
 {
     (void)state;
@@ -451,6 +514,7 @@ int main(void)
         cmocka_unit_test(test_smuggling_and_errors),
         cmocka_unit_test(test_adapter_and_encode),
         cmocka_unit_test(test_orphan_and_close),
+        cmocka_unit_test(test_review_fixes),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

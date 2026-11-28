@@ -172,6 +172,7 @@ struct http_dir {
     int8_t slot; /* 解压槽位，-1 表示无 */
     uint16_t line_len;
     uint16_t header_count;
+    uint16_t status; /* 响应方向：当前响应状态码 */
     uint32_t header_bytes;
     uint32_t resync_budget;
     uint32_t ident; /* 响应方向：当前响应所属事务 */
@@ -193,6 +194,7 @@ struct http_session {
     uint8_t txn_count;
     uint8_t dead;
     uint8_t ended;
+    uint8_t resp_skip; /* 已淘汰且尚未收到响应的事务数，其响应到达时跳过不配对 */
     uint16_t resp_len[HTTP_F_COUNT - HTTP_F_REQ_COUNT];
     uint16_t resp_truncated;
     struct http_txn_slot txn[HTTP_TXN_MAX];

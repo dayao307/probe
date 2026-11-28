@@ -27,6 +27,8 @@ struct http_inflate_slot {
     uint8_t encoding;
     uint8_t initialized;
     uint8_t finished;
+    uint8_t stashed;
+    uint8_t stash;
     alignas(64) uint8_t arena[HTTP_INFLATE_ARENA];
 };
 
@@ -102,6 +104,7 @@ int http_inflate_acquire(struct http_worker *worker, enum http_encoding encoding
     slot->encoding = (uint8_t)encoding;
     slot->initialized = 0U;
     slot->finished = 0U;
+    slot->stashed = 0U;
     worker->stats.decomp_messages++;
     return index;
 }
@@ -120,29 +123,17 @@ void http_inflate_release(struct http_worker *worker, int slot)
     worker->free_list[worker->free_count++] = (uint8_t)slot;
 }
 
-/* deflate 是否带 zlib 头（RFC 1950）：CM=8、CINFO<=7 且 FCHECK 校验通过；首字节判定。 */
-static int deflate_window_bits(uint8_t first)
+/* deflate 是否带 zlib 头（RFC 1950）：CM=8、CINFO<=7、FCHECK 校验通过且无预设字典。 */
+static bool zlib_header(uint8_t cmf, uint8_t flg)
 {
-    return ((first & 0x0FU) == 8U && (first >> 4U) <= 7U) ? 15 : -15;
+    return (cmf & 0x0FU) == 8U && (cmf >> 4U) <= 7U && (((uint32_t)cmf << 8U) | flg) % 31U == 0U &&
+           (flg & 0x20U) == 0U;
 }
 
-enum http_inflate_rc http_inflate_feed(struct http_worker *worker, int slot, const uint8_t *data,
-                                       uint32_t length, http_inflate_sink sink, void *ctx)
+static enum http_inflate_rc run(struct http_worker *worker, struct http_inflate_slot *s,
+                                const uint8_t *data, uint32_t length, http_inflate_sink sink,
+                                void *ctx)
 {
-    if (slot < 0 || (uint32_t)slot >= HTTP_INFLATE_SLOTS || worker->slots == NULL) {
-        return HTTP_INFLATE_ERROR;
-    }
-    struct http_inflate_slot *s = &worker->slots[slot];
-    if (s->finished != 0U || length == 0U) {
-        return s->finished != 0U ? HTTP_INFLATE_END : HTTP_INFLATE_OK;
-    }
-    if (s->initialized == 0U) {
-        const int bits = s->encoding == HTTP_ENC_GZIP ? 16 + 15 : deflate_window_bits(data[0]);
-        if (HTTP_Z(inflateInit2)(&s->strm, bits) != Z_OK) {
-            return HTTP_INFLATE_ERROR;
-        }
-        s->initialized = 1U;
-    }
     const struct http_config *cfg = &worker->config;
     s->strm.next_in = (void *)(uintptr_t)data;
     s->strm.avail_in = length;
@@ -156,7 +147,6 @@ enum http_inflate_rc http_inflate_feed(struct http_worker *worker, int slot, con
         const uint32_t produced = HTTP_INFLATE_CHUNK - (uint32_t)s->strm.avail_out;
         s->in_total += before_in - (uint32_t)s->strm.avail_in;
         if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR) {
-            worker->stats.decomp_error++;
             return HTTP_INFLATE_ERROR;
         }
         const uint64_t ratio_cap = s->in_total * cfg->max_ratio + HTTP_INFLATE_SLACK;
@@ -189,4 +179,55 @@ enum http_inflate_rc http_inflate_feed(struct http_worker *worker, int slot, con
     worker->stats.decomp_limit++;
     s->finished = 1U;
     return HTTP_INFLATE_LIMIT;
+}
+
+enum http_inflate_rc http_inflate_feed(struct http_worker *worker, int slot, const uint8_t *data,
+                                       uint32_t length, http_inflate_sink sink, void *ctx)
+{
+    if (slot < 0 || (uint32_t)slot >= HTTP_INFLATE_SLOTS || worker->slots == NULL) {
+        return HTTP_INFLATE_ERROR;
+    }
+    struct http_inflate_slot *s = &worker->slots[slot];
+    if (s->finished != 0U || length == 0U) {
+        return s->finished != 0U ? HTTP_INFLATE_END : HTTP_INFLATE_OK;
+    }
+    bool first_call = false;
+    if (s->initialized == 0U) {
+        int bits = 16 + 15;
+        if (s->encoding == HTTP_ENC_DEFLATE) {
+            /* 判别 zlib 封装需要前两个字节，首次只到 1 字节时先暂存。 */
+            if (s->stashed == 0U && length < 2U) {
+                s->stash = data[0];
+                s->stashed = 1U;
+                return HTTP_INFLATE_OK;
+            }
+            const uint8_t b0 = s->stashed != 0U ? s->stash : data[0];
+            const uint8_t b1 = s->stashed != 0U ? data[0] : data[1];
+            bits = zlib_header(b0, b1) ? 15 : -15;
+        }
+        if (HTTP_Z(inflateInit2)(&s->strm, bits) != Z_OK) {
+            worker->stats.decomp_error++;
+            return HTTP_INFLATE_ERROR;
+        }
+        s->initialized = 1U;
+        first_call = s->stashed == 0U && bits == 15;
+        if (s->stashed != 0U) {
+            const enum http_inflate_rc rc = run(worker, s, &s->stash, 1U, sink, ctx);
+            if (rc != HTTP_INFLATE_OK) {
+                worker->stats.decomp_error += rc == HTTP_INFLATE_ERROR ? 1U : 0U;
+                return rc;
+            }
+        }
+    }
+    enum http_inflate_rc rc = run(worker, s, data, length, sink, ctx);
+    if (rc == HTTP_INFLATE_ERROR && first_call && s->out_total == 0U &&
+        HTTP_Z(inflateReset2)(&s->strm, -15) == Z_OK) {
+        /* 头部校验碰巧通过的裸 deflate：按裸流重试一次。 */
+        s->in_total = 0U;
+        rc = run(worker, s, data, length, sink, ctx);
+    }
+    if (rc == HTTP_INFLATE_ERROR) {
+        worker->stats.decomp_error++;
+    }
+    return rc;
 }
