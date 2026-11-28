@@ -226,6 +226,16 @@ samples:
   sha256: 1744c1b998a39f637bcdbb31d5b76ab24d634b6b5b7531566d6ee8b77d855885
   size_bytes: 112
   expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dns/transactions.pcap
+  kind: protocol
+  category: dns
+  name: DNS UDP/TCP 配对
+  source: 本项目 Python 合成样本（使用文档保留地址）
+  source_url: https://github.com/dayao307/probe/blob/feature/T32-dns/tests/pcap/gen/generate_dns.py
+  license: 项目自有
+  sha256: 54396f65f1a10ee53ae4578ec877e6934b8a2170322cc805ab364cc3a1721919
+  size_bytes: 1030
+  expected_points: UDP 重传、压缩资源记录、TCP 长度前缀跨段及乱序重组、两种调度话单逐字段一致
 - file: tests/pcap/protocols/tls-ssl/sample-01.pcap
   kind: protocol
   category: tls-ssl
