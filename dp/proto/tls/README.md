@@ -59,7 +59,7 @@
 - 模糊测试：`CC=clang meson setup build/fuzz -Dfuzzing=true`，编译 `fuzz-tls`；
   `python3 tests/pcap/gen/tls_fixture.py --fuzz-corpus build/fuzz/tls-corpus` 生成种子。
   执行 `build/fuzz/dp/proto/tls/fuzz-tls -max_total_time=3600 -max_len=65536 build/fuzz/tls-corpus`；
-  持续运行结果待回填。
+  持续执行 **3601 秒、90,521,823 次**，无崩溃或 ASan/UBSan 报错。
 
 ## 需求对照和进度
 

@@ -74,8 +74,9 @@
   TLS 模块生产源码行覆盖率 **87.45%**；aarch64 交叉编译、QEMU 4 项 cmocka 全过。
   x86 每会话 **83,008 B**，ClientHello **1124.93 ns/包**、有保护记录 **15.31 ns/包**。
   x86 `tools/ci_local.sh`（与持续 fuzz 分开绑核）：**25 通过、5 跳过、0 失败**。
+  TLS libFuzzer 持续 **3601 秒、90,521,823 次执行**，无崩溃或 ASan/UBSan 报错。
 - **未完成事项**：鲲鹏原生 `tools/ci_local.sh` 待接入机器运行；待接入 T30 生产解析链、
-  检测 ID 和冷路径验签/T28 话单装配；QUIC 不在本分片。TLS libFuzzer 1 小时正在执行。
+  检测 ID 和冷路径验签/T28 话单装配；QUIC 不在本分片。
 - **接口变更申请**：[T33-TLS 解析器接线](interface-change/T33-TLS解析器接线.md)；
   未修改 `dp/include/` 或 `schema/`。
 - **下一步**：补齐门禁并评审合入第 1 部分后，继续 **T33 第 2 部分**（`feature/T33-part2`，
