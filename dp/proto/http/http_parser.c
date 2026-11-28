@@ -1015,12 +1015,17 @@ static void detect_body(struct http_session *s, struct http_dir *d, uint8_t dirn
                         const uint8_t *p, uint32_t n)
 {
     const struct http_config *cfg = &s->worker->config;
-    if (cfg->detect == NULL || n == 0U || d->detect_body >= cfg->body_detect_max ||
+    if (cfg->detect == NULL || n == 0U || d->detect_trunc != 0U ||
         d->encoding == HTTP_ENC_UNSUPPORTED) {
         return;
     }
-    const uint32_t room = cfg->body_detect_max - d->detect_body;
+    /* 预算耗尽后只上报一次截断（长度可为 0），与分片边界无关。 */
+    const uint32_t room =
+        d->detect_body < cfg->body_detect_max ? cfg->body_detect_max - d->detect_body : 0U;
     const uint32_t m = n < room ? n : room;
+    if (m < n) {
+        d->detect_trunc = 1U;
+    }
     struct detect_buf buf;
     if (!detect_buf_init(&buf, d->role == ROLE_REQ ? HTTP_BUF_REQUEST_BODY : HTTP_BUF_RESPONSE_BODY,
                          p, m, m < n ? DETECT_BUF_F_TRUNCATED : 0U)) {
