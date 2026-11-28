@@ -8,6 +8,8 @@ PROBE_GO_DL_BASE="${PROBE_GO_DL_BASE:-https://go.dev/dl}"
 PROBE_GITHUB_BASE="${PROBE_GITHUB_BASE:-https://codeload.github.com}"
 PROBE_GITHUB_BASE="${PROBE_GITHUB_BASE%/}"
 PROBE_GOLANGCI_DL_BASE="${PROBE_GOLANGCI_DL_BASE:-https://github.com/golangci/golangci-lint/releases/download}"
+PROBE_DEPS_MIRROR="${PROBE_DEPS_MIRROR:-}"
+PROBE_DEPS_MIRROR="${PROBE_DEPS_MIRROR%/}"
 export PROBE_DEPS_PREFIX PROBE_VECTORSCAN_PREFIX
 PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}"
 for pkgconfig_dir in \
@@ -100,11 +102,10 @@ mkdir -p "$CACHE_DIR"
 PROBE_SRC_CACHE="${PROBE_SRC_CACHE:-$CACHE_DIR}"
 mkdir -p "$PROBE_SRC_CACHE"
 
-fetch_verified_archive() {
+fetch_archive() {
     local filename="$1"
-    local expected_sha256="$2"
-    local url="$3"
-    local destination="$4"
+    local url="$2"
+    local destination="$3"
     local cached_archive="$PROBE_SRC_CACHE/$filename"
 
     if [ ! -f "$destination" ]; then
@@ -112,11 +113,33 @@ fetch_verified_archive() {
             if [ "$cached_archive" != "$destination" ]; then
                 cp "$cached_archive" "$destination"
             fi
+        elif [[ "$PROBE_DEPS_MIRROR" =~ ^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)$ ]] &&
+            command -v gh >/dev/null 2>&1; then
+            gh release download --repo "${BASH_REMATCH[1]}" --pattern "$filename" \
+                --output "$destination" -- "${BASH_REMATCH[2]}"
+        elif [ -n "$PROBE_DEPS_MIRROR" ]; then
+            curl -fL "$PROBE_DEPS_MIRROR/$filename" -o "$destination"
         else
             curl -fL "$url" -o "$destination"
         fi
     fi
+}
+
+fetch_verified_archive() {
+    local filename="$1"
+    local expected_sha256="$2"
+    local url="$3"
+    local destination="$4"
+    fetch_archive "$filename" "$url" "$destination"
     printf '%s  %s\n' "$expected_sha256" "$destination" | sha256sum --check -
+}
+
+fetch_tool_archive() {
+    if [ -n "$PROBE_DEPS_MIRROR" ]; then
+        fetch_verified_archive "$@"
+    else
+        fetch_archive "$1" "$3" "$4"
+    fi
 }
 
 NDPI_VERSION=6.0
@@ -229,15 +252,13 @@ fi
 GO_VERSION=1.22.12
 GO_ROOT="$HOME/.local/opt/go${GO_VERSION}"
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -Eq 'go1\.22\.'; then
-    GO_ARCHIVE="$CACHE_DIR/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
-    if [ ! -f "$GO_ARCHIVE" ]; then
-        GO_CACHED_ARCHIVE="$PROBE_SRC_CACHE/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
-        if [ -f "$GO_CACHED_ARCHIVE" ]; then
-            cp "$GO_CACHED_ARCHIVE" "$GO_ARCHIVE"
-        else
-            curl -fL "$PROBE_GO_DL_BASE/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o "$GO_ARCHIVE"
-        fi
-    fi
+    GO_FILENAME="go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
+    GO_ARCHIVE="$CACHE_DIR/$GO_FILENAME"
+    case "$GO_ARCH" in
+        amd64) GO_SHA256=4fa4f869b0f7fc6bb1eb2660e74657fbf04cdd290b5aef905585c86051b34d43 ;;
+        arm64) GO_SHA256=fd017e647ec28525e86ae8203236e0653242722a7436929b1f775744e26278e7 ;;
+    esac
+    fetch_tool_archive "$GO_FILENAME" "$GO_SHA256" "$PROBE_GO_DL_BASE/$GO_FILENAME" "$GO_ARCHIVE"
     mkdir -p "$GO_ROOT"
     tar -xzf "$GO_ARCHIVE" -C "$GO_ROOT" --strip-components=1
 fi
@@ -247,17 +268,14 @@ GOLANGCI_VERSION=1.64.8
 GOLANGCI_ROOT="$HOME/.local/opt/golangci-lint-${GOLANGCI_VERSION}"
 if ! command -v golangci-lint >/dev/null 2>&1 || \
     ! golangci-lint --version | grep -Fq "version ${GOLANGCI_VERSION}"; then
-    GOLANGCI_ARCHIVE="$CACHE_DIR/golangci-lint-${GOLANGCI_VERSION}-linux-${GOLANGCI_ARCH}.tar.gz"
-    if [ ! -f "$GOLANGCI_ARCHIVE" ]; then
-        GOLANGCI_CACHED_ARCHIVE="$PROBE_SRC_CACHE/golangci-lint-${GOLANGCI_VERSION}-linux-${GOLANGCI_ARCH}.tar.gz"
-        if [ -f "$GOLANGCI_CACHED_ARCHIVE" ]; then
-            cp "$GOLANGCI_CACHED_ARCHIVE" "$GOLANGCI_ARCHIVE"
-        else
-            curl -fL \
-                "$PROBE_GOLANGCI_DL_BASE/v${GOLANGCI_VERSION}/golangci-lint-${GOLANGCI_VERSION}-linux-${GOLANGCI_ARCH}.tar.gz" \
-                -o "$GOLANGCI_ARCHIVE"
-        fi
-    fi
+    GOLANGCI_FILENAME="golangci-lint-${GOLANGCI_VERSION}-linux-${GOLANGCI_ARCH}.tar.gz"
+    GOLANGCI_ARCHIVE="$CACHE_DIR/$GOLANGCI_FILENAME"
+    case "$GOLANGCI_ARCH" in
+        amd64) GOLANGCI_SHA256=b6270687afb143d019f387c791cd2a6f1cb383be9b3124d241ca11bd3ce2e54e ;;
+        arm64) GOLANGCI_SHA256=a6ab58ebcb1c48572622146cdaec2956f56871038a54ed1149f1386e287789a5 ;;
+    esac
+    fetch_tool_archive "$GOLANGCI_FILENAME" "$GOLANGCI_SHA256" \
+        "$PROBE_GOLANGCI_DL_BASE/v${GOLANGCI_VERSION}/$GOLANGCI_FILENAME" "$GOLANGCI_ARCHIVE"
     mkdir -p "$GOLANGCI_ROOT"
     tar -xzf "$GOLANGCI_ARCHIVE" -C "$GOLANGCI_ROOT" \
         --strip-components=1 "golangci-lint-${GOLANGCI_VERSION}-linux-${GOLANGCI_ARCH}/golangci-lint"
@@ -322,11 +340,16 @@ export LD_LIBRARY_PATH
 
 if ! pkg-config --atleast-version=24.11 libdpdk 2>/dev/null; then
     DPDK_VERSION=24.11.3
-    DPDK_ARCHIVE="$CACHE_DIR/dpdk-${DPDK_VERSION}.tar.xz"
+    DPDK_SHA256=d5ae4cfaef05d6aa491af643d61b83d840e53ced96f9c9f60fda986313ed84b2
+    DPDK_FILENAME="dpdk-${DPDK_VERSION}.tar.xz"
+    DPDK_ARCHIVE="$CACHE_DIR/$DPDK_FILENAME"
     DPDK_SOURCE="$CACHE_DIR/dpdk-stable-${DPDK_VERSION}"
     DPDK_BUILD="$CACHE_DIR/dpdk-${DPDK_VERSION}-build"
-    if [ ! -f "$DPDK_ARCHIVE" ]; then
-        curl -fL "https://fast.dpdk.org/rel/dpdk-${DPDK_VERSION}.tar.xz" -o "$DPDK_ARCHIVE"
+    if [ -n "$PROBE_DEPS_MIRROR" ]; then
+        fetch_verified_archive "$DPDK_FILENAME" "$DPDK_SHA256" \
+            "https://fast.dpdk.org/rel/$DPDK_FILENAME" "$DPDK_ARCHIVE"
+    elif [ ! -f "$DPDK_ARCHIVE" ]; then
+        curl -fL "https://fast.dpdk.org/rel/$DPDK_FILENAME" -o "$DPDK_ARCHIVE"
     fi
     if [ ! -d "$DPDK_SOURCE" ]; then
         tar -xJf "$DPDK_ARCHIVE" -C "$CACHE_DIR"

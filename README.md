@@ -59,6 +59,22 @@
 
 第三方依赖的版本、来源和许可证记录于 `DEPENDENCIES.yaml`。nDPI 6.0 核心库按 LGPLv3 要求仅动态链接，安装到 `/opt/probe-deps`；yyjson 与 libyara 也安装为共享库。Vectorscan 5.4.11 在 aarch64 上默认构建，或在其它架构设置 `PROBE_BUILD_VECTORSCAN=1` 构建，前缀为 `/opt/probe-deps/vectorscan`。
 
+### 从 GitHub Release 下载依赖
+
+[deps-2026.11](https://github.com/dayao307/probe/releases/tag/deps-2026.11) 提供固定版本的第三方源码包、两种架构的 Go 和 golangci-lint，以及 `SHA256SUMS`。仓库为私有仓库，请先使用 `gh auth login` 登录有读取权限的账号。在要保存依赖的目录执行：
+
+```sh
+gh release download deps-2026.11 -R dayao307/probe
+sha256sum -c SHA256SUMS
+```
+
+也可让环境安装脚本按需下载。脚本优先使用本地缓存；镜像模式使用脚本内固定的 SHA-256 校验归档，通过后才解包。未设置 `PROBE_DEPS_MIRROR` 时仍使用原上游下载地址。系统库（如 libpcap、cmocka）仍由系统包管理器提供。
+
+```sh
+PROBE_DEPS_MIRROR=https://github.com/dayao307/probe/releases/download/deps-2026.11 \
+  tools/setup_env.sh
+```
+
 ## openEuler 24.03 鲲鹏构建依赖
 
 执行 `tools/setup_env.sh` 前，需有可用的 dnf 仓库并安装以下包：
