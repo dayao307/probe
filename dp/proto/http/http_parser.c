@@ -1,0 +1,1371 @@
+/*
+ * HTTP/1.x 流式解析状态机（RFC 9110/9112）。每方向一个状态机，逐字节可切分；
+ * 行累积缓冲固定，超长行截断；请求字段存于会话内环形区，响应字段存于单份响应区
+ * （HTTP/1.x 响应严格按请求顺序返回，同一时刻只有一个响应在解析）。
+ */
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "http_internal.h"
+#include "pkt_meta.h"
+
+enum http_state {
+    ST_START = 0,
+    ST_HEADERS,
+    ST_BODY,
+    ST_CHUNK_SIZE,
+    ST_CHUNK_DATA,
+    ST_CHUNK_CRLF,
+    ST_TRAILERS,
+    ST_CLOSE,
+    ST_RESYNC,
+    ST_TUNNEL,
+    ST_DEAD,
+};
+
+enum { ROLE_UNKNOWN = 0, ROLE_REQ, ROLE_RESP };
+enum { BODY_NONE = 0, BODY_LENGTH, BODY_CHUNKED, BODY_CLOSE };
+enum { METHOD_OTHER = 0, METHOD_HEAD, METHOD_CONNECT };
+
+#define MF_HAS_CL (1U << 0)
+#define MF_CL_BAD (1U << 1)
+#define MF_HAS_TE (1U << 2)
+#define MF_TE_CHUNKED (1U << 3)
+#define MF_DECODE_STOP (1U << 4)
+#define MF_BODY_GAP (1U << 5)
+#define MF_DECODE_LIMIT (1U << 6)
+#define MF_DECODE_ERROR (1U << 7)
+
+#define TXN_F_REQ (1U << 0)
+#define TXN_F_REQ_DONE (1U << 1)
+#define TXN_F_RESP (1U << 2)
+#define TXN_F_GAP (1U << 3)
+#define TXN_F_RESP_DONE (1U << 4) /* 响应已结束、等待请求体结束后输出 */
+
+#define HTTP_MAX_CHUNK_SIZE (UINT64_C(1) << 40)
+#define HTTP_MAX_CONTENT_LENGTH (UINT64_C(1) << 52)
+
+static const uint16_t default_limits[HTTP_F_COUNT] = {
+    [HTTP_F_METHOD] = 32U,
+    [HTTP_F_HOST] = 512U,
+    [HTTP_F_URI] = 2048U,
+    [HTTP_F_VERSION] = 16U,
+    [HTTP_F_USER_AGENT] = 2048U,
+    [HTTP_F_REFERER] = 2048U,
+    [HTTP_F_XFF] = 1024U,
+    [HTTP_F_COOKIE] = 2048U,
+    [HTTP_F_REQ_CONTENT_TYPE] = 256U,
+    [HTTP_F_AUTH_USER] = 256U,
+    [HTTP_F_RESP_CONTENT_TYPE] = 256U,
+    [HTTP_F_LOCATION] = 2048U,
+    [HTTP_F_SERVER] = 512U,
+};
+
+/* schema/fields.yaml 的 max_len；配置不得超过该值。 */
+static const uint16_t schema_limits[HTTP_F_COUNT] = {
+    [HTTP_F_METHOD] = 32U,
+    [HTTP_F_HOST] = 512U,
+    [HTTP_F_URI] = 2048U,
+    [HTTP_F_VERSION] = 16U,
+    [HTTP_F_USER_AGENT] = 2048U,
+    [HTTP_F_REFERER] = 2048U,
+    [HTTP_F_XFF] = 1024U,
+    [HTTP_F_COOKIE] = 4096U,
+    [HTTP_F_REQ_CONTENT_TYPE] = 256U,
+    [HTTP_F_AUTH_USER] = 256U,
+    [HTTP_F_RESP_CONTENT_TYPE] = 256U,
+    [HTTP_F_LOCATION] = 2048U,
+    [HTTP_F_SERVER] = 512U,
+};
+
+static const char *const known_methods[] = {
+    "GET",      "HEAD",      "POST",  "PUT",  "DELETE", "CONNECT", "OPTIONS", "TRACE",  "PATCH",
+    "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE",   "LOCK",    "UNLOCK",  "REPORT", "SEARCH",
+};
+
+bool http_worker_init(struct http_worker *worker, const struct http_config *config)
+{
+    if (worker == NULL || config == NULL) {
+        return false;
+    }
+    memset(worker, 0, sizeof(*worker));
+    worker->config = *config;
+    for (uint32_t i = 0; i < HTTP_F_COUNT; i++) {
+        uint16_t v = config->field_max[i] == 0U ? default_limits[i] : config->field_max[i];
+        const uint16_t storage = i < HTTP_F_REQ_COUNT ? HTTP_LINE_MAX : HTTP_RESP_FIELD_MAX;
+        v = v > schema_limits[i] ? schema_limits[i] : v;
+        worker->config.field_max[i] = v > storage ? storage : v;
+    }
+    if (worker->config.max_output == 0U) {
+        worker->config.max_output = HTTP_DEFAULT_MAX_OUTPUT;
+    }
+    if (worker->config.max_output > HTTP_LIMIT_MAX_OUTPUT) {
+        worker->config.max_output = HTTP_LIMIT_MAX_OUTPUT;
+    }
+    if (worker->config.max_ratio == 0U) {
+        worker->config.max_ratio = HTTP_DEFAULT_MAX_RATIO;
+    }
+    if (worker->config.max_ratio > 10000U) {
+        worker->config.max_ratio = 10000U;
+    }
+    return http_inflate_pool_init(worker);
+}
+
+void http_worker_fini(struct http_worker *worker)
+{
+    if (worker != NULL) {
+        http_inflate_pool_fini(worker);
+    }
+}
+
+uint16_t http_field_limit(const struct http_worker *worker, enum http_field field)
+{
+    return (unsigned)field < HTTP_F_COUNT ? worker->config.field_max[field] : 0U;
+}
+
+/* ---------- 小工具 ---------- */
+
+static uint8_t lower(uint8_t c) { return (c >= 'A' && c <= 'Z') ? (uint8_t)(c + 32U) : c; }
+
+static bool ieq(const uint8_t *a, uint32_t alen, const char *lit)
+{
+    const uint32_t n = (uint32_t)strlen(lit);
+    if (alen != n) {
+        return false;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        if (lower(a[i]) != (uint8_t)lit[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool is_ows(uint8_t c) { return c == ' ' || c == '\t'; }
+
+static bool is_tchar(uint8_t c)
+{
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+        return true;
+    }
+    return c != 0U && strchr("!#$%&'*+-.^_`|~", c) != NULL;
+}
+
+static void trim(const uint8_t **p, uint32_t *n)
+{
+    while (*n != 0U && is_ows((*p)[0])) {
+        (*p)++;
+        (*n)--;
+    }
+    while (*n != 0U && is_ows((*p)[*n - 1U])) {
+        (*n)--;
+    }
+}
+
+static bool is_digit(uint8_t c) { return c >= '0' && c <= '9'; }
+
+static bool known_method(const uint8_t *p, uint32_t n)
+{
+    for (size_t i = 0; i < sizeof(known_methods) / sizeof(known_methods[0]); i++) {
+        const uint32_t m = (uint32_t)strlen(known_methods[i]);
+        if (n == m && memcmp(p, known_methods[i], m) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool version_ok(const uint8_t *p, uint32_t n)
+{
+    return n == 8U && memcmp(p, "HTTP/", 5U) == 0 && p[5] == '1' && p[6] == '.' && is_digit(p[7]);
+}
+
+bool http_probe(const uint8_t *data, uint32_t length)
+{
+    if (data == NULL || length < 4U) {
+        return false;
+    }
+    if (length >= 7U && memcmp(data, "HTTP/1.", 7U) == 0) {
+        return true;
+    }
+    uint32_t i = 0;
+    while (i < length && i < 12U && data[i] >= 'A' && data[i] <= 'Z') {
+        i++;
+    }
+    return i < length && data[i] == ' ' && known_method(data, i);
+}
+
+/* ---------- 事务表与字段存储 ---------- */
+
+static struct http_txn_slot *txn_at(struct http_session *s, uint32_t k)
+{
+    return &s->txn[(s->txn_first + k) % HTTP_TXN_MAX];
+}
+
+static struct http_txn_slot *txn_find(struct http_session *s, uint32_t ident)
+{
+    for (uint32_t k = 0; k < s->txn_count; k++) {
+        struct http_txn_slot *t = txn_at(s, k);
+        if (t->ident == ident) {
+            return t;
+        }
+    }
+    return NULL;
+}
+
+static uint8_t req_dir(const struct http_session *s)
+{
+    return s->dir[PKT_DIR_S2C].role == ROLE_REQ ? PKT_DIR_S2C : PKT_DIR_C2S;
+}
+
+static uint8_t resp_dir(const struct http_session *s) { return (uint8_t)(1U - req_dir(s)); }
+
+static uint64_t tsc_to_ms(uint64_t diff, uint64_t hz)
+{
+    return (diff / hz) * 1000U + ((diff % hz) * 1000U) / hz;
+}
+
+static void txn_pop(struct http_session *s, enum http_txn_state state, bool with_response)
+{
+    struct http_worker *w = s->worker;
+    struct http_txn_slot *t = txn_at(s, 0);
+    struct http_txn_view v;
+    memset(&v, 0, sizeof(v));
+    v.session_id = s->session_id;
+    v.req_tsc = t->req_tsc;
+    v.txn_seq = t->txn_seq;
+    v.state = (t->flags & TXN_F_GAP) != 0U ? HTTP_TXN_GAP : state;
+    v.has_request = (t->flags & TXN_F_REQ) != 0U;
+    v.req_body_len = t->req_body_len;
+    v.resp_body_len = t->resp_body_len;
+    for (uint32_t f = 0; f < HTTP_F_REQ_COUNT; f++) {
+        if (t->length[f] != 0U || (t->truncated & (1U << f)) != 0U) {
+            v.field[f].data = s->arena + t->offset[f];
+            v.field[f].length = t->length[f];
+            v.field[f].truncated = (t->truncated & (1U << f)) != 0U;
+        }
+    }
+    if (with_response && (t->flags & TXN_F_RESP) != 0U) {
+        v.has_status = true;
+        v.status = t->status;
+        for (uint32_t f = HTTP_F_REQ_COUNT; f < HTTP_F_COUNT; f++) {
+            const uint32_t r = f - HTTP_F_REQ_COUNT;
+            if (s->resp_len[r] != 0U || (s->resp_truncated & (1U << r)) != 0U) {
+                v.field[f].data = s->resp_field[r];
+                v.field[f].length = s->resp_len[r];
+                v.field[f].truncated = (s->resp_truncated & (1U << r)) != 0U;
+            }
+        }
+        if (v.has_request && w->config.tsc_hz != 0U && t->resp_tsc >= t->req_tsc) {
+            v.has_resp_time = true;
+            v.resp_time_ms = (uint32_t)tsc_to_ms(t->resp_tsc - t->req_tsc, w->config.tsc_hz);
+        }
+    }
+    w->stats.txns++;
+    if (v.state == HTTP_TXN_GAP) {
+        w->stats.txn_gap++;
+    } else if (v.state == HTTP_TXN_INCOMPLETE) {
+        w->stats.txn_incomplete++;
+    }
+    if (w->config.emit != NULL) {
+        w->config.emit(w->config.arg, &v);
+    }
+    s->arena_tail = t->arena_end;
+    s->txn_first = (uint8_t)((s->txn_first + 1U) % HTTP_TXN_MAX);
+    s->txn_count--;
+    if (s->txn_count == 0U) {
+        s->arena_head = 0U;
+        s->arena_tail = 0U;
+    }
+}
+
+static void reset_resp_fields(struct http_session *s)
+{
+    memset(s->resp_len, 0, sizeof(s->resp_len));
+    s->resp_truncated = 0U;
+}
+
+/* 最旧事务的响应已结束：输出并释放响应字段区。 */
+static void flush_deferred(struct http_session *s)
+{
+    if (s->txn_count != 0U && (txn_at(s, 0)->flags & TXN_F_RESP_DONE) != 0U) {
+        txn_pop(s, HTTP_TXN_COMPLETE, true);
+        reset_resp_fields(s);
+    }
+}
+
+static bool resp_bound_to_oldest(const struct http_session *s)
+{
+    const struct http_dir *d = &s->dir[resp_dir(s)];
+    return s->txn_count != 0U && (s->txn[s->txn_first].flags & TXN_F_RESP) != 0U &&
+           s->txn[s->txn_first].ident == d->ident;
+}
+
+static void txn_evict_oldest(struct http_session *s)
+{
+    s->worker->stats.txn_evicted++;
+    const bool bound = resp_bound_to_oldest(s);
+    if (!bound && s->resp_skip < UINT8_MAX) {
+        s->resp_skip++;
+    }
+    txn_pop(s, HTTP_TXN_INCOMPLETE, bound);
+    if (bound) {
+        reset_resp_fields(s);
+    }
+}
+
+static uint32_t next_seq(struct http_session *s)
+{
+    uint32_t *seq = s->flow != NULL ? &s->flow->cl2.txn_seq : &s->local_seq;
+    if (*seq != UINT32_MAX) {
+        (*seq)++;
+    }
+    return *seq;
+}
+
+static struct http_txn_slot *txn_new(struct http_session *s, uint64_t tsc, uint8_t flags)
+{
+    if (s->txn_count == HTTP_TXN_MAX) {
+        txn_evict_oldest(s);
+    }
+    struct http_txn_slot *t = &s->txn[(s->txn_first + s->txn_count) % HTTP_TXN_MAX];
+    memset(t, 0, sizeof(*t));
+    t->req_tsc = tsc;
+    t->arena_end = s->arena_head;
+    t->ident = ++s->next_ident;
+    t->txn_seq = next_seq(s);
+    t->flags = flags;
+    s->txn_count++;
+    return t;
+}
+
+static bool arena_reserve(struct http_session *s, uint32_t n, uint32_t *offset)
+{
+    const uint32_t used = s->arena_head - s->arena_tail;
+    const uint32_t phys = s->arena_head % HTTP_REQ_ARENA;
+    const uint32_t pad = phys + n > HTTP_REQ_ARENA ? HTTP_REQ_ARENA - phys : 0U;
+    if (n > HTTP_REQ_ARENA || used > HTTP_REQ_ARENA || pad + n > HTTP_REQ_ARENA - used) {
+        return false;
+    }
+    s->arena_head += pad;
+    *offset = s->arena_head % HTTP_REQ_ARENA;
+    s->arena_head += n;
+    return true;
+}
+
+/* 复制并保证 UTF-8 合法：非法字节替换为 '?'；cut 时丢弃末尾被截断的不完整多字节序列。 */
+static uint32_t copy_utf8(uint8_t *dst, const uint8_t *src, uint32_t n, bool cut)
+{
+    uint32_t i = 0;
+    uint32_t o = 0;
+    while (i < n) {
+        const uint8_t c = src[i];
+        const uint32_t len = c < 0x80U                    ? 1U
+                             : (c >= 0xC2U && c <= 0xDFU) ? 2U
+                             : (c >= 0xE0U && c <= 0xEFU) ? 3U
+                             : (c >= 0xF0U && c <= 0xF4U) ? 4U
+                                                          : 0U;
+        bool ok = len != 0U && i + len <= n;
+        if (len != 0U && i + len > n && cut) {
+            break;
+        }
+        for (uint32_t k = 1; ok && k < len; k++) {
+            ok = (src[i + k] & 0xC0U) == 0x80U;
+        }
+        if (ok && len >= 3U) {
+            const uint8_t b = src[i + 1U];
+            ok = !((c == 0xE0U && b < 0xA0U) || (c == 0xEDU && b > 0x9FU) ||
+                   (c == 0xF0U && b < 0x90U) || (c == 0xF4U && b > 0x8FU));
+        }
+        if (!ok) {
+            dst[o++] = '?';
+            i++;
+            continue;
+        }
+        memcpy(dst + o, src + i, len);
+        o += len;
+        i += len;
+    }
+    return o;
+}
+
+static void store_req(struct http_session *s, struct http_txn_slot *t, enum http_field f,
+                      const uint8_t *p, uint32_t n, bool truncated)
+{
+    struct http_worker *w = s->worker;
+    if (t->length[f] != 0U || (t->truncated & (1U << f)) != 0U) {
+        w->stats.anomalies++; /* 重复头部：保留第一个 */
+        return;
+    }
+    const uint32_t limit = w->config.field_max[f];
+    if (n > limit) {
+        n = limit;
+        truncated = true;
+    }
+    uint32_t offset = 0U;
+    /* 环形区不足时提前输出更旧的事务；循环次数受事务表上限约束。 */
+    for (uint32_t i = 0; n != 0U && i < HTTP_TXN_MAX; i++) {
+        if (arena_reserve(s, n, &offset)) {
+            break;
+        }
+        if (s->txn_count <= 1U || txn_at(s, 0) == t) {
+            n = 0U;
+            truncated = true;
+            break;
+        }
+        txn_evict_oldest(s);
+    }
+    if (n != 0U) {
+        t->offset[f] = (uint16_t)offset;
+        t->length[f] = (uint16_t)copy_utf8(s->arena + offset, p, n, truncated);
+        t->arena_end = s->arena_head;
+    }
+    if (truncated) {
+        t->truncated = (uint16_t)(t->truncated | (1U << f));
+        w->stats.field_truncated++;
+    }
+}
+
+static void store_resp(struct http_session *s, enum http_field f, const uint8_t *p, uint32_t n,
+                       bool truncated)
+{
+    const uint32_t r = f - HTTP_F_REQ_COUNT;
+    if (s->resp_len[r] != 0U || (s->resp_truncated & (1U << r)) != 0U) {
+        s->worker->stats.anomalies++;
+        return;
+    }
+    const uint32_t limit = s->worker->config.field_max[f];
+    if (n > limit) {
+        n = limit;
+        truncated = true;
+    }
+    s->resp_len[r] = (uint16_t)copy_utf8(s->resp_field[r], p, n, truncated);
+    if (truncated) {
+        s->resp_truncated = (uint16_t)(s->resp_truncated | (1U << r));
+        s->worker->stats.field_truncated++;
+    }
+}
+
+/* ---------- 认证用户名 ---------- */
+
+static int b64_value(uint8_t c)
+{
+    if (c >= 'A' && c <= 'Z') {
+        return c - 'A';
+    }
+    if (c >= 'a' && c <= 'z') {
+        return c - 'a' + 26;
+    }
+    if (c >= '0' && c <= '9') {
+        return c - '0' + 52;
+    }
+    return c == '+' ? 62 : (c == '/' ? 63 : -1);
+}
+
+static void auth_user(struct http_session *s, struct http_txn_slot *t, const uint8_t *p, uint32_t n,
+                      bool truncated)
+{
+    uint32_t i = 0;
+    while (i < n && !is_ows(p[i])) {
+        i++;
+    }
+    const uint8_t *scheme = p;
+    const uint32_t scheme_len = i;
+    while (i < n && is_ows(p[i])) {
+        i++;
+    }
+    if (ieq(scheme, scheme_len, "basic")) {
+        uint8_t out[HTTP_LINE_MAX];
+        uint32_t o = 0;
+        uint32_t acc = 0;
+        uint32_t bits = 0;
+        for (; i < n && o < sizeof(out); i++) {
+            const int v = b64_value(p[i]);
+            if (v < 0) {
+                break;
+            }
+            acc = (acc << 6U) | (uint32_t)v;
+            bits += 6U;
+            if (bits >= 8U) {
+                bits -= 8U;
+                out[o++] = (uint8_t)(acc >> bits);
+                if (out[o - 1U] == ':') {
+                    store_req(s, t, HTTP_F_AUTH_USER, out, o - 1U, false);
+                    return;
+                }
+            }
+            acc &= (1U << bits) - 1U;
+        }
+        store_req(s, t, HTTP_F_AUTH_USER, out, o, truncated);
+        return;
+    }
+    if (!ieq(scheme, scheme_len, "digest")) {
+        return;
+    }
+    /* auth-param 列表：name OWS "=" OWS (token / quoted-string)，quoted-pair 反转义。 */
+    uint8_t value[HTTP_LINE_MAX];
+    while (i < n) {
+        while (i < n && (is_ows(p[i]) || p[i] == ',')) {
+            i++;
+        }
+        const uint32_t name = i;
+        while (i < n && is_tchar(p[i])) {
+            i++;
+        }
+        const uint32_t name_len = i - name;
+        while (i < n && is_ows(p[i])) {
+            i++;
+        }
+        if (name_len == 0U || i >= n || p[i] != '=') {
+            return;
+        }
+        i++;
+        while (i < n && is_ows(p[i])) {
+            i++;
+        }
+        uint32_t vlen = 0;
+        bool closed = true;
+        if (i < n && p[i] == '"') {
+            closed = false;
+            for (i++; i < n;) {
+                if (p[i] == '"') {
+                    closed = true;
+                    i++;
+                    break;
+                }
+                if (p[i] == '\\' && i + 1U < n) {
+                    i++;
+                }
+                value[vlen++] = p[i++];
+            }
+        } else {
+            while (i < n && p[i] != ',' && !is_ows(p[i])) {
+                value[vlen++] = p[i++];
+            }
+        }
+        if (ieq(p + name, name_len, "username")) {
+            store_req(s, t, HTTP_F_AUTH_USER, value, vlen, truncated && !closed);
+            return;
+        }
+    }
+}
+
+/* ---------- 头部 ---------- */
+
+static bool parse_u64(const uint8_t *p, uint32_t n, uint64_t max, uint64_t *out, bool hex)
+{
+    uint64_t v = 0;
+    if (n == 0U || n > 20U) {
+        return false;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t d;
+        const uint8_t c = lower(p[i]);
+        if (is_digit(c)) {
+            d = c - '0';
+        } else if (hex && c >= 'a' && c <= 'f') {
+            d = c - 'a' + 10U;
+        } else {
+            return false;
+        }
+        v = v * (hex ? 16U : 10U) + d;
+        if (v > max) {
+            return false;
+        }
+    }
+    *out = v;
+    return true;
+}
+
+static void header_te(struct http_dir *d, const uint8_t *p, uint32_t n)
+{
+    d->msg_flags |= MF_HAS_TE;
+    bool last_chunked = false;
+    for (uint32_t i = 0; i <= n;) {
+        uint32_t j = i;
+        while (j < n && p[j] != ',') {
+            j++;
+        }
+        const uint8_t *tok = p + i;
+        uint32_t len = j - i;
+        trim(&tok, &len);
+        if (len != 0U) {
+            last_chunked = ieq(tok, len, "chunked");
+        }
+        i = j + 1U;
+    }
+    if (last_chunked) {
+        d->msg_flags |= MF_TE_CHUNKED;
+    } else {
+        d->msg_flags &= (uint8_t)~MF_TE_CHUNKED;
+    }
+}
+
+static void header_ce(struct http_session *s, struct http_dir *d, const uint8_t *p, uint32_t n)
+{
+    for (uint32_t i = 0; i <= n;) {
+        uint32_t j = i;
+        while (j < n && p[j] != ',') {
+            j++;
+        }
+        const uint8_t *tok = p + i;
+        uint32_t len = j - i;
+        trim(&tok, &len);
+        i = j + 1U;
+        if (len == 0U || ieq(tok, len, "identity")) {
+            continue;
+        }
+        uint8_t enc = HTTP_ENC_UNSUPPORTED;
+        if (ieq(tok, len, "gzip") || ieq(tok, len, "x-gzip")) {
+            enc = HTTP_ENC_GZIP;
+        } else if (ieq(tok, len, "deflate")) {
+            enc = HTTP_ENC_DEFLATE;
+        }
+        /* 多重编码只支持单层，叠加编码按不支持处理。 */
+        d->encoding = d->encoding == HTTP_ENC_NONE ? enc : (uint8_t)HTTP_ENC_UNSUPPORTED;
+    }
+    (void)s;
+}
+
+static void header_cl(struct http_session *s, struct http_dir *d, const uint8_t *p, uint32_t n)
+{
+    /* RFC 9110 §8.6：允许逗号合并的相同值列表（"5, 5"）。 */
+    uint64_t v = 0;
+    bool have = false;
+    for (uint32_t i = 0; i <= n;) {
+        uint32_t j = i;
+        while (j < n && p[j] != ',') {
+            j++;
+        }
+        const uint8_t *tok = p + i;
+        uint32_t len = j - i;
+        trim(&tok, &len);
+        i = j + 1U;
+        uint64_t x = 0;
+        if (!parse_u64(tok, len, HTTP_MAX_CONTENT_LENGTH, &x, false) || (have && x != v)) {
+            d->msg_flags |= MF_CL_BAD;
+            s->worker->stats.anomalies++;
+            return;
+        }
+        v = x;
+        have = true;
+    }
+    if ((d->msg_flags & MF_HAS_CL) != 0U && d->remaining != v) {
+        d->msg_flags |= MF_CL_BAD;
+        s->worker->stats.anomalies++;
+        return;
+    }
+    d->msg_flags |= MF_HAS_CL;
+    d->remaining = v;
+}
+
+static void header_line(struct http_session *s, struct http_dir *d, const uint8_t *line, uint32_t n,
+                        bool truncated)
+{
+    struct http_worker *w = s->worker;
+    if (n != 0U && is_ows(line[0])) {
+        w->stats.anomalies++; /* obs-fold：RFC 9112 已废弃，忽略 */
+        return;
+    }
+    const uint8_t *colon = memchr(line, ':', n);
+    if (colon == NULL) {
+        w->stats.anomalies++;
+        return;
+    }
+    const uint8_t *name = line;
+    uint32_t name_len = (uint32_t)(colon - line);
+    const uint8_t *value = colon + 1;
+    uint32_t value_len = n - name_len - 1U;
+    if (name_len != 0U && is_ows(name[name_len - 1U])) {
+        w->stats.anomalies++;
+    }
+    trim(&name, &name_len);
+    trim(&value, &value_len);
+    if (ieq(name, name_len, "content-length")) {
+        header_cl(s, d, value, value_len);
+    } else if (ieq(name, name_len, "transfer-encoding")) {
+        header_te(d, value, value_len);
+    } else if (ieq(name, name_len, "content-encoding")) {
+        header_ce(s, d, value, value_len);
+    }
+    /* 头部行数上限只限制字段提取，消息边界相关头部始终处理。 */
+    if (++d->header_count > HTTP_MAX_HEADERS) {
+        w->stats.header_limit++;
+        return;
+    }
+    if (d->role == ROLE_REQ) {
+        struct http_txn_slot *t = txn_find(s, d->ident);
+        if (t == NULL) {
+            return;
+        }
+        static const struct {
+            const char *name;
+            enum http_field field;
+        } map[] = {
+            {"host", HTTP_F_HOST},       {"user-agent", HTTP_F_USER_AGENT},
+            {"referer", HTTP_F_REFERER}, {"x-forwarded-for", HTTP_F_XFF},
+            {"cookie", HTTP_F_COOKIE},   {"content-type", HTTP_F_REQ_CONTENT_TYPE},
+        };
+        for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+            if (ieq(name, name_len, map[i].name)) {
+                store_req(s, t, map[i].field, value, value_len, truncated);
+                return;
+            }
+        }
+        if (ieq(name, name_len, "authorization")) {
+            auth_user(s, t, value, value_len, truncated);
+        }
+        return;
+    }
+    if (!resp_bound_to_oldest(s)) {
+        return;
+    }
+    if (ieq(name, name_len, "content-type")) {
+        store_resp(s, HTTP_F_RESP_CONTENT_TYPE, value, value_len, truncated);
+    } else if (ieq(name, name_len, "location")) {
+        store_resp(s, HTTP_F_LOCATION, value, value_len, truncated);
+    } else if (ieq(name, name_len, "server")) {
+        store_resp(s, HTTP_F_SERVER, value, value_len, truncated);
+    }
+}
+
+/* ---------- 消息体 ---------- */
+
+struct body_sink_ctx {
+    struct http_session *s;
+    struct http_dir *d;
+    uint8_t dirn;
+    uint32_t txn_seq;
+};
+
+static void deliver(struct http_session *s, struct http_dir *d, uint8_t dirn, uint32_t txn_seq,
+                    const uint8_t *p, uint32_t n, uint8_t flags)
+{
+    const struct http_config *cfg = &s->worker->config;
+    if (cfg->body == NULL) {
+        d->decoded_offset += n;
+        return;
+    }
+    const struct http_body_chunk chunk = {
+        .session_id = s->session_id,
+        .txn_seq = txn_seq,
+        .direction = dirn,
+        .flags = flags,
+        .data = p,
+        .length = n,
+        .offset = d->decoded_offset,
+    };
+    cfg->body(cfg->arg, &chunk);
+    d->decoded_offset += n;
+}
+
+static void inflate_sink(void *ctx, const uint8_t *data, uint32_t length)
+{
+    struct body_sink_ctx *c = ctx;
+    deliver(c->s, c->d, c->dirn, c->txn_seq, data, length, HTTP_BODY_F_DECODED);
+}
+
+static void stop_decode(struct http_session *s, struct http_dir *d, uint8_t flag)
+{
+    if (d->slot >= 0) {
+        http_inflate_release(s->worker, d->slot);
+        d->slot = -1;
+    }
+    d->msg_flags |= MF_DECODE_STOP | flag;
+}
+
+static struct http_txn_slot *dir_txn(struct http_session *s, const struct http_dir *d)
+{
+    if (d->role == ROLE_REQ) {
+        return txn_find(s, d->ident);
+    }
+    return resp_bound_to_oldest(s) ? txn_at(s, 0) : NULL;
+}
+
+static void body_bytes(struct http_session *s, uint8_t dirn, const uint8_t *p, uint32_t n)
+{
+    struct http_dir *d = &s->dir[dirn];
+    struct http_txn_slot *t = dir_txn(s, d);
+    const uint32_t seq = t != NULL ? t->txn_seq : 0U;
+    if (t != NULL) {
+        uint64_t *len = d->role == ROLE_REQ ? &t->req_body_len : &t->resp_body_len;
+        *len += n;
+    }
+    d->body_offset += n;
+    if ((d->msg_flags & MF_DECODE_STOP) != 0U) {
+        return;
+    }
+    if (d->slot >= 0) {
+        struct body_sink_ctx ctx = {s, d, dirn, seq};
+        const enum http_inflate_rc rc =
+            http_inflate_feed(s->worker, d->slot, p, n, inflate_sink, &ctx);
+        if (rc == HTTP_INFLATE_LIMIT) {
+            stop_decode(s, d, MF_DECODE_LIMIT);
+        } else if (rc == HTTP_INFLATE_ERROR) {
+            stop_decode(s, d, MF_DECODE_ERROR);
+        }
+        return;
+    }
+    if (d->encoding == HTTP_ENC_GZIP || d->encoding == HTTP_ENC_DEFLATE) {
+        return; /* 无解压槽位：不交付未解码的压缩数据 */
+    }
+    deliver(s, d, dirn, seq, p, n, (d->msg_flags & MF_BODY_GAP) != 0U ? HTTP_BODY_F_GAP : 0U);
+}
+
+static void reset_message(struct http_dir *d)
+{
+    d->body_mode = BODY_NONE;
+    d->encoding = HTTP_ENC_NONE;
+    d->msg_flags = 0U;
+    d->header_count = 0U;
+    d->header_bytes = 0U;
+    d->remaining = 0U;
+    d->body_offset = 0U;
+    d->decoded_offset = 0U;
+    d->blank_lines = 0U;
+}
+
+static void tunnel(struct http_session *s)
+{
+    s->worker->stats.tunnels++;
+    s->dir[0].state = ST_TUNNEL;
+    s->dir[1].state = ST_TUNNEL;
+}
+
+/* 消息结束：请求方向标记请求完成；响应方向输出事务（1xx 临时响应除外）。 */
+static void message_end(struct http_session *s, uint8_t dirn)
+{
+    struct http_dir *d = &s->dir[dirn];
+    struct http_txn_slot *t = dir_txn(s, d);
+    if (d->body_mode != BODY_NONE) {
+        uint8_t flags = HTTP_BODY_F_END;
+        flags |= (d->msg_flags & MF_BODY_GAP) != 0U ? HTTP_BODY_F_GAP : 0U;
+        flags |= (d->msg_flags & MF_DECODE_LIMIT) != 0U ? HTTP_BODY_F_LIMIT : 0U;
+        flags |= (d->msg_flags & MF_DECODE_ERROR) != 0U ? HTTP_BODY_F_ERROR : 0U;
+        flags |= d->slot >= 0 ? HTTP_BODY_F_DECODED : 0U;
+        deliver(s, d, dirn, t != NULL ? t->txn_seq : 0U, NULL, 0U, flags);
+    }
+    if (d->slot >= 0) {
+        http_inflate_release(s->worker, d->slot);
+        d->slot = -1;
+    }
+    d->state = ST_START;
+    if (d->role == ROLE_REQ) {
+        if (t != NULL) {
+            t->flags |= TXN_F_REQ_DONE;
+        }
+        flush_deferred(s);
+        reset_message(d);
+        return;
+    }
+    const uint16_t status = d->status;
+    const bool interim = status >= 100U && status < 200U && status != 101U;
+    if (t == NULL) {
+        if (d->ident == 0U && !interim && s->resp_skip != 0U) {
+            s->resp_skip--;
+        }
+        if (status == 101U) {
+            tunnel(s);
+        }
+    } else if (interim) {
+        /* 临时响应：清空响应字段，等待最终响应。 */
+        t->flags &= (uint8_t)~TXN_F_RESP;
+    } else {
+        const bool upgrade =
+            status == 101U || (t->method_kind == METHOD_CONNECT && status >= 200U && status < 300U);
+        if (!upgrade && (t->flags & (TXN_F_REQ | TXN_F_REQ_DONE)) == TXN_F_REQ) {
+            /* 响应先于请求体结束：延后输出，请求结束（或下一响应到达）时再输出。 */
+            t->flags |= TXN_F_RESP_DONE;
+            reset_message(d);
+            return;
+        }
+        txn_pop(s, HTTP_TXN_COMPLETE, true);
+        if (upgrade) {
+            tunnel(s);
+        }
+    }
+    reset_resp_fields(s);
+    reset_message(d);
+}
+
+static void enter_resync(struct http_session *s, struct http_dir *d)
+{
+    if (d->slot >= 0) {
+        http_inflate_release(s->worker, d->slot);
+        d->slot = -1;
+    }
+    reset_message(d);
+    d->state = ST_RESYNC;
+    d->resync_budget = HTTP_RESYNC_MAX;
+    d->line_len = 0U;
+    d->line_trunc = 0U;
+}
+
+/* 正在解析的响应属于已淘汰事务（被跳过）时，放弃该响应也要把它从 resp_skip 中扣除。 */
+static bool retire_skipped(struct http_session *s, const struct http_dir *d)
+{
+    if (d->role != ROLE_RESP || d->ident != 0U || d->state == ST_START || d->state == ST_RESYNC ||
+        s->resp_skip == 0U) {
+        return false;
+    }
+    s->resp_skip--;
+    return true;
+}
+
+static void parse_error(struct http_session *s, struct http_dir *d)
+{
+    s->worker->stats.parse_errors++;
+    (void)retire_skipped(s, d);
+    struct http_txn_slot *t = dir_txn(s, d);
+    if (t != NULL) {
+        t->flags |= TXN_F_REQ_DONE;
+    }
+    if (d->role == ROLE_RESP && t != NULL) {
+        txn_pop(s, HTTP_TXN_INCOMPLETE, true);
+        reset_resp_fields(s);
+    } else if (d->role == ROLE_REQ) {
+        flush_deferred(s);
+    }
+    enter_resync(s, d);
+}
+
+static void headers_done(struct http_session *s, uint8_t dirn)
+{
+    struct http_dir *d = &s->dir[dirn];
+    struct http_txn_slot *t = dir_txn(s, d);
+    const bool has_te = (d->msg_flags & MF_HAS_TE) != 0U;
+    const bool chunked = (d->msg_flags & MF_TE_CHUNKED) != 0U;
+    if (has_te && (d->msg_flags & MF_HAS_CL) != 0U) {
+        s->worker->stats.anomalies++; /* CL+TE 并存：按 RFC 9112 6.3 以 TE 为准 */
+    }
+    if (d->role == ROLE_REQ) {
+        if (has_te) {
+            if (!chunked) {
+                parse_error(s, d);
+                return;
+            }
+            d->body_mode = BODY_CHUNKED;
+        } else if ((d->msg_flags & MF_CL_BAD) != 0U) {
+            parse_error(s, d);
+            return;
+        } else if ((d->msg_flags & MF_HAS_CL) != 0U && d->remaining != 0U) {
+            d->body_mode = BODY_LENGTH;
+        }
+    } else {
+        const uint16_t status = d->status;
+        const bool no_body =
+            (t != NULL && t->method_kind == METHOD_HEAD) || (status >= 100U && status < 200U) ||
+            status == 204U || status == 304U ||
+            (t != NULL && t->method_kind == METHOD_CONNECT && status >= 200U && status < 300U);
+        if (no_body) {
+            d->body_mode = BODY_NONE;
+        } else if (has_te) {
+            d->body_mode = chunked ? BODY_CHUNKED : BODY_CLOSE;
+        } else if ((d->msg_flags & MF_CL_BAD) != 0U) {
+            d->body_mode = BODY_CLOSE;
+        } else if ((d->msg_flags & MF_HAS_CL) != 0U) {
+            d->body_mode = d->remaining != 0U ? BODY_LENGTH : BODY_NONE;
+        } else {
+            d->body_mode = BODY_CLOSE;
+        }
+    }
+    if (d->body_mode == BODY_NONE) {
+        message_end(s, dirn);
+        return;
+    }
+    if (d->encoding == HTTP_ENC_GZIP || d->encoding == HTTP_ENC_DEFLATE) {
+        d->slot = (int8_t)http_inflate_acquire(s->worker, (enum http_encoding)d->encoding);
+    } else if (d->encoding == HTTP_ENC_UNSUPPORTED) {
+        s->worker->stats.unsupported_encoding++;
+    }
+    d->state = d->body_mode == BODY_LENGTH    ? ST_BODY
+               : d->body_mode == BODY_CHUNKED ? ST_CHUNK_SIZE
+                                              : ST_CLOSE;
+}
+
+/* ---------- 起始行 ---------- */
+
+static void set_role(struct http_session *s, uint8_t dirn, uint8_t role)
+{
+    s->dir[dirn].role = role;
+    s->dir[1U - dirn].role = role == ROLE_REQ ? ROLE_RESP : ROLE_REQ;
+}
+
+static bool request_line(struct http_session *s, uint8_t dirn, const uint8_t *line, uint32_t n,
+                         bool truncated, uint64_t tsc, bool strict)
+{
+    uint32_t m = 0;
+    while (m < n && is_tchar(line[m])) {
+        m++;
+    }
+    if (m == 0U || m > 32U || m >= n || line[m] != ' ' || (strict && !known_method(line, m))) {
+        return false;
+    }
+    /* 版本在行尾：从右侧找最后一个空格，截断行无法看到版本时仍接受。 */
+    uint32_t last = n;
+    while (last > m + 1U && line[last - 1U] != ' ') {
+        last--;
+    }
+    const bool has_version = last > m + 1U && version_ok(line + last, n - last);
+    if (!has_version && !truncated) {
+        return false;
+    }
+    struct http_dir *d = &s->dir[dirn];
+    struct http_txn_slot *t = txn_new(s, tsc, TXN_F_REQ);
+    d->ident = t->ident;
+    t->method_kind = (m == 4U && memcmp(line, "HEAD", 4U) == 0)      ? METHOD_HEAD
+                     : (m == 7U && memcmp(line, "CONNECT", 7U) == 0) ? METHOD_CONNECT
+                                                                     : METHOD_OTHER;
+    store_req(s, t, HTTP_F_METHOD, line, m, false);
+    const uint32_t uri_end = has_version ? last - 1U : n;
+    store_req(s, t, HTTP_F_URI, line + m + 1U, uri_end - (m + 1U), !has_version && truncated);
+    if (has_version) {
+        store_req(s, t, HTTP_F_VERSION, line + last, n - last, false);
+    }
+    return true;
+}
+
+static bool status_line(struct http_session *s, uint8_t dirn, const uint8_t *line, uint32_t n,
+                        uint64_t tsc)
+{
+    if (n < 12U || !version_ok(line, 8U) || line[8] != ' ' || !is_digit(line[9]) ||
+        !is_digit(line[10]) || !is_digit(line[11]) || (n > 12U && line[12] != ' ') ||
+        line[9] < '1' || line[9] > '5') {
+        return false;
+    }
+    struct http_dir *d = &s->dir[dirn];
+    d->status = (uint16_t)((line[9] - '0') * 100U + (line[10] - '0') * 10U + (line[11] - '0'));
+    flush_deferred(s);
+    if (s->resp_skip != 0U) {
+        d->ident = 0U; /* 该响应属于已提前输出的事务，不与后续请求配对 */
+        reset_resp_fields(s);
+        return true;
+    }
+    struct http_txn_slot *t = NULL;
+    if (s->txn_count != 0U) {
+        t = txn_at(s, 0);
+    } else {
+        s->worker->stats.orphan_responses++;
+        t = txn_new(s, tsc, 0U);
+        store_req(s, t, HTTP_F_VERSION, line, 8U, false);
+    }
+    if ((t->flags & TXN_F_RESP) == 0U) {
+        t->resp_tsc = tsc;
+    }
+    t->flags |= TXN_F_RESP;
+    t->status = d->status;
+    d->ident = t->ident;
+    reset_resp_fields(s);
+    return true;
+}
+
+static bool start_line(struct http_session *s, uint8_t dirn, const uint8_t *line, uint32_t n,
+                       bool truncated, uint64_t tsc, bool strict)
+{
+    struct http_dir *d = &s->dir[dirn];
+    const bool looks_resp = n >= 7U && memcmp(line, "HTTP/1.", 7U) == 0;
+    if (d->role == ROLE_UNKNOWN) {
+        set_role(s, dirn, looks_resp ? ROLE_RESP : ROLE_REQ);
+    }
+    const bool ok = d->role == ROLE_RESP ? status_line(s, dirn, line, n, tsc)
+                                         : request_line(s, dirn, line, n, truncated, tsc, strict);
+    if (ok) {
+        reset_message(d);
+        d->state = ST_HEADERS;
+    }
+    return ok;
+}
+
+/* ---------- 行处理 ---------- */
+
+static void line_done(struct http_session *s, uint8_t dirn, uint64_t tsc)
+{
+    struct http_dir *d = &s->dir[dirn];
+    struct http_worker *w = s->worker;
+    uint32_t n = d->line_len;
+    const bool truncated = d->line_trunc != 0U;
+    if (!truncated && n != 0U && d->line[n - 1U] == '\r') {
+        n--;
+    }
+    if (truncated) {
+        w->stats.line_truncated++;
+    }
+    const uint8_t *line = d->line;
+    d->line_len = 0U;
+    d->line_trunc = 0U;
+    switch (d->state) {
+    case ST_START:
+        if (n == 0U) {
+            if (++d->blank_lines > HTTP_MAX_BLANK_LINES) {
+                parse_error(s, d);
+            }
+            return;
+        }
+        if (!start_line(s, dirn, line, n, truncated, tsc, false)) {
+            parse_error(s, d);
+        }
+        return;
+    case ST_RESYNC:
+        if (n != 0U && start_line(s, dirn, line, n, truncated, tsc, true)) {
+            w->stats.resync_ok++;
+        }
+        return;
+    case ST_HEADERS:
+        if (n == 0U) {
+            headers_done(s, dirn);
+        } else {
+            header_line(s, d, line, n, truncated);
+        }
+        return;
+    case ST_CHUNK_SIZE: {
+        uint32_t len = 0;
+        while (len < n && line[len] != ';' && !is_ows(line[len])) {
+            len++;
+        }
+        uint64_t size = 0;
+        if (!parse_u64(line, len, HTTP_MAX_CHUNK_SIZE, &size, true)) {
+            parse_error(s, d);
+            return;
+        }
+        if (size == 0U) {
+            d->state = ST_TRAILERS;
+        } else {
+            d->remaining = size;
+            d->state = ST_CHUNK_DATA;
+        }
+        return;
+    }
+    case ST_CHUNK_CRLF:
+        if (n != 0U) {
+            parse_error(s, d);
+            return;
+        }
+        d->state = ST_CHUNK_SIZE;
+        return;
+    case ST_TRAILERS:
+        if (n == 0U) {
+            message_end(s, dirn);
+        }
+        return;
+    default:
+        return;
+    }
+}
+
+/* 累积一行；返回消耗字节数，完整行时置 *complete。 */
+static uint32_t take_line(struct http_dir *d, const uint8_t *p, uint32_t avail, bool *complete)
+{
+    const uint8_t *lf = memchr(p, '\n', avail);
+    const uint32_t seg = lf != NULL ? (uint32_t)(lf - p) : avail;
+    const uint32_t room = HTTP_LINE_MAX - d->line_len;
+    const uint32_t copy = seg < room ? seg : room;
+    memcpy(d->line + d->line_len, p, copy);
+    d->line_len = (uint16_t)(d->line_len + copy);
+    if (copy < seg) {
+        d->line_trunc = 1U;
+    }
+    *complete = lf != NULL;
+    return lf != NULL ? seg + 1U : seg;
+}
+
+static bool header_state(uint8_t state)
+{
+    return state == ST_START || state == ST_HEADERS || state == ST_TRAILERS;
+}
+
+static void process(struct http_session *s, uint8_t dirn, const uint8_t *data, uint32_t length,
+                    uint64_t tsc)
+{
+    struct http_dir *d = &s->dir[dirn];
+    struct http_worker *w = s->worker;
+    uint32_t pos = 0;
+    /* 每轮至少消耗 1 字节或推进状态，轮数上限为长度的两倍加常数。 */
+    const uint64_t max_rounds = (uint64_t)length * 2U + 8U;
+    for (uint64_t round = 0; pos < length && round < max_rounds; round++) {
+        const uint8_t *p = data + pos;
+        const uint32_t avail = length - pos;
+        switch (d->state) {
+        case ST_BODY:
+        case ST_CHUNK_DATA: {
+            const uint32_t n = d->remaining < avail ? (uint32_t)d->remaining : avail;
+            body_bytes(s, dirn, p, n);
+            d->remaining -= n;
+            pos += n;
+            if (d->remaining == 0U) {
+                if (d->state == ST_BODY) {
+                    message_end(s, dirn);
+                } else {
+                    d->state = ST_CHUNK_CRLF;
+                }
+            }
+            break;
+        }
+        case ST_CLOSE:
+            body_bytes(s, dirn, p, avail);
+            pos = length;
+            break;
+        case ST_TUNNEL:
+        case ST_DEAD:
+            pos = length;
+            break;
+        default: {
+            bool complete = false;
+            const uint32_t used = take_line(d, p, avail, &complete);
+            pos += used;
+            if (header_state(d->state)) {
+                d->header_bytes += used;
+                if (d->header_bytes > HTTP_MAX_HEADER_BYTES) {
+                    w->stats.header_limit++;
+                    parse_error(s, d);
+                    break;
+                }
+            } else if (d->state == ST_RESYNC) {
+                if (used >= d->resync_budget) {
+                    w->stats.resync_fail++;
+                    d->state = ST_DEAD;
+                    break;
+                }
+                d->resync_budget -= used;
+            }
+            if (complete) {
+                line_done(s, dirn, tsc);
+            }
+            break;
+        }
+        }
+    }
+}
+
+/* ---------- 会话接口 ---------- */
+
+void http_session_init(struct http_session *session, struct http_worker *worker,
+                       struct dp_flow *flow, uint64_t session_id)
+{
+    /* 字段存储区（resp_field、arena）按长度读取，无需清零。 */
+    memset(session, 0, offsetof(struct http_session, resp_field));
+    session->dir[0].slot = -1;
+    session->dir[1].slot = -1;
+    session->worker = worker;
+    session->flow = flow;
+    session->session_id = flow != NULL && session_id == 0U ? flow->cl0.session_id : session_id;
+    worker->stats.sessions++;
+}
+
+enum proto_parse_status http_session_parse(struct http_session *session, const uint8_t *data,
+                                           uint32_t length, uint8_t direction, uint64_t tsc)
+{
+    if (session == NULL || session->worker == NULL || direction > PKT_DIR_S2C ||
+        (data == NULL && length != 0U) || length > PROTO_PARSER_MAX_INPUT) {
+        return PROTO_PARSE_REJECT;
+    }
+    if (session->ended != 0U) {
+        return PROTO_PARSE_REJECT;
+    }
+    if (length != 0U) {
+        process(session, direction, data, length, tsc);
+    }
+    const struct http_dir *d = &session->dir[direction];
+    if (d->state == ST_DEAD) {
+        return PROTO_PARSE_REJECT;
+    }
+    return d->state == ST_START && d->line_len == 0U ? PROTO_PARSE_OK : PROTO_PARSE_NEED_MORE;
+}
+
+/* 体内缺口：压缩体无法跨缺口解码则停止；明文体跳过缺口继续交付（偏移前移并带 GAP 标志）。 */
+static void gap_body(struct http_session *s, struct http_dir *d, uint32_t length)
+{
+    if (d->slot >= 0 || d->encoding == HTTP_ENC_GZIP || d->encoding == HTTP_ENC_DEFLATE) {
+        stop_decode(s, d, MF_BODY_GAP);
+    } else {
+        d->msg_flags |= MF_BODY_GAP;
+        d->decoded_offset += length;
+    }
+}
+
+void http_session_gap(struct http_session *session, uint8_t direction, uint32_t length)
+{
+    if (session == NULL || direction > PKT_DIR_S2C || session->ended != 0U) {
+        return;
+    }
+    struct http_dir *d = &session->dir[direction];
+    session->worker->stats.gaps++;
+    switch (d->state) {
+    case ST_BODY:
+    case ST_CHUNK_DATA:
+        if (length <= d->remaining) {
+            struct http_txn_slot *t = dir_txn(session, d);
+            if (t != NULL) {
+                t->flags |= TXN_F_GAP;
+                uint64_t *len = d->role == ROLE_REQ ? &t->req_body_len : &t->resp_body_len;
+                *len += length;
+            }
+            d->body_offset += length;
+            d->remaining -= length;
+            gap_body(session, d, length);
+            if (d->remaining == 0U) {
+                if (d->state == ST_BODY) {
+                    message_end(session, direction);
+                } else {
+                    d->state = ST_CHUNK_CRLF;
+                }
+            }
+            return;
+        }
+        break;
+    case ST_CLOSE: {
+        struct http_txn_slot *t = dir_txn(session, d);
+        if (t != NULL) {
+            t->flags |= TXN_F_GAP;
+            t->resp_body_len += length;
+        }
+        gap_body(session, d, length);
+        return;
+    }
+    case ST_TUNNEL:
+    case ST_DEAD:
+        return;
+    default:
+        break;
+    }
+    /* 无法跨越缺口：放弃当前消息，标记事务并重新同步。 */
+    struct http_txn_slot *t = dir_txn(session, d);
+    if (retire_skipped(session, d)) {
+        /* 放弃的是已淘汰事务的响应，其余事务不受影响。 */
+    } else if (t != NULL && d->state != ST_START) {
+        t->flags |= TXN_F_GAP | TXN_F_REQ_DONE;
+        if (d->role == ROLE_RESP) {
+            txn_pop(session, HTTP_TXN_GAP, true);
+            reset_resp_fields(session);
+        } else {
+            flush_deferred(session);
+        }
+    } else if (d->role != ROLE_REQ && session->txn_count != 0U) {
+        txn_at(session, 0)->flags |= TXN_F_GAP; /* 缺口吞掉的响应归属最旧事务 */
+    }
+    enter_resync(session, d);
+}
+
+void http_session_end(struct http_session *session)
+{
+    if (session == NULL || session->worker == NULL || session->ended != 0U) {
+        return;
+    }
+    const uint8_t rd = resp_dir(session);
+    if (session->dir[rd].state == ST_CLOSE) {
+        message_end(session, rd);
+    }
+    for (uint32_t i = 0; i < 2U; i++) {
+        if (session->dir[i].slot >= 0) {
+            http_inflate_release(session->worker, session->dir[i].slot);
+            session->dir[i].slot = -1;
+        }
+    }
+    for (uint32_t i = 0; i < HTTP_TXN_MAX && session->txn_count != 0U; i++) {
+        /* 已收到完整响应、仅请求体未传完的事务按 complete 输出。 */
+        const bool answered = (txn_at(session, 0)->flags & TXN_F_RESP_DONE) != 0U;
+        txn_pop(session, answered ? HTTP_TXN_COMPLETE : HTTP_TXN_INCOMPLETE,
+                resp_bound_to_oldest(session));
+    }
+    session->ended = 1U;
+}
