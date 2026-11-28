@@ -275,14 +275,19 @@ bool http_uri_normalize(const uint8_t *uri, uint32_t n, uint8_t *out, uint32_t c
             qend++;
         }
         uint32_t qlen = qend - (qpos + 1U);
-        if (len + 1U + qlen > cap) {
-            qlen = cap - len - 1U;
+        if (len >= cap) {
+            qlen = 0U; /* 路径已占满输出：丢弃查询 */
             res->flags |= HTTP_URI_F_TRUNCATED;
+        } else {
+            if (len + 1U + qlen > cap) {
+                qlen = cap - len - 1U;
+                res->flags |= HTTP_URI_F_TRUNCATED;
+            }
+            out[len] = '?';
+            memcpy(out + len + 1U, uri + qpos + 1U, qlen);
+            decode_all(out + len + 1U, &qlen, res);
+            len += 1U + qlen;
         }
-        out[len] = '?';
-        memcpy(out + len + 1U, uri + qpos + 1U, qlen);
-        decode_all(out + len + 1U, &qlen, res);
-        len += 1U + qlen;
     }
     res->length = len;
     return true;

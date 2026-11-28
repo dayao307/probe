@@ -86,6 +86,11 @@ static void test_uri_limits(void **state)
         http_uri_normalize((const uint8_t *)q, (uint32_t)strlen(q), out, sizeof(out), &res));
     assert_int_equal(res.length, sizeof(out));
     assert_true((res.flags & HTTP_URI_F_TRUNCATED) != 0U);
+    /* 路径恰好占满输出时丢弃查询（fuzz 回归：crash-01f29afe）。 */
+    assert_true(http_uri_normalize((const uint8_t *)"/a?q", 4U, out, 2U, &res));
+    assert_int_equal(res.length, 2U);
+    assert_int_equal(res.path_len, 2U);
+    assert_true((res.flags & HTTP_URI_F_TRUNCATED) != 0U);
     /* 长路径、大量 ".." 段：线性完成。 */
     static uint8_t big[HTTP_LINE_MAX];
     static uint8_t bout[HTTP_LINE_MAX];

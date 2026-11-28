@@ -90,7 +90,7 @@
 | --- | --- |
 | 单会话上下文 `sizeof(struct http_session)` | x86_64 29,840 字节（第 2 部分增加检测快照、头部拼接与文件名区 ≈ 10 KiB） |
 | 每 Worker 解压池 | 16 × 96 KiB + 16 KiB 输出块 ≈ 1.55 MiB |
-| 微基准 `bench-proto-http`（x86，请求 + 16 KiB gzip chunked 响应，1460 B 分段） | 约 2.1 µs/包、0.90 Gbps（含每会话 inflateInit 与解压） |
+| 微基准 `bench-proto-http`（x86，请求 + 16 KiB gzip chunked 响应，1460 B 分段） | 约 2.45 µs/包、0.78 Gbps（含每会话 inflateInit、解压、URI 归一化、检测缓冲区与文件钩子；第 1 部分为 2.1 µs/包） |
 | 微基准 `bench-proto-http`（鲲鹏 920，同场景，系统 zlib 1.2.13 回退） | 约 6.9 µs/包、0.28 Gbps |
 
 ## 解析器接口对照
