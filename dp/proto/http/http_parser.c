@@ -1129,6 +1129,8 @@ static void body_bytes(struct http_session *s, uint8_t dirn, const uint8_t *p, u
             stop_decode(s, d, MF_DECODE_LIMIT);
         } else if (rc == HTTP_INFLATE_ERROR) {
             stop_decode(s, d, MF_DECODE_ERROR);
+        } else if (rc == HTTP_INFLATE_END) {
+            d->decode_done = 1U;
         }
         return;
     }
@@ -1143,6 +1145,8 @@ static void reset_message(struct http_dir *d)
     d->body_mode = BODY_NONE;
     d->encoding = HTTP_ENC_NONE;
     d->msg_flags = 0U;
+    d->decode_done = 0U;
+    d->detect_trunc = 0U;
     d->header_count = 0U;
     d->header_bytes = 0U;
     d->remaining = 0U;
@@ -1179,6 +1183,11 @@ static void file_end(struct http_session *s, struct http_dir *d, bool truncated)
     flags |= (d->msg_flags & MF_DECODE_ERROR) != 0U ? HTTP_FILE_F_ERROR : 0U;
     flags |= (d->encoding == HTTP_ENC_GZIP || d->encoding == HTTP_ENC_DEFLATE) ? HTTP_FILE_F_DECODED
                                                                                : 0U;
+    /* HTTP 帧结束但压缩流未到结尾：文件不完整。 */
+    if (d->slot >= 0 && d->decode_done == 0U &&
+        (d->msg_flags & (MF_DECODE_LIMIT | MF_DECODE_ERROR)) == 0U) {
+        truncated = true;
+    }
     flags |= truncated ? HTTP_FILE_F_TRUNCATED : 0U;
     ev.flags = flags;
     ev.size = d->decoded_offset;

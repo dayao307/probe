@@ -334,7 +334,9 @@ struct http_dir {
     uint8_t has_range;
     uint8_t fname_trunc;
     uint8_t hdr_trunc;
-    uint8_t ready_count; /* 头部阶段检测缓冲区快照数 */
+    uint8_t decode_done;  /* 解压器已到流结束 */
+    uint8_t detect_trunc; /* 消息体检测预算耗尽已上报 */
+    uint8_t ready_count;  /* 头部阶段检测缓冲区快照数 */
     uint8_t line[HTTP_LINE_MAX];
 };
 
