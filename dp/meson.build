@@ -99,3 +99,4 @@ endif
 
 subdir('flow')
 subdir('pcap')
+subdir('stats')
