@@ -23,7 +23,7 @@
 | 12 | T26 | 已合并（#20） | 第 1 部分：#18；第 2 部分：#20 | 2 | ClickHouse 索引、热区覆盖与温区迁移已实现；告警回填及主链装配待接入 |
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
 | 14 | T30 | 未开始 | — | 0 | |
-| 15 | T31 | 进行中 | 第 1 部分：待合并 | 1 | HTTP/1.x 行/头/字段、chunked、gzip/deflate（限解压比与输出）已完成；第 2 部分待做 |
+| 15 | T31 | 进行中 | 第 1 部分：#26 | 1 | HTTP/1.x 行/头/字段、chunked、gzip/deflate（限解压比与输出）已完成；第 2 部分待做 |
 | 16 | T32 | 未开始 | — | 0 | |
 | 17 | T33 | 未开始 | — | 0 | |
 | 18 | T34 | 未开始 | — | 0 | |
@@ -65,7 +65,7 @@
 
 ### 2026-11-28｜T31 第 1 部分交接
 
-- **任务/分片**：T31 第 1 部分（`feature/T31-part1`，基于 `origin/main` `e722f36`）。
+- **任务/分片**：T31 第 1 部分（`feature/T31-part1`，PR #26，基于 `origin/main` `e722f36`）。
 - **完成内容**：
   - 新增 `dp/proto/http`：HTTP/1.x 双向流式状态机（任意字节切分）、请求/状态行与头部解析，提取 method/host/uri/version/status/UA/referer/XFF/cookie/请求与响应 Content-Type/体长度/location/server/auth_user（Basic/Digest，不存口令），字段截断可配置并输出 `*_truncated`。
   - chunked（含扩展与 trailer）、CL/TE 判定（RFC 9112 §6.3，走私类异常计数）、HEAD/1xx/204/304/CONNECT/101 处理；每会话 8 个事务表，满时最旧事务提前输出并计数；会话结束冲刷 `incomplete`/`gap`；缺口跳过或重新同步。
