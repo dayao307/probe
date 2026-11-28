@@ -798,9 +798,12 @@ static bool ieq_prefix(const uint8_t *p, uint32_t n, const char *lit)
 }
 
 /* 文件名只保留最后一个路径分量，防止 "../" 或 "C:\\" 前缀影响存储命名。 */
+enum fname_mode { FNAME_QUOTED, FNAME_UTF8, FNAME_LATIN1 };
+
 static void set_filename(struct http_session *s, struct http_dir *d, const uint8_t *p, uint32_t n,
-                         bool percent)
+                         enum fname_mode mode)
 {
+    const bool percent = mode != FNAME_QUOTED;
     uint8_t tmp[HTTP_FILENAME_MAX];
     uint32_t o = 0;
     bool trunc = false;
@@ -817,8 +820,14 @@ static void set_filename(struct http_session *s, struct http_dir *d, const uint8
             trunc = false;
             continue;
         }
-        if (o == sizeof(tmp)) {
+        const uint32_t need = (mode == FNAME_LATIN1 && c >= 0x80U) ? 2U : 1U;
+        if (o + need > sizeof(tmp)) {
             trunc = true;
+            continue;
+        }
+        if (need == 2U) {
+            tmp[o++] = (uint8_t)(0xC0U | (c >> 6));
+            tmp[o++] = (uint8_t)(0x80U | (c & 0x3FU));
             continue;
         }
         tmp[o++] = c;
@@ -872,20 +881,25 @@ static void header_disposition(struct http_session *s, struct http_dir *d, const
             }
         }
         if (ieq(p + name, name_len, "filename*")) {
-            /* charset'language'value：跳过两个单引号之前的部分。 */
+            /* charset'language'value：支持 UTF-8 与 ISO-8859-1，其他字符集退回 filename。 */
             uint32_t q = vs;
             uint32_t quotes = 0;
+            uint32_t cs_end = ve;
             while (q < ve && quotes < 2U) {
                 if (p[q++] == '\'') {
-                    quotes++;
+                    if (quotes++ == 0U) {
+                        cs_end = q - 1U;
+                    }
                 }
             }
-            if (quotes == 2U) {
-                set_filename(s, d, p + q, ve - q, true);
+            const bool utf8 = ieq(p + vs, cs_end - vs, "utf-8");
+            const bool latin1 = ieq(p + vs, cs_end - vs, "iso-8859-1");
+            if (quotes == 2U && (utf8 || latin1)) {
+                set_filename(s, d, p + q, ve - q, utf8 ? FNAME_UTF8 : FNAME_LATIN1);
                 have_ext = true;
             }
         } else if (!have_ext && ieq(p + name, name_len, "filename")) {
-            set_filename(s, d, p + vs, ve - vs, false);
+            set_filename(s, d, p + vs, ve - vs, FNAME_QUOTED);
         }
     }
 }
