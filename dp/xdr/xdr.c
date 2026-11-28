@@ -592,3 +592,27 @@ struct dp_output_plugin dp_xdr_plugin(struct dp_xdr *xdr)
         .write = plugin_write,
     };
 }
+
+const char *dp_xdr_kind_name(enum dp_xdr_kind kind)
+{
+    if ((unsigned)kind >= DP_XDR_KIND_COUNT) {
+        return NULL;
+    }
+    return kinds[kind].name;
+}
+
+uint64_t dp_xdr_last_seq(const struct dp_xdr *xdr) { return xdr == NULL ? 0U : xdr->sequence; }
+
+const struct dp_xdr_field_desc *xdr_kind_fields(enum dp_xdr_kind kind, size_t *count)
+{
+    if ((unsigned)kind >= DP_XDR_KIND_COUNT) {
+        if (count != NULL) {
+            *count = 0U;
+        }
+        return NULL;
+    }
+    if (count != NULL) {
+        *count = kinds[kind].count;
+    }
+    return kinds[kind].fields;
+}

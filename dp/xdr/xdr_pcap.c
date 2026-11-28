@@ -5,6 +5,7 @@
 #include "../flow/test_support.h"
 #include "decode.h"
 #include "dp_pipeline.h"
+#include "file_sink.h"
 #include "xdr.h"
 
 struct replay_sink {
@@ -21,11 +22,19 @@ static bool emit(void *arg, const struct flow_session_record *record)
     return size > 0U && dp_output_submit(sink->queue, event, (uint32_t)size);
 }
 
+struct pcap_writer {
+    struct dp_xdr_file_sink *file_sink;
+};
+
 static bool print_json(void *arg, enum dp_xdr_kind kind, const char *json, size_t size)
 {
-    (void)arg;
-    return kind == DP_XDR_SESSION && fwrite(json, 1U, size, stdout) == size &&
-           fputc('\n', stdout) != EOF;
+    struct pcap_writer *writer = arg;
+    bool ok = kind == DP_XDR_SESSION && fwrite(json, 1U, size, stdout) == size &&
+              fputc('\n', stdout) != EOF;
+    if (ok && writer != NULL && writer->file_sink != NULL) {
+        ok = dp_xdr_file_sink_write(writer->file_sink, kind, json, size);
+    }
+    return ok;
 }
 
 struct replay_state {
@@ -166,7 +175,7 @@ static bool finish_fixture(const char *filename, struct replay_sink *sink, uint6
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || flow_test_eal("64") < 0) {
+    if ((argc != 3 && argc != 4) || flow_test_eal("64") < 0) {
         return 1;
     }
     struct dp_event_slot ready[16], recycle[16];
@@ -178,9 +187,21 @@ int main(int argc, char **argv)
         .kinds = DP_XDR_ALL_KINDS,
         .sample_per_million = DP_XDR_SAMPLE_SCALE,
     };
-    struct dp_xdr *xdr = dp_xdr_create(&id, &policy, NULL, 0U, print_json, NULL);
+    struct pcap_writer writer = {0};
+    if (argc == 4) {
+        struct dp_xdr_file_sink_config fcfg = {
+            .dir = argv[3],
+            .device_id = "pcap",
+            .format = DP_XDR_FORMAT_JSONL,
+            .compression = DP_XDR_COMP_NONE,
+        };
+        writer.file_sink = dp_xdr_file_sink_create(&fcfg);
+        ok = ok && writer.file_sink != NULL;
+    }
+    struct dp_xdr *xdr = dp_xdr_create(&id, &policy, NULL, 0U, print_json, &writer);
     if (!ok || xdr == NULL) {
         dp_xdr_destroy(xdr);
+        dp_xdr_file_sink_destroy(writer.file_sink);
         rte_eal_cleanup();
         return 1;
     }
@@ -198,8 +219,12 @@ int main(int argc, char **argv)
     if (output != NULL) {
         dp_output_stop(output, &stats);
     }
+    if (writer.file_sink != NULL) {
+        ok = ok && dp_xdr_file_sink_flush(writer.file_sink);
+    }
     ok = ok && ended == 2U && dp_xdr_final_count(xdr) == ended && stats.invalid == 0U &&
          stats.plugin_errors[0] == 0U;
     dp_xdr_destroy(xdr);
+    dp_xdr_file_sink_destroy(writer.file_sink);
     return rte_eal_cleanup() != 0 || !ok;
 }
