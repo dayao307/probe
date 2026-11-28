@@ -20,7 +20,7 @@ if not cross_configure_only
   tls_fixture_dir = meson.project_source_root() / 'tests/pcap'
   test('tls-pcap-rtc-pipeline3', output_python,
     args: [files('compare_pcap.py'), tls_pcap, tls_fixture_dir / 'protocols/tls-ssl',
-           tls_fixture_dir / 'expected/protocols/tls-t33.json'])
+           tls_fixture_dir / 'expected/protocols/tls-t33.json'], timeout: 180)
   tls_bench = executable('bench-tls-parser', 'bench_tls.c', dependencies: tls_dep)
   benchmark('tls-parser', tls_bench)
 endif

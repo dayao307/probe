@@ -158,6 +158,7 @@ static bool replay_packets(struct replay *state, struct rte_mempool *pool, pcap_
 
 static bool records_json(struct replay *state)
 {
+    putchar('[');
     for (size_t i = 0; i < state->count; ++i) {
         struct observation *obs = &state->out[i];
         if (obs->record.cert.present && !tls_cert_verify_signature(&obs->record.cert)) {
@@ -170,34 +171,56 @@ static bool records_json(struct replay *state)
             !dp_output_serialize(bytes, written, &json)) {
             return false;
         }
-        puts(json.data);
+        if (i != 0) {
+            putchar(',');
+        }
+        fputs(json.data, stdout);
         dp_output_json_clear(&json);
+    }
+    return puts("]") != EOF;
+}
+
+static bool replay_capture(const char *path, struct rte_mempool *packets,
+                           struct rte_mempool *sessions, bool pipeline3)
+{
+    static struct replay state;
+    char error[PCAP_ERRBUF_SIZE];
+    pcap_t *pcap = pcap_open_offline(path, error);
+    if (!pcap) {
+        fprintf(stderr, "%s: %s\n", path, error);
+        return false;
+    }
+    memset(&state, 0, sizeof(state));
+    const struct tls_parser_entry *entry = &tls_parser_registry[0];
+    state.session = entry->session_init(sessions, NULL, NULL, collect, &state);
+    bool ok = state.session && pcap_datalink(pcap) == DLT_EN10MB &&
+              replay_packets(&state, packets, pcap, pipeline3);
+    entry->session_free(sessions, state.session, false);
+    pcap_close(pcap);
+    if (!ok || !records_json(&state)) {
+        fprintf(stderr, "%s (%s): 回放或话单输出失败\n", path, pipeline3 ? "pipeline3" : "rtc");
+        return false;
     }
     return true;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || flow_test_eal("64") < 0) {
+    if (argc < 2 || flow_test_eal("64") < 0) {
         return 1;
     }
-    const struct tls_parser_entry *entry = &tls_parser_registry[0];
-    static struct replay state;
-    char error[PCAP_ERRBUF_SIZE];
-    pcap_t *pcap = pcap_open_offline(argv[1], error);
     struct rte_mempool *packets = rte_pktmbuf_pool_create("tls_packets", 63, 0, PKT_META_PRIV_SIZE,
                                                           RTE_MBUF_DEFAULT_BUF_SIZE, SOCKET_ID_ANY);
     struct rte_mempool *sessions =
         rte_mempool_create("tls_sessions", 3, sizeof(struct tls_session), 0, 0, NULL, NULL, NULL,
                            NULL, SOCKET_ID_ANY, 0);
-    state.session = entry->session_init(sessions, NULL, NULL, collect, &state);
-    bool ok = pcap && packets && state.session && pcap_datalink(pcap) == DLT_EN10MB &&
-              replay_packets(&state, packets, pcap, strcmp(argv[2], "pipeline3") == 0);
-    entry->session_free(sessions, state.session, false);
+    bool ok = packets && sessions;
+    for (int i = 1; ok && i < argc; ++i) {
+        ok = replay_capture(argv[i], packets, sessions, false) &&
+             replay_capture(argv[i], packets, sessions, true);
+    }
     rte_mempool_free(sessions);
     rte_mempool_free(packets);
-    if (pcap) {
-        pcap_close(pcap);
-    }
-    return !(ok && records_json(&state) && rte_eal_cleanup() == 0);
+    int cleanup = rte_eal_cleanup();
+    return !(ok && cleanup == 0);
 }

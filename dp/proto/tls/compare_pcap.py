@@ -12,11 +12,16 @@ def main():
     fixtures = json.loads(Path(expected).read_text())
     assertions = 0
     assert {path.name for path in samples} == fixtures.keys()
+    modes = ("rtc", "pipeline3")
+    text = subprocess.check_output([binary, *map(str, samples)], text=True)
+    groups = [json.loads(line) for line in text.splitlines()]
+    assert len(groups) == len(samples) * len(modes), len(groups)
+    replays = iter(groups)
     for sample in samples:
-        modes = []
-        for mode in ("rtc", "pipeline3"):
-            text = subprocess.check_output([binary, str(sample), mode], text=True)
-            actual = [json.loads(line) for line in text.splitlines()]
+        mode_rows = []
+        for mode in modes:
+            actual = next(replays)
+            assert isinstance(actual, list), (sample.name, mode, actual)
             assert all(row.pop("schema_version") == "1.0.0" and
                        row.pop("session_id") == "0000000000000001" for row in actual)
             expected_rows = fixtures[sample.name]
@@ -24,8 +29,8 @@ def main():
             for received, wanted in zip(actual, expected_rows):
                 assert received == wanted, (sample.name, mode, received, wanted)
                 assertions += len(wanted) + 2
-            modes.append(actual)
-        assert modes[0] == modes[1], sample.name
+            mode_rows.append(actual)
+        assert mode_rows[0] == mode_rows[1], sample.name
     print(f"TLS PCAP: {len(samples)} 个样本 × 2 种调度，{assertions}/{assertions} 字段一致")
 
 
