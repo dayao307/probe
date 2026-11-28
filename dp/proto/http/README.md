@@ -5,11 +5,11 @@
 | 分片 | 内容 | 状态 |
 | --- | --- | --- |
 | 第 1 部分（`feature/T31-part1`） | 请求/响应行与头部、字段提取、chunked、gzip/deflate 解压（限解压比与输出大小）、事务表与话单事件 | 已完成 |
-| 第 2 部分（`feature/T31-part2`） | URL 多重解码与路径归一化（`http_uri_path`）、检测缓冲区 `http.*`、文件还原钩子接入、libFuzzer 与回归补全 | 未开始 |
+| 第 2 部分（`feature/T31-part2`） | URL 多重解码与路径归一化（`http_uri_path`）、检测缓冲区 `http.*`、文件还原钩子接入、libFuzzer 与回归补全 | 已完成 |
 
 ## 设计说明
 
-- **文件**：`http_parser.c`（状态机、事务表、字段）、`http_inflate.c`（解压槽位池）、
+- **文件**：`http_parser.c`（状态机、事务表、字段、检测缓冲区、文件钩子）、`http_uri.c`（URI 解码与路径归一化）、`http_inflate.c`（解压槽位池）、
   `http_event.c`（事务 → `DP_EVENT_XDR` TLV）、`http_proto.c`（解析器接口适配）。
 - **流式状态机**：每方向一个状态机（起始行 → 头部 → 定长体 / chunked（size 行、数据、CRLF、
   trailer）/ 读到关闭 → 下一消息），可在任意字节切开；跨包状态全部在 `struct http_session`。
@@ -36,9 +36,39 @@
   `max_output`（默认 8 MiB，上限 64 MiB），且累计输出不超过 `输入 × max_ratio + 4096`
   （默认比 100）；超限截断输出、停止解码、计 `decomp_limit` 并在消息体结束分片带
   `HTTP_BODY_F_LIMIT`。单次调用的 inflate 循环次数上限为 `max_output / 16 KiB + 4`。
-- **文件还原钩子（基础）**：`http_config.body` 回调按序收到消息体分片（已解压数据带
-  `HTTP_BODY_F_DECODED`），消息结束发送 `HTTP_BODY_F_END`（含 LIMIT/GAP/ERROR 标志），第 2
-  部分 / T44 在此基础上接文件还原。
+- **消息体回调**：`http_config.body` 按序收到消息体分片（已解压数据带
+  `HTTP_BODY_F_DECODED`），消息结束发送 `HTTP_BODY_F_END`（含 LIMIT/GAP/ERROR 标志）。
+- **URL 多重解码与路径归一化**（`http_uri.c`，DP-META-02）：请求目标先去掉 `#fragment`；
+  absolute-form 去掉 `scheme://authority`（`HTTP_URI_F_ABSOLUTE`），`*` 原样，authority-form
+  （CONNECT）不产生路径。路径与查询分开处理，每轮完整解码一次：`%XX`（大小写不敏感）、IIS
+  `%uXXXX`（转 UTF-8，`UNICODE`）、过长 UTF-8（`C0/C1 xx`、`E0 80 xx` 折回 ASCII，`OVERLONG`）、
+  全角 ASCII `U+FF01..FF5E` 折叠（`UNICODE`）；非法或截断的 `%` 原样保留（`BAD_ESCAPE`），
+  非法 UTF-8 原样保留。最多 `HTTP_URI_DECODE_ROUNDS`=3 轮，仍有可解码转义计 `ROUND_LIMIT`，
+  第 2 轮起仍有变化计 `MULTI_ENCODED`。路径随后：`\` 视为 `/`（`BACKSLASH`）、合并重复 `/`
+  （`SLASHES`）、按 RFC 3986 §5.2.4 去除 `.`/`..` 段（`DOT_SEGMENT`），越过根目录的 `..` 被
+  丢弃并计 `TRAVERSAL_ROOT`；解码出的 `/` 计 `ENCODED_SLASH`，`%00` 计 `NUL`。输出在
+  `HTTP_LINE_MAX` 固定工作区，单遍线性，超长截断计 `TRUNCATED`。结果的路径部分写入
+  `http_uri_path`（UTF-8 整理后输出），路径 + `?查询` 作为 `http.uri` 检测缓冲区；
+  逃逸标志在事务视图 `uri_flags`，统计 `uri_normalized`/`uri_evasion`/`uri_traversal`。
+- **检测缓冲区 `http.*`**（3.10）：缓冲区 ID 为 `(HTTP_APP_PROTO_ID << 8) | 序号`，名字与
+  说明在 `http_buffer_descs[]`。请求方向：`http.method`、`http.uri`（归一化，带
+  `DETECT_BUF_F_NORMALIZED`）、`http.uri.raw`、`http.uri_path`、`http.host`（小写、去端口与末尾点）、
+  `http.host.raw`、`http.user_agent`、`http.cookie`、`http.referer`、`http.content_type`、
+  `http.header`（原始头部按 `Name: value\r\n` 拼接，不含 Cookie，上限 `HTTP_HDR_DETECT_MAX`=4 KiB）、
+  `http.request_body`；响应方向：`http.stat_code`、`http.server`、`http.location`、
+  `http.content_type`、`http.header`、`http.response_body`。头部结束时一次推送
+  `http_config.detect`（`HTTP_DETECT_HEADERS`），消息体按分片推送（`HTTP_DETECT_BODY`，
+  每消息最多 `body_detect_max`，默认 64 KiB，超出带 `DETECT_BUF_F_TRUNCATED`）；压缩体只推送
+  解压后数据。同时保留本次 `parse` 期间最近一次头部快照，可用 `http_session_buffers()` /
+  `http_parser_ops.buffers` 拉取（下一次 parse/gap/end 作废）。所有缓冲区是会话内固定数组的
+  只读视图，长度不超过 `DETECT_BUF_MAX_SIZE`。
+- **文件还原钩子**：`http_config.file` 在每个有消息体的消息上收到 `HTTP_FILE_BEGIN`（方向、
+  `txn_seq`、状态码、Content-Type、Content-Length、Content-Range 起止与总长（`*` 为
+  `UINT64_MAX`）、Content-Disposition 文件名（`filename*` 的 RFC 5987 解码优先于 `filename`，
+  去掉路径前缀）、归一化 `uri_path`、host），返回非 0 文件 ID 表示接收；随后 `HTTP_FILE_DATA`
+  （解压后数据、`offset` 单调，缺口处跳跃）与一次 `HTTP_FILE_END`（`size` 与
+  `HTTP_FILE_F_DECODED/GAP/LIMIT/TRUNCATED/ERROR`）。文件 ID 写入事务（每事务最多
+  `HTTP_FILE_IDS_MAX`=2，请求/响应各一）并输出 `http_file_ids`。没有解压槽位的压缩体不建文件。
 - **缺口**：定长体或 chunk 数据内的缺口直接跳过（事务记 `gap`，停止解码）；其他位置的缺口
   放弃当前消息并进入重新同步，只接受已知方法或 `HTTP/1.` 开头的行，最多扫描 64 KiB，
   失败后放弃本方向（`resync_fail`）。
@@ -58,7 +88,7 @@
 
 | 指标 | 值 |
 | --- | --- |
-| 单会话上下文 `sizeof(struct http_session)` | x86_64 19,864 字节；鲲鹏 920 19,880 字节 |
+| 单会话上下文 `sizeof(struct http_session)` | x86_64 29,840 字节（第 2 部分增加检测快照、头部拼接与文件名区 ≈ 10 KiB） |
 | 每 Worker 解压池 | 16 × 96 KiB + 16 KiB 输出块 ≈ 1.55 MiB |
 | 微基准 `bench-proto-http`（x86，请求 + 16 KiB gzip chunked 响应，1460 B 分段） | 约 2.1 µs/包、0.90 Gbps（含每会话 inflateInit 与解压） |
 | 微基准 `bench-proto-http`（鲲鹏 920，同场景，系统 zlib 1.2.13 回退） | 约 6.9 µs/包、0.28 Gbps |
@@ -67,7 +97,7 @@
 
 冻结的 `proto_parser` 只有 parse/reset：`http_proto_parser` 实现这两个回调，可直接
 `proto_parser_run()`；`http_parser_ops` 提供 probe、session_init、gap、session_free、
-session_size。`buffers` 与注册表见 [T31 接口变更申请](../../../docs/interface-change/T31-解析器扩展回调.md)。
+session_size、buffers（及 `buffer_descs`）。`buffers` 与注册表见 [T31 接口变更申请](../../../docs/interface-change/T31-解析器扩展回调.md)。
 
 ## 需求编号对照
 
@@ -77,7 +107,9 @@ session_size。`buffers` 与注册表见 [T31 接口变更申请](../../../docs/
 | DP-META-03（长字段截断可配置） | `field_max[]` + `*_truncated` |
 | 3.16 话单生成规则 | 每事务一条、`txn_seq`/`txn_state`、会话结束冲刷、事务表上限 8 与提前输出计数 |
 | 3.7 解码（chunked、gzip/deflate） | 状态机内 chunked；zlib-ng 流式解压 + 解压比与输出上限 |
-| DP-META-02 URL 解码/路径归一化、3.10 检测缓冲区 `http.*` | 第 2 部分 |
+| DP-META-02 URL 多重解码/路径归一化 | `http_uri.c`、`http_uri_path`、`uri_flags` 与统计 |
+| 3.10 检测缓冲区 `http.*` | `http_buffer_descs[]`、`http_config.detect`、`http_session_buffers()` |
+| 文件还原（T44 对接） | `http_config.file`（BEGIN/DATA/END）、`http_file_ids` |
 
 ## 依赖
 
@@ -91,13 +123,20 @@ Zlib 许可证是宽松许可，但不在 `DEPENDENCIES.yaml` 的白名单里（
 
 ## 测试
 
-- `test-proto-http`（cmocka，12 组）：keep-alive、逐字节切分、gzip/x-gzip/zlib/裸 deflate（含 chunked）、
+- `test-proto-http`（cmocka，14 组）：keep-alive、逐字节切分、gzip/x-gzip/zlib/裸 deflate（含 chunked）、
   解压炸弹（16 MiB 零）、事务表淘汰与会话冲刷、HEAD/100/304/CONNECT 隧道、缺口跳过与重新同步、
   截断与 Basic/Digest 用户名、走私类异常、接口适配与事件编码、孤立响应与读到关闭。
-- `proto-http-pcap`：`tests/pcap/protocols/http-1x/` 全部 12 个样本（5 个 T13 样本、1 个 T30 样本、6 个 T31 构造样本，
-  生成脚本 `tests/pcap/gen/make_http.py`），期望在 `tests/pcap/expected/protocols/http-1x/app/`，
-  逐字段比较，要求准确率 ≥ 99%（当前 100%）。
-- `fuzz-http`：`tools/ci_local.sh` 冒烟 1000 次；本地 120 秒 313 万次无崩溃。1 小时长跑与语料扩充在第 2 部分完成。
+- `test-proto-http-norm`（cmocka，8 组）：24 个 URI 用例（单/多层 `%xx`、`%2e`/`%2e%2e`/`%252e%252e`、
+  大小写十六进制、重复 `/`、`.`/`..`、越根、编码斜杠与反斜杠、过长 UTF-8、`%u`、全角、`%00`、非法与截断
+  `%`、UTF-8 与非法 UTF-8、absolute-form、轮数上限）、容量截断与 2 KiB `/..` 线性、解析器 `http_uri_path`
+  截断、检测缓冲区内容/标志/快照生命周期/描述表、头部与消息体上限、文件钩子（文件名、filename*、
+  Content-Range、放弃、chunked、缺口、截断、deflate 解压、头部中缺口）与 `http_file_ids` 编码。
+- `proto-http-pcap`：`tests/pcap/protocols/http-1x/` 全部 14 个样本（5 个 T13 样本、1 个 T30 样本、8 个 T31 构造样本，
+  生成脚本 `tests/pcap/gen/make_http.py`，第 2 部分新增 `t31-uri-evasion`、`t31-file-download`），期望在
+  `tests/pcap/expected/protocols/http-1x/app/`，逐字段比较，要求准确率 ≥ 99%（当前 100%）。回归工具额外输出
+  `record_type=http_detect`（归一化 uri/uri_path/host 与标志）与 `record_type=http_file`（文件元数据、长度、FNV-1a）。
+- `fuzz-http`（检测缓冲区与文件钩子全部接上并逐字节访问，每次 parse 后拉取快照）与 `fuzz-http-uri`
+  （校验长度与"无空段、无点段、无反斜杠"不变量）：`tools/ci_local.sh` 各冒烟 1000 次；种子见 `fuzz_seed.py`（`--uri`）。
 
 ## 已知限制
 
@@ -107,8 +146,9 @@ Zlib 许可证是宽松许可，但不在 `DEPENDENCIES.yaml` 的白名单里（
 - `resp_time_ms` 依赖调用方提供的 TSC 与 `tsc_hz`；超时（`timeout`）状态由会话老化路径
   在接入阶段框架后产生，本模块只提供 `http_session_end`。
 - 解析阶段（dp_stage）装配依赖 T30 注册表，当前以库形式提供。
+- 路径归一化不做大小写折叠（大小写敏感的服务器上折叠会产生误报）；`;` 路径参数原样保留。
+- 检测缓冲区快照只覆盖最近一次头部（每方向一份），消息体只走推送接口。
 
 ## 下一步
 
-T31 第 2 部分（`feature/T31-part2`）：URL 多重解码与路径归一化（抗逃逸）、`http.*` 检测缓冲区、
-文件还原钩子接入、fuzz 1 小时长跑与回归补全。
+T31 已完成。下一个任务 T32 DNS（`feature/T32-dns`）；文件还原落盘由 T44 消费 `http_config.file`。

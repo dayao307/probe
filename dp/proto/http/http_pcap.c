@@ -1,7 +1,9 @@
 /*
  * HTTP PCAP 回归工具：libpcap 读包，按 TCP 序号顺序喂给解析器（序号跳变转为 gap），
  * 事务经 http_txn_encode → dp_output_serialize 输出 JSONL；消息体结束时追加
- * record_type=http_body 调试行（长度与 FNV-1a），用于校验 chunked/解压结果。
+ * record_type=http_body 调试行（长度与 FNV-1a），用于校验 chunked/解压结果；请求头部结束时
+ * 输出 record_type=http_detect（归一化 http.uri / http.uri_path / http.host 与逃逸标志）；
+ * 文件还原钩子在文件结束时输出 record_type=http_file（元数据、长度、FNV-1a 与结束标志）。
  */
 #include <arpa/inet.h>
 #include <pcap/pcap.h>
@@ -30,6 +32,115 @@ struct flow {
 static struct flow flows[MAX_FLOWS];
 static uint64_t body_hash[2];
 static uint64_t body_size[2];
+
+#define FILE_SLOTS 64U
+
+struct file_meta {
+    uint64_t id;
+    uint64_t hash;
+    uint64_t next;
+    char filename[HTTP_FILENAME_MAX * 6U + 1U];
+    char content_type[256U * 6U + 1U];
+    uint16_t status;
+    uint16_t begin_flags;
+    uint64_t range[3];
+};
+
+static struct file_meta files[FILE_SLOTS];
+static uint64_t file_counter;
+
+/* JSON 字符串转义：控制字符与非 ASCII 字节一律 \u00XX，保证输出稳定可比。 */
+static void json_escape(char *out, size_t cap, const uint8_t *p, uint32_t n)
+{
+    size_t o = 0;
+    for (uint32_t i = 0; i < n && o + 7U < cap; i++) {
+        const uint8_t c = p[i];
+        if (c == '"' || c == '\\') {
+            out[o++] = '\\';
+            out[o++] = (char)c;
+        } else if (c < 0x20U || c >= 0x7FU) {
+            o += (size_t)snprintf(out + o, cap - o, "\\u%04x", c);
+        } else {
+            out[o++] = (char)c;
+        }
+    }
+    out[o] = '\0';
+}
+
+static void on_detect(void *arg, const struct http_detect_ctx *ctx)
+{
+    (void)arg;
+    if (ctx->kind != HTTP_DETECT_HEADERS || ctx->direction != PKT_DIR_C2S) {
+        return;
+    }
+    static const struct {
+        uint16_t id;
+        const char *key;
+    } keys[] = {{HTTP_BUF_URI, "uri"}, {HTTP_BUF_URI_PATH, "uri_path"}, {HTTP_BUF_HOST, "host"}};
+    static char text[3][HTTP_LINE_MAX * 6U + 1U];
+    for (uint32_t k = 0; k < 3U; k++) {
+        text[k][0] = '\0';
+        for (uint32_t i = 0; i < ctx->count; i++) {
+            if (ctx->bufs[i].buffer_id == keys[k].id) {
+                json_escape(text[k], sizeof(text[k]), ctx->bufs[i].data, ctx->bufs[i].length);
+            }
+        }
+    }
+    printf("{\"record_type\":\"http_detect\",\"session_id\":\"%016llx\",\"txn_seq\":%u,"
+           "\"buffers\":%u,\"uri\":\"%s\",\"uri_path\":\"%s\",\"host\":\"%s\","
+           "\"uri_flags\":\"%04x\"}\n",
+           (unsigned long long)ctx->session_id, ctx->txn_seq, ctx->count, text[0], text[1], text[2],
+           ctx->uri_flags);
+}
+
+static uint64_t on_file(void *arg, const struct http_file_event *ev)
+{
+    (void)arg;
+    if (ev->type == HTTP_FILE_BEGIN) {
+        const uint64_t id = ++file_counter;
+        struct file_meta *m = &files[id % FILE_SLOTS];
+        memset(m, 0, sizeof(*m));
+        m->id = id;
+        m->hash = UINT64_C(1469598103934665603);
+        m->status = ev->status;
+        m->begin_flags = ev->flags;
+        m->range[0] = ev->range_start;
+        m->range[1] = ev->range_end;
+        m->range[2] = ev->range_total;
+        json_escape(m->filename, sizeof(m->filename), ev->filename.data, ev->filename.length);
+        json_escape(m->content_type, sizeof(m->content_type), ev->content_type.data,
+                    ev->content_type.length);
+        return id;
+    }
+    struct file_meta *m = &files[ev->file_id % FILE_SLOTS];
+    if (m->id != ev->file_id) {
+        fprintf(stderr, "文件 ID 不匹配\n");
+        exit(2);
+    }
+    if (ev->type == HTTP_FILE_DATA) {
+        if (ev->offset < m->next) {
+            fprintf(stderr, "文件偏移回退\n");
+            exit(2);
+        }
+        for (uint32_t i = 0; i < ev->length; i++) {
+            m->hash = (m->hash ^ ev->data[i]) * UINT64_C(1099511628211);
+        }
+        m->next = ev->offset + ev->length;
+        return 0;
+    }
+    printf("{\"record_type\":\"http_file\",\"session_id\":\"%016llx\",\"txn_seq\":%u,"
+           "\"file_id\":\"%016llx\",\"direction\":\"%s\",\"status\":%u,\"filename\":\"%s\","
+           "\"content_type\":\"%s\",\"begin_flags\":\"%04x\",\"end_flags\":\"%04x\","
+           "\"range\":\"%llu-%llu/%lld\",\"size\":%llu,\"fnv1a\":\"%016llx\"}\n",
+           (unsigned long long)ev->session_id, ev->txn_seq, (unsigned long long)ev->file_id,
+           ev->direction == PKT_DIR_C2S ? "c2s" : "s2c", m->status, m->filename, m->content_type,
+           m->begin_flags, ev->flags, (unsigned long long)m->range[0],
+           (unsigned long long)m->range[1],
+           m->range[2] == UINT64_MAX ? -1LL : (long long)m->range[2], (unsigned long long)ev->size,
+           (unsigned long long)m->hash);
+    m->id = 0;
+    return 0;
+}
 
 static void on_emit(void *arg, const struct http_txn_view *txn)
 {
@@ -216,7 +327,11 @@ int main(int argc, char **argv)
         return 2;
     }
     static struct http_worker worker;
-    const struct http_config cfg = {.tsc_hz = 1000000000U, .emit = on_emit, .body = on_body};
+    const struct http_config cfg = {.tsc_hz = 1000000000U,
+                                    .emit = on_emit,
+                                    .body = on_body,
+                                    .detect = on_detect,
+                                    .file = on_file};
     if (!http_worker_init(&worker, &cfg)) {
         return 2;
     }

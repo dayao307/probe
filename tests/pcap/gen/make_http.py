@@ -163,6 +163,55 @@ def main():
     c.close()
     c.write("t31-gap.pcap")
 
+    c = Conversation(41007)
+    c.handshake()
+    uris = [
+        b"/a/b/../c//d/./e",
+        b"/%252e%252e/%252e%252e/etc/passwd",
+        b"/scripts/..%c0%af../winnt/system32/cmd.exe?/c+dir",
+        b"/%u002e%u002e/%uff0fadmin/%EF%BC%8E%EF%BC%8E/x",
+        b"/admin\\..\\secret",
+        b"/x%00.php?q=%2541&r=%zz",
+        b"http://Example.Test:8080/p/../q?x=%31",
+        b"/%25252e%25252e%25252fdeep",
+        b"*",
+    ]
+    for i, uri in enumerate(uris):
+        method = b"OPTIONS" if uri == b"*" else b"GET"
+        c.send(0, method + b" " + uri + b" HTTP/1.1\r\nHost: WWW.Evasion.Test.:8080\r\n\r\n")
+        c.send(1, b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+    c.send(0, b"CONNECT tunnel.example.test:443 HTTP/1.1\r\nHost: tunnel.example.test:443\r\n\r\n")
+    c.send(1, b"HTTP/1.1 200 Connection Established\r\n\r\n")
+    c.close()
+    c.write("t31-uri-evasion.pcap")
+
+    pdf = b"%PDF-1.4\n" + text(80)
+    gzbin = gzip.compress(b"\x7fELF" + bytes(range(256)) * 20, mtime=0)
+    c = Conversation(41008)
+    c.handshake()
+    c.send(0, b"GET /files/report.pdf HTTP/1.1\r\nHost: files.example.test\r\n\r\n")
+    c.send(1, b"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\n"
+              b"Content-Disposition: attachment; filename=\"..\\\\evil\\\\report.pdf\"\r\n"
+              b"Content-Length: " + str(len(pdf)).encode() + b"\r\n\r\n" + pdf, sizes=(900,))
+    c.send(0, b"GET /files/big.iso HTTP/1.1\r\nHost: files.example.test\r\nRange: bytes=100-199\r\n\r\n")
+    c.send(1, b"HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\n"
+              b"Content-Range: bytes 100-199/5000\r\nContent-Length: 100\r\n\r\n" + b"R" * 100)
+    c.send(0, b"PUT /upload/%E6%96%87%E4%BB%B6.bin HTTP/1.1\r\nHost: files.example.test\r\n"
+              b"Content-Type: application/octet-stream\r\n"
+              b"Content-Disposition: attachment; filename=\"fallback.bin\"; "
+              b"filename*=UTF-8''%E6%96%87%E4%BB%B6.bin\r\nTransfer-Encoding: chunked\r\n\r\n"
+              + chunked(b"upload-data-" * 40, 100))
+    c.send(1, b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+    c.send(0, b"GET /bin/tool.gz HTTP/1.1\r\nHost: files.example.test\r\n\r\n")
+    c.send(1, b"HTTP/1.1 200 OK\r\nContent-Type: application/x-executable\r\n"
+              b"Content-Encoding: gzip\r\nContent-Length: " + str(len(gzbin)).encode()
+              + b"\r\n\r\n" + gzbin, sizes=(600,))
+    c.send(0, b"GET /files/cut.bin HTTP/1.1\r\nHost: files.example.test\r\n\r\n")
+    c.send(1, b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+              b"Content-Length: 4000\r\n\r\n" + b"C" * 2500)
+    c.close()
+    c.write("t31-file-download.pcap")
+
 
 if __name__ == "__main__":
     main()
