@@ -53,11 +53,48 @@
 | cmocka | 系统提供版本 | Apache-2.0 | C 单元测试 |
 | Meson / Ninja | Meson 1.x / 系统 Ninja | Apache-2.0 | 构建 |
 | Go | 1.22.x | BSD-3-Clause | 控制面最小模块 |
-| golangci-lint | 1.x | MIT | Go 静态检查 |
+| golangci-lint | 1.64.8 | GPLv3 | 独立的 Go 静态检查工具，不链接产品 |
 | LLVM/Clang 工具 | 系统提供版本 | Apache-2.0 WITH LLVM-exception | 格式化、静态检查与 libFuzzer |
 | PyYAML | 系统提供版本 | MIT | 校验 PCAP 样本 YAML 清单 |
 
 第三方依赖的版本、来源和许可证记录于 `DEPENDENCIES.yaml`。nDPI 6.0 核心库按 LGPLv3 要求仅动态链接，安装到 `/opt/probe-deps`；yyjson 与 libyara 也安装为共享库。Vectorscan 5.4.11 在 aarch64 上默认构建，或在其它架构设置 `PROBE_BUILD_VECTORSCAN=1` 构建，前缀为 `/opt/probe-deps/vectorscan`。
+
+### 从 GitHub Release 下载依赖
+
+[deps-2026.11](https://github.com/dayao307/probe/releases/tag/deps-2026.11) 提供固定版本的第三方源码包、两种架构的 Go 和 golangci-lint，以及 `SHA256SUMS`。仓库为私有仓库，请先使用 `gh auth login` 登录有读取权限的账号。在要保存依赖的目录执行：
+
+```sh
+gh release download deps-2026.11 -R dayao307/probe
+sha256sum -c SHA256SUMS
+```
+
+同一 Release 也提供 Suricata 7.0.11 官方源码及签名（内含 libhtp 0.5.51，仅用于独立夜间对照，禁止拷贝或链接进产品）、golangci-lint 1.64.8 及其 GPL 模块源码，以及仅动态链接的 nDPI 6.0 源码。
+
+也可让环境安装脚本按需下载。脚本优先使用本地缓存；无论使用缓存、镜像还是上游下载，归档都须通过脚本内固定的 SHA-256 校验才会解包。未设置 `PROBE_DEPS_MIRROR` 时仍使用原上游下载地址。系统库（如 libpcap、cmocka）仍由系统包管理器提供。
+
+```sh
+PROBE_DEPS_MIRROR=https://github.com/dayao307/probe/releases/download/deps-2026.11 \
+  tools/setup_env.sh
+```
+
+#### 安装预编译库
+
+| 目标系统 | 归档 | 所含组件 |
+| --- | --- | --- |
+| Ubuntu 22.04 x86_64 | `probe-deps-x86_64-ubuntu22.04.tar.gz` | DPDK 24.11.3、nDPI 6.0、librdkafka 2.6.1、YARA 4.5.2、yyjson 0.10.0 |
+| openEuler 24.03 aarch64（鲲鹏 920） | `probe-deps-aarch64-openeuler24.03.tar.gz` | 同上，另含 Vectorscan 5.4.11、DPDK hns3 驱动 |
+
+在空目录执行以下命令，鲲鹏主机将 `bundle` 改为对应的归档名。归档含头文件和 pkg-config 配置，会写入 `/opt/probe-deps` 和 `/usr/local`；不要在不同系统或架构上混装，覆盖前请备份已有安装。nDPI（LGPLv3）只提供动态库，不含 `libndpi.a`。
+
+```sh
+bundle=probe-deps-x86_64-ubuntu22.04.tar.gz
+gh release download deps-2026.11 -R dayao307/probe -p "$bundle" -p SHA256SUMS &&
+  (awk -v bundle="$bundle" '$2 == bundle' SHA256SUMS | sha256sum -c -) &&
+  sudo tar -xzf "$bundle" -C / &&
+  sudo ldconfig
+```
+
+系统依赖仍由系统包管理器安装。安装完成后，`tools/setup_env.sh` 与 `tools/ci_local.sh` 会将预编译包的库和 pkg-config 目录加入对应的搜索路径。
 
 ## openEuler 24.03 鲲鹏构建依赖
 
