@@ -501,6 +501,15 @@ static void store_uri_path(struct http_session *s, struct http_txn_slot *t,
         t->truncated = (uint16_t)(t->truncated | (1U << HTTP_F_URI_PATH));
         w->stats.field_truncated++;
     }
+    /* 归一化结果与原始 URI 相同（常见情况）时共用字段区，避免长 URL 占双份空间。 */
+    if (!truncated && t->length[HTTP_F_URI] == res->length &&
+        (t->truncated & (1U << HTTP_F_URI)) == 0U &&
+        memcmp(s->arena + t->offset[HTTP_F_URI], w->norm, res->length) == 0) {
+        t->offset[HTTP_F_URI_PATH] = t->offset[HTTP_F_URI];
+        t->length[HTTP_F_URI_PATH] = (uint16_t)res->length;
+        t->uri_path_len = (uint16_t)res->path_len;
+        return;
+    }
     if (!arena_store(s, t, res->length, &offset)) {
         if (!truncated) {
             t->truncated = (uint16_t)(t->truncated | (1U << HTTP_F_URI_PATH));
