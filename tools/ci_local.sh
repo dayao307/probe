@@ -385,6 +385,10 @@ fuzzer_check() {
     python3 dp/pcap/fuzz_seed.py "$pcap_store_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-pcap-store-libfuzzer" \
         build/fuzz/dp/pcap/fuzz-pcap-store -runs=1000 "$pcap_store_corpus_dir" || fuzz_status=1
+    local xdr_corpus_dir="build/fuzz/corpus-xdr-ci-$(date +%s)"
+    mkdir -p "$xdr_corpus_dir" || return 1
+    cp dp/xdr/fuzz-http.seed "$xdr_corpus_dir/" || return 1
+    build/fuzz/dp/xdr/fuzz-xdr -runs=1000 "$xdr_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
 }
 
@@ -423,6 +427,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
             "缺少 aarch64-linux-gnu-gcc；安装方式: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu；设置 PROBE_REQUIRE_CROSS=1 可将其设为必需项"
     fi
     run_gate "PCAP JSONL 回归" regression_check
+    run_gate "话单完整性/out_seq" meson test -C build/native xdr-pcap-completeness --print-errorlogs
     run_gate "net_pcap 收包→计数→退出与三模式一致性（rtc/pipeline2/pipeline3）" netpcap_check
     run_gate "RTC 调度开销微基准（< 3%）" rtc_bench_check
     run_gate "pipeline 级间调度开销微基准（每跳 < 20 ns/包）" pipeline_bench_check
@@ -453,7 +458,6 @@ if [ "$(uname -m)" = "aarch64" ]; then
 else
     skip_gate "ARM 原生运行" "当前架构为 $(uname -m)；在带 kunpeng 标签的 aarch64 runner 上原生运行本脚本"
 fi
-skip_gate "话单完整性/out_seq" "话单模型与输出序号尚未由 T28 实现"
 skip_gate "热路径性能基准" "性能基准尚未由 T71 实现"
 skip_gate "Suricata 夜间对照" "本任务无检测引擎；该项属于夜间 CI 而非每次 PR 门禁"
 
