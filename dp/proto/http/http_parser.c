@@ -1362,7 +1362,10 @@ void http_session_end(struct http_session *session)
         }
     }
     for (uint32_t i = 0; i < HTTP_TXN_MAX && session->txn_count != 0U; i++) {
-        txn_pop(session, HTTP_TXN_INCOMPLETE, resp_bound_to_oldest(session));
+        /* 已收到完整响应、仅请求体未传完的事务按 complete 输出。 */
+        const bool answered = (txn_at(session, 0)->flags & TXN_F_RESP_DONE) != 0U;
+        txn_pop(session, answered ? HTTP_TXN_COMPLETE : HTTP_TXN_INCOMPLETE,
+                resp_bound_to_oldest(session));
     }
     session->ended = 1U;
 }

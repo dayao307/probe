@@ -478,6 +478,37 @@ static void test_review_fixes(void **state)
     }
 }
 
+static void test_review_fixes2(void **state)
+{
+    (void)state;
+    struct fixture *f = setup_with(NULL);
+    for (uint32_t i = 0; i < HTTP_TXN_MAX + 1U; i++) {
+        char req[64];
+        (void)snprintf(req, sizeof(req), "GET /q%u HTTP/1.1\r\n\r\n", i);
+        feed_str(f, PKT_DIR_C2S, req, i);
+    }
+    assert_int_equal(txn_count, 1U);
+    /* /q0 已淘汰；其响应头部中出现缺口，放弃后下一响应应归属 /q1。 */
+    feed_str(f, PKT_DIR_S2C, "HTTP/1.1 200 OK\r\nContent-Le", 20U);
+    http_session_gap(&f->session, PKT_DIR_S2C, 50U);
+    feed_str(f, PKT_DIR_S2C, "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n", 21U);
+    assert_int_equal(txn_count, 2U);
+    assert_string_equal(txns[1].field[HTTP_F_URI], "/q1");
+    assert_int_equal(txns[1].view.status, 201U);
+    teardown_fixture(f);
+
+    /* 上传未完成即被拒绝、随后关闭：响应已完整，事务为 complete。 */
+    f = setup_with(NULL);
+    feed_str(f, PKT_DIR_C2S, "POST /big HTTP/1.1\r\nContent-Length: 100\r\n\r\nabc", 1U);
+    feed_str(f, PKT_DIR_S2C, "HTTP/1.1 413 Too Large\r\nContent-Length: 0\r\n\r\n", 2U);
+    http_session_end(&f->session);
+    assert_int_equal(txn_count, 1U);
+    assert_int_equal(txns[0].view.state, HTTP_TXN_COMPLETE);
+    assert_int_equal(txns[0].view.status, 413U);
+    assert_int_equal(txns[0].view.req_body_len, 3U);
+    teardown_fixture(f);
+}
+
 static void test_orphan_and_close(void **state)
 {
     (void)state;
@@ -515,6 +546,7 @@ int main(void)
         cmocka_unit_test(test_adapter_and_encode),
         cmocka_unit_test(test_orphan_and_close),
         cmocka_unit_test(test_review_fixes),
+        cmocka_unit_test(test_review_fixes2),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
