@@ -270,9 +270,13 @@ func (u *FTPUploader) enterPassiveLocked() (string, error) {
 	if err1 != nil || err2 != nil {
 		return "", fmt.Errorf("invalid pasv port: %q", msg)
 	}
-	host, _, err := net.SplitHostPort(u.cfg.Addr)
+	peerAddr := u.cfg.Addr
+	if u.raw != nil && u.raw.RemoteAddr() != nil {
+		peerAddr = u.raw.RemoteAddr().String()
+	}
+	host, _, err := net.SplitHostPort(peerAddr)
 	if err != nil {
-		return "", fmt.Errorf("invalid ftp control addr %q: %w", u.cfg.Addr, err)
+		return "", fmt.Errorf("invalid ftp control peer addr %q: %w", peerAddr, err)
 	}
 	return net.JoinHostPort(host, strconv.Itoa(p1*256+p2)), nil
 }

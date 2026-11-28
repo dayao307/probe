@@ -238,7 +238,8 @@ func (s *Service) processOne(ctx context.Context, okName, dataName string, tf *t
 		delete(s.files, dataName)
 		s.mu.Unlock()
 	} else {
-		_ = os.WriteFile(s.uploadedMarkerPath(dataName), []byte(strconv.FormatInt(doneAt.UnixNano(), 10)), 0o600)
+		marker := fmt.Sprintf("%d %s\n", doneAt.UnixNano(), manifest.SHA256)
+		_ = os.WriteFile(s.uploadedMarkerPath(dataName), []byte(marker), 0o600)
 	}
 }
 
@@ -336,11 +337,15 @@ func (s *Service) getOrCreateTracked(dataName string) *trackedFile {
 	if !ok {
 		tf = &trackedFile{}
 		if raw, err := os.ReadFile(s.uploadedMarkerPath(dataName)); err == nil {
-			tf.uploaded = true
-			if ns, perr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); perr == nil && ns > 0 {
-				tf.uploadedAt = time.Unix(0, ns)
-			} else if st, serr := os.Stat(s.uploadedMarkerPath(dataName)); serr == nil {
-				tf.uploadedAt = st.ModTime()
+			fields := strings.Fields(string(raw))
+			if len(fields) >= 2 {
+				if ns, perr := strconv.ParseInt(fields[0], 10, 64); perr == nil && ns > 0 {
+					if m, _, merr := LoadAndVerifyManifest(s.cfg.WatchDir, dataName+".ok"); merr == nil &&
+						strings.EqualFold(m.SHA256, fields[1]) {
+						tf.uploaded = true
+						tf.uploadedAt = time.Unix(0, ns)
+					}
+				}
 			}
 		}
 		s.files[dataName] = tf

@@ -50,6 +50,10 @@ func main() {
 	var uploader xdrup.Uploader
 	switch *proto {
 	case "sftp":
+		if *knownHosts == "" && !*insecureHostKey {
+			fmt.Fprintln(os.Stderr, "sftp requires -known-hosts (or -insecure-host-key for testing)")
+			os.Exit(2)
+		}
 		uploader = xdrup.NewSFTPUploader(xdrup.SFTPConfig{
 			Addr:                  *addr,
 			User:                  *user,
