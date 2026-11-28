@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -159,7 +160,7 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	sort.Strings(okNames)
 
 	now := s.cfg.NowFn()
-	s.cleanupExpired(now, present)
+	s.cleanupExpired(ctx, now, present)
 
 	for _, okName := range okNames {
 		if err := ctx.Err(); err != nil {
@@ -231,9 +232,13 @@ func (s *Service) processOne(ctx context.Context, okName, dataName string, tf *t
 	if s.cfg.Retention == RetentionDelete {
 		_ = os.Remove(okPath)
 		_ = os.Remove(dataPath)
+		_ = os.Remove(s.uploadedMarkerPath(dataName))
+		s.deleteFileState(ctx, dataName)
 		s.mu.Lock()
 		delete(s.files, dataName)
 		s.mu.Unlock()
+	} else {
+		_ = os.WriteFile(s.uploadedMarkerPath(dataName), []byte(strconv.FormatInt(doneAt.UnixNano(), 10)), 0o600)
 	}
 }
 
@@ -270,21 +275,29 @@ func (s *Service) recordFailure(ctx context.Context, dataName string, tf *tracke
 	})
 }
 
-func (s *Service) cleanupExpired(now time.Time, present map[string]struct{}) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Service) cleanupExpired(ctx context.Context, now time.Time, present map[string]struct{}) {
+	var expired []string
 
+	s.mu.Lock()
 	for name, tf := range s.files {
 		if _, ok := present[name]; !ok {
 			delete(s.files, name)
+			expired = append(expired, name)
 			continue
 		}
 		if s.cfg.Retention == RetentionTTL && tf.uploaded && s.cfg.RetentionTTL > 0 &&
 			now.Sub(tf.uploadedAt) >= s.cfg.RetentionTTL {
 			_ = os.Remove(filepath.Join(s.cfg.WatchDir, name+".ok"))
 			_ = os.Remove(filepath.Join(s.cfg.WatchDir, name))
+			_ = os.Remove(s.uploadedMarkerPath(name))
 			delete(s.files, name)
+			expired = append(expired, name)
 		}
+	}
+	s.mu.Unlock()
+
+	for _, name := range expired {
+		s.deleteFileState(ctx, name)
 	}
 }
 
@@ -312,12 +325,24 @@ func (s *Service) refreshPendingCounters(okNames []string) {
 	s.stats.RetryingFiles = retrying
 }
 
+func (s *Service) uploadedMarkerPath(dataName string) string {
+	return filepath.Join(s.cfg.WatchDir, "."+dataName+".uploaded")
+}
+
 func (s *Service) getOrCreateTracked(dataName string) *trackedFile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tf, ok := s.files[dataName]
 	if !ok {
 		tf = &trackedFile{}
+		if raw, err := os.ReadFile(s.uploadedMarkerPath(dataName)); err == nil {
+			tf.uploaded = true
+			if ns, perr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); perr == nil && ns > 0 {
+				tf.uploadedAt = time.Unix(0, ns)
+			} else if st, serr := os.Stat(s.uploadedMarkerPath(dataName)); serr == nil {
+				tf.uploadedAt = st.ModTime()
+			}
+		}
 		s.files[dataName] = tf
 	}
 	return tf
@@ -326,5 +351,11 @@ func (s *Service) getOrCreateTracked(dataName string) *trackedFile {
 func (s *Service) saveFileState(ctx context.Context, st FileState) {
 	if s.store != nil {
 		_ = s.store.SaveFileState(ctx, st)
+	}
+}
+
+func (s *Service) deleteFileState(ctx context.Context, dataName string) {
+	if s.store != nil {
+		_ = s.store.DeleteFileState(ctx, dataName)
 	}
 }

@@ -17,39 +17,53 @@ func main() {
 		watchDir       = flag.String("dir", "/data/xdr", "local xDR directory to watch")
 		proto          = flag.String("proto", "sftp", "upload protocol: sftp or ftp")
 		addr           = flag.String("addr", "127.0.0.1:22", "remote server address host:port")
-		user           = flag.String("user", "", "remote login username")
-		password       = flag.String("password", "", "remote login password")
-		keyPath        = flag.String("key", "", "SSH private key path (sftp)")
-		remoteDir      = flag.String("remote-dir", "/upload", "remote target directory")
-		scanInterval   = flag.Duration("scan-interval", 2*time.Second, "directory scan interval")
-		initialBackoff = flag.Duration("initial-backoff", time.Second, "initial retry backoff")
-		maxBackoff     = flag.Duration("max-backoff", 60*time.Second, "maximum retry backoff")
-		maxRetries     = flag.Int("max-retries", 0, "max retries per file (0 = unlimited)")
-		retention      = flag.String("retention", string(xdrup.RetentionDelete), "local retention: delete, keep, ttl")
-		retentionTTL   = flag.Duration("retention-ttl", 24*time.Hour, "local retention TTL when retention=ttl")
-		redisAddr      = flag.String("redis-addr", "", "Redis address host:port for status reporting")
-		redisPass      = flag.String("redis-password", "", "Redis password")
-		redisDB        = flag.Int("redis-db", 0, "Redis database index")
-		redisPrefix    = flag.String("redis-prefix", "probe:xdrup", "Redis key prefix")
-		once           = flag.Bool("once", false, "run one scan cycle and exit")
+		user             = flag.String("user", "", "remote login username")
+		password         = flag.String("password", "", "remote login password (prefer PROBE_XDR_UP_PASSWORD env)")
+		keyPath          = flag.String("key", "", "SSH private key path (sftp)")
+		knownHosts       = flag.String("known-hosts", "", "SSH known_hosts path for SFTP host key verification")
+		insecureHostKey  = flag.Bool("insecure-host-key", false, "skip SFTP host key verification (testing only)")
+		remoteDir        = flag.String("remote-dir", "/upload", "remote target directory")
+		scanInterval     = flag.Duration("scan-interval", 2*time.Second, "directory scan interval")
+		initialBackoff   = flag.Duration("initial-backoff", time.Second, "initial retry backoff")
+		maxBackoff       = flag.Duration("max-backoff", 60*time.Second, "maximum retry backoff")
+		maxRetries       = flag.Int("max-retries", 0, "max retries per file (0 = unlimited)")
+		retention        = flag.String("retention", string(xdrup.RetentionDelete), "local retention: delete, keep, ttl")
+		retentionTTL     = flag.Duration("retention-ttl", 24*time.Hour, "local retention TTL when retention=ttl")
+		redisAddr        = flag.String("redis-addr", "", "Redis address host:port for status reporting")
+		redisPass        = flag.String("redis-password", "", "Redis password (prefer PROBE_XDR_UP_REDIS_PASSWORD env)")
+		redisTLS         = flag.Bool("redis-tls", false, "enable TLS for Redis connection")
+		redisDB          = flag.Int("redis-db", 0, "Redis database index")
+		redisPrefix      = flag.String("redis-prefix", "probe:xdrup", "Redis key prefix")
+		once             = flag.Bool("once", false, "run one scan cycle and exit")
 	)
 	flag.Parse()
+
+	uploadPass := *password
+	if uploadPass == "" {
+		uploadPass = os.Getenv("PROBE_XDR_UP_PASSWORD")
+	}
+	redisPassword := *redisPass
+	if redisPassword == "" {
+		redisPassword = os.Getenv("PROBE_XDR_UP_REDIS_PASSWORD")
+	}
 
 	var uploader xdrup.Uploader
 	switch *proto {
 	case "sftp":
 		uploader = xdrup.NewSFTPUploader(xdrup.SFTPConfig{
-			Addr:           *addr,
-			User:           *user,
-			Password:       *password,
-			PrivateKeyPath: *keyPath,
-			RemoteDir:      *remoteDir,
+			Addr:                  *addr,
+			User:                  *user,
+			Password:              uploadPass,
+			PrivateKeyPath:        *keyPath,
+			RemoteDir:             *remoteDir,
+			KnownHostsPath:        *knownHosts,
+			InsecureIgnoreHostKey: *insecureHostKey,
 		})
 	case "ftp":
 		uploader = xdrup.NewFTPUploader(xdrup.FTPConfig{
 			Addr:      *addr,
 			User:      *user,
-			Password:  *password,
+			Password:  uploadPass,
 			RemoteDir: *remoteDir,
 		})
 	default:
@@ -60,7 +74,11 @@ func main() {
 
 	var store xdrup.StatusStore
 	if *redisAddr != "" {
-		store = xdrup.NewRedisStatusStore(*redisAddr, *redisPass, *redisDB, *redisPrefix)
+		rs := xdrup.NewRedisStatusStore(*redisAddr, redisPassword, *redisDB, *redisPrefix)
+		if *redisTLS {
+			rs.SetTLS(nil)
+		}
+		store = rs
 		defer func() { _ = store.Close() }()
 	}
 

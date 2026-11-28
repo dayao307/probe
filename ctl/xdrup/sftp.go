@@ -12,6 +12,7 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 // Uploader 抽象远端文件传输协议（SFTP / FTP）。
@@ -24,13 +25,16 @@ type Uploader interface {
 // SFTPConfig 定义 SFTP 上传连接参数。
 // SFTPConfig holds SFTP client connection parameters.
 type SFTPConfig struct {
-	Addr            string
-	User            string
-	Password        string
-	PrivateKeyPath  string
-	RemoteDir       string
-	DialTimeout     time.Duration
-	HostKeyCallback ssh.HostKeyCallback
+	Addr                  string
+	User                  string
+	Password              string
+	PrivateKeyPath        string
+	RemoteDir             string
+	DialTimeout           time.Duration
+	IOTimeout             time.Duration
+	KnownHostsPath        string
+	InsecureIgnoreHostKey bool
+	HostKeyCallback       ssh.HostKeyCallback
 }
 
 // SFTPUploader 基于 golang.org/x/crypto/ssh 与 pkg/sftp 实现断连重连、断点续传与原子改名。
@@ -39,6 +43,7 @@ type SFTPUploader struct {
 	cfg SFTPConfig
 
 	mu      sync.Mutex
+	rawConn net.Conn
 	sshConn *ssh.Client
 	client  *sftp.Client
 }
@@ -48,6 +53,9 @@ type SFTPUploader struct {
 func NewSFTPUploader(cfg SFTPConfig) *SFTPUploader {
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 10 * time.Second
+	}
+	if cfg.IOTimeout <= 0 {
+		cfg.IOTimeout = 30 * time.Second
 	}
 	if cfg.RemoteDir == "" {
 		cfg.RemoteDir = "."
@@ -76,7 +84,17 @@ func (u *SFTPUploader) connectLocked(ctx context.Context) error {
 	}
 	hostKeyCb := u.cfg.HostKeyCallback
 	if hostKeyCb == nil {
-		hostKeyCb = ssh.InsecureIgnoreHostKey()
+		if u.cfg.KnownHostsPath != "" {
+			var err error
+			hostKeyCb, err = knownhosts.New(u.cfg.KnownHostsPath)
+			if err != nil {
+				return fmt.Errorf("load known_hosts %s: %w", u.cfg.KnownHostsPath, err)
+			}
+		} else if u.cfg.InsecureIgnoreHostKey {
+			hostKeyCb = ssh.InsecureIgnoreHostKey()
+		} else {
+			return fmt.Errorf("sftp host key verification required: configure HostKeyCallback or KnownHostsPath")
+		}
 	}
 
 	sshCfg := &ssh.ClientConfig{
@@ -92,18 +110,24 @@ func (u *SFTPUploader) connectLocked(ctx context.Context) error {
 		return fmt.Errorf("sftp dial %s: %w", u.cfg.Addr, err)
 	}
 
+	_ = setConnDeadline(ctx, rawConn, u.cfg.DialTimeout)
+	stopCancel := context.AfterFunc(ctx, func() { _ = rawConn.SetDeadline(time.Now()) })
 	cc, chans, reqs, err := ssh.NewClientConn(rawConn, u.cfg.Addr, sshCfg)
 	if err != nil {
+		stopCancel()
 		_ = rawConn.Close()
 		return fmt.Errorf("ssh handshake %s: %w", u.cfg.Addr, err)
 	}
 	sshClient := ssh.NewClient(cc, chans, reqs)
 	sftpClient, err := sftp.NewClient(sshClient)
+	stopCancel()
 	if err != nil {
 		_ = sshClient.Close()
 		return fmt.Errorf("sftp subsystem %s: %w", u.cfg.Addr, err)
 	}
+	_ = rawConn.SetDeadline(time.Time{})
 
+	u.rawConn = rawConn
 	u.sshConn = sshClient
 	u.client = sftpClient
 	return nil
@@ -118,6 +142,7 @@ func (u *SFTPUploader) resetLocked() {
 		_ = u.sshConn.Close()
 		u.sshConn = nil
 	}
+	u.rawConn = nil
 }
 
 // Upload 将本地文件先写远端临时名（支持断点续传），校验大小后原子改名为目标文件名。
@@ -128,6 +153,15 @@ func (u *SFTPUploader) Upload(ctx context.Context, localPath, remoteName string)
 
 	if err := u.connectLocked(ctx); err != nil {
 		return err
+	}
+	if u.rawConn != nil {
+		_ = setConnDeadline(ctx, u.rawConn, u.cfg.IOTimeout)
+		raw := u.rawConn
+		stopCancel := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
+		defer func() {
+			stopCancel()
+			_ = raw.SetDeadline(time.Time{})
+		}()
 	}
 
 	localFile, err := os.Open(localPath)
@@ -203,10 +237,19 @@ func (u *SFTPUploader) Upload(ctx context.Context, localPath, remoteName string)
 	}
 
 	if err := u.client.PosixRename(tmpPath, finalPath); err != nil {
-		_ = u.client.Remove(finalPath)
 		if rerr := u.client.Rename(tmpPath, finalPath); rerr != nil {
-			u.resetLocked()
-			return fmt.Errorf("sftp rename %s -> %s: %w", tmpPath, finalPath, rerr)
+			backupPath := path.Join(u.cfg.RemoteDir, "."+remoteName+".bak")
+			_ = u.client.Remove(backupPath)
+			if berr := u.client.Rename(finalPath, backupPath); berr != nil {
+				u.resetLocked()
+				return fmt.Errorf("sftp rename %s -> %s: %w", tmpPath, finalPath, rerr)
+			}
+			if rerr2 := u.client.Rename(tmpPath, finalPath); rerr2 != nil {
+				_ = u.client.Rename(backupPath, finalPath)
+				u.resetLocked()
+				return fmt.Errorf("sftp rename %s -> %s: %w", tmpPath, finalPath, rerr2)
+			}
+			_ = u.client.Remove(backupPath)
 		}
 	}
 	return nil

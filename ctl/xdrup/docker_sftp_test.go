@@ -82,10 +82,11 @@ func TestDockerSFTPDisconnectAndResume(t *testing.T) {
 
 	now := time.Unix(1700000000, 0)
 	up := NewSFTPUploader(SFTPConfig{
-		Addr:      proxyAddr,
-		User:      "probe",
-		Password:  "pass123",
-		RemoteDir: "upload",
+		Addr:                  proxyAddr,
+		User:                  "probe",
+		Password:              "pass123",
+		RemoteDir:             "upload",
+		InsecureIgnoreHostKey: true,
 	})
 	defer func() { _ = up.Close() }()
 

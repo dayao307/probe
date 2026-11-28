@@ -21,6 +21,7 @@ type FTPConfig struct {
 	Password    string
 	RemoteDir   string
 	DialTimeout time.Duration
+	IOTimeout   time.Duration
 }
 
 // FTPUploader 实现基于标准库的被动模式 FTP 上传（支持 REST 续传与 RNFR/RNTO 原子改名）。
@@ -39,7 +40,18 @@ func NewFTPUploader(cfg FTPConfig) *FTPUploader {
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 10 * time.Second
 	}
+	if cfg.IOTimeout <= 0 {
+		cfg.IOTimeout = 30 * time.Second
+	}
 	return &FTPUploader{cfg: cfg}
+}
+
+func setConnDeadline(ctx context.Context, conn net.Conn, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	return conn.SetDeadline(deadline)
 }
 
 func (u *FTPUploader) connectLocked(ctx context.Context) error {
@@ -51,6 +63,13 @@ func (u *FTPUploader) connectLocked(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("ftp dial %s: %w", u.cfg.Addr, err)
 	}
+	_ = setConnDeadline(ctx, raw, u.cfg.DialTimeout)
+	stopCancel := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
+	defer func() {
+		stopCancel()
+		_ = raw.SetDeadline(time.Time{})
+	}()
+
 	tp := textproto.NewConn(raw)
 	if _, _, err := tp.ReadResponse(220); err != nil {
 		_ = tp.Close()
@@ -60,13 +79,16 @@ func (u *FTPUploader) connectLocked(ctx context.Context) error {
 	if user == "" {
 		user = "anonymous"
 	}
-	if err := ftpCmd(tp, 331, "USER %s", user); err != nil {
+	userCode, err := ftpCmdOneOf(tp, []int{230, 331}, "USER %s", user)
+	if err != nil {
 		_ = tp.Close()
 		return fmt.Errorf("ftp user: %w", err)
 	}
-	if err := ftpCmd(tp, 230, "PASS %s", u.cfg.Password); err != nil {
-		_ = tp.Close()
-		return fmt.Errorf("ftp pass: %w", err)
+	if userCode == 331 {
+		if err := ftpCmd(tp, 230, "PASS %s", u.cfg.Password); err != nil {
+			_ = tp.Close()
+			return fmt.Errorf("ftp pass: %w", err)
+		}
 	}
 	if err := ftpCmd(tp, 200, "TYPE I"); err != nil {
 		_ = tp.Close()
@@ -102,6 +124,15 @@ func (u *FTPUploader) Upload(ctx context.Context, localPath, remoteName string) 
 
 	if err := u.connectLocked(ctx); err != nil {
 		return err
+	}
+	if u.raw != nil {
+		_ = setConnDeadline(ctx, u.raw, u.cfg.IOTimeout)
+		ctrl := u.raw
+		stopCtrl := context.AfterFunc(ctx, func() { _ = ctrl.SetDeadline(time.Now()) })
+		defer func() {
+			stopCtrl()
+			_ = ctrl.SetDeadline(time.Time{})
+		}()
 	}
 
 	localFile, err := os.Open(localPath)
@@ -142,6 +173,9 @@ func (u *FTPUploader) Upload(ctx context.Context, localPath, remoteName string) 
 		u.resetLocked()
 		return fmt.Errorf("ftp data dial %s: %w", dataAddr, err)
 	}
+	_ = setConnDeadline(ctx, dataConn, u.cfg.IOTimeout)
+	stopData := context.AfterFunc(ctx, func() { _ = dataConn.SetDeadline(time.Now()) })
+	defer stopData()
 
 	id, err := u.conn.Cmd("STOR %s", tmpName)
 	if err != nil {
@@ -168,9 +202,10 @@ func (u *FTPUploader) Upload(ctx context.Context, localPath, remoteName string) 
 		return closeErr
 	}
 
-	if _, _, err := u.conn.ReadResponse(226); err != nil {
+	code, msg, err = u.conn.ReadResponse(2)
+	if err != nil || (code != 226 && code != 250) {
 		u.resetLocked()
-		return fmt.Errorf("ftp transfer complete %s: %w", remoteName, err)
+		return fmt.Errorf("ftp transfer complete %s (%d %s): %w", remoteName, code, msg, err)
 	}
 
 	if err := ftpCmd(u.conn, 350, "RNFR %s", tmpName); err != nil {
@@ -235,7 +270,10 @@ func (u *FTPUploader) enterPassiveLocked() (string, error) {
 	if err1 != nil || err2 != nil {
 		return "", fmt.Errorf("invalid pasv port: %q", msg)
 	}
-	host := strings.Join(parts[:4], ".")
+	host, _, err := net.SplitHostPort(u.cfg.Addr)
+	if err != nil {
+		return "", fmt.Errorf("invalid ftp control addr %q: %w", u.cfg.Addr, err)
+	}
 	return net.JoinHostPort(host, strconv.Itoa(p1*256+p2)), nil
 }
 
@@ -248,4 +286,23 @@ func ftpCmd(tp *textproto.Conn, expect int, format string, args ...any) error {
 	_, _, err = tp.ReadResponse(expect)
 	tp.EndResponse(id)
 	return err
+}
+
+func ftpCmdOneOf(tp *textproto.Conn, allowed []int, format string, args ...any) (int, error) {
+	id, err := tp.Cmd(format, args...)
+	if err != nil {
+		return 0, err
+	}
+	tp.StartResponse(id)
+	code, msg, err := tp.ReadResponse(0)
+	tp.EndResponse(id)
+	if err != nil {
+		return code, err
+	}
+	for _, want := range allowed {
+		if code == want {
+			return code, nil
+		}
+	}
+	return code, fmt.Errorf("unexpected ftp code %d: %s", code, msg)
 }

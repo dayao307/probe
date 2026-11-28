@@ -560,10 +560,11 @@ func TestSFTPUploadDisconnectAndResume(t *testing.T) {
 
 	now := time.Unix(1700000000, 0)
 	up := NewSFTPUploader(SFTPConfig{
-		Addr:      proxyAddr,
-		User:      "probe",
-		Password:  "pass123",
-		RemoteDir: remoteDir,
+		Addr:                  proxyAddr,
+		User:                  "probe",
+		Password:              "pass123",
+		RemoteDir:             remoteDir,
+		InsecureIgnoreHostKey: true,
 	})
 	defer func() { _ = up.Close() }()
 

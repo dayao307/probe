@@ -3,6 +3,7 @@ package xdrup
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"time"
 )
+
+const maxRESPBulkBytes = 1 << 20 // 1 MiB cap on Redis bulk replies
 
 // UploadStats 表示上传服务汇总指标，写入 Redis 供监控展示。
 // UploadStats holds aggregate upload counters persisted to Redis for monitoring.
@@ -44,22 +47,34 @@ type FileState struct {
 type StatusStore interface {
 	SaveSummary(ctx context.Context, stats UploadStats) error
 	SaveFileState(ctx context.Context, state FileState) error
+	DeleteFileState(ctx context.Context, fileName string) error
 	Close() error
 }
 
-// RedisStatusStore 使用标准 RESP2 协议将状态写入 Redis（零外部依赖）。
-// RedisStatusStore writes upload status to Redis via standard RESP2 over TCP.
+// RedisStatusStore 使用标准 RESP2 协议将状态写入 Redis（零外部依赖，支持可选 TLS）。
+// RedisStatusStore writes upload status to Redis via standard RESP2 over TCP/TLS.
 type RedisStatusStore struct {
 	addr      string
 	password  string
 	db        int
 	keyPrefix string
 	timeout   time.Duration
+	useTLS    bool
+	tlsConfig *tls.Config
 
 	mu   sync.Mutex
 	conn net.Conn
 	r    *bufio.Reader
 	w    *bufio.Writer
+}
+
+// SetTLS 启用 Redis TLS 加密连接（cfg 为 nil 时使用系统默认证书校验）。
+// SetTLS enables TLS for Redis connections (uses default system verification when cfg is nil).
+func (s *RedisStatusStore) SetTLS(cfg *tls.Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.useTLS = true
+	s.tlsConfig = cfg
 }
 
 // NewRedisStatusStore 创建 Redis 状态存储客户端。
@@ -106,6 +121,13 @@ func (s *RedisStatusStore) SaveFileState(ctx context.Context, state FileState) e
 	return s.exec(ctx, "HSET", key, state.File, string(payload))
 }
 
+// DeleteFileState 从 <prefix>:files 哈希键移除已清理文件的状态，避免 Redis 历史无限增长。
+// DeleteFileState removes a cleaned-up file's entry from the <prefix>:files Redis hash.
+func (s *RedisStatusStore) DeleteFileState(ctx context.Context, fileName string) error {
+	key := s.keyPrefix + ":files"
+	return s.exec(ctx, "HDEL", key, fileName)
+}
+
 // Close 关闭底层 TCP 连接。
 // Close closes the underlying Redis TCP connection.
 func (s *RedisStatusStore) Close() error {
@@ -140,7 +162,23 @@ func (s *RedisStatusStore) ensureConnected(ctx context.Context) error {
 		return nil
 	}
 	dialer := &net.Dialer{Timeout: s.timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", s.addr)
+	var conn net.Conn
+	var err error
+	if s.useTLS {
+		tlsCfg := s.tlsConfig
+		if tlsCfg == nil {
+			host, _, splitErr := net.SplitHostPort(s.addr)
+			if splitErr == nil {
+				tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
+			} else {
+				tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12}
+			}
+		}
+		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", s.addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", s.addr)
+	}
 	if err != nil {
 		return fmt.Errorf("redis dial %s: %w", s.addr, err)
 	}
@@ -215,6 +253,9 @@ func readRESPReply(r *bufio.Reader) error {
 		}
 		if n < 0 {
 			return nil
+		}
+		if n > maxRESPBulkBytes {
+			return fmt.Errorf("redis bulk reply too large: %d > %d", n, maxRESPBulkBytes)
 		}
 		buf := make([]byte, n+2)
 		_, err = io.ReadFull(r, buf)

@@ -32,7 +32,7 @@
   容器并串联故障注入代理验证传输中断后的断连重连与断点续传；当环境无 Docker（如鲲鹏
   实机）时自动跳过 Docker 用例，同时由 `TestSFTPUploadDisconnectAndResume`（进程内真实
   SSH+SFTP 服务端 + 断连代理）在全平台强制验证。
-- 主机指纹校验可通过 `SFTPConfig.HostKeyCallback` 注入；CLI 默认暂不校验证书/known_hosts，
+- 主机指纹校验默认强制开启，可通过 `SFTPConfig.HostKeyCallback` 或 `-known-hosts` 指定 `known_hosts`（仅测试环境可使用 `-insecure-host-key`）；密码优先通过环境变量 `PROBE_XDR_UP_PASSWORD` / `PROBE_XDR_UP_REDIS_PASSWORD` 传入，Redis 支持 `-redis-tls`。
   生产接入可按需补充 known_hosts 参数。
 
 ## 第三方依赖
