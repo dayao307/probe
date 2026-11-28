@@ -160,8 +160,15 @@ static bool regress(struct rte_mempool *pool, pcap_t *capture, struct traffic_st
     traffic_stats_tick(worker, 120U);
     for (uint64_t start = 0U; ok && start < 120U; start += 60U) {
         ok = traffic_stats_collect(&worker, 1U, start, &result) &&
-             traffic_stats_write(stdout, &result);
+             traffic_stats_write(stdout, &result, TRAFFIC_TOPN_DEFAULT);
     }
+    struct traffic_sketch_result *sketch = traffic_sketch_result_create(1U);
+    ok = ok && sketch != NULL;
+    for (uint64_t start = 0U; ok && start < 120U; start += 60U) {
+        ok = traffic_stats_sketch_collect(&worker, 1U, start, sketch) &&
+             traffic_stats_sketch_write(stdout, sketch, 0U);
+    }
+    traffic_sketch_result_destroy(sketch);
     if (pipelined) {
         dp_pipeline_free(&pipeline);
     }
@@ -186,7 +193,7 @@ int main(int argc, char **argv)
     }
     struct rte_mempool *pool = rte_pktmbuf_pool_create(
         "traffic_fixture", 127U, 0U, PKT_META_PRIV_SIZE, RTE_MBUF_DEFAULT_BUF_SIZE, SOCKET_ID_ANY);
-    struct traffic_stats_worker *w = traffic_stats_create(SOCKET_ID_ANY, 0U, 1U, 0U);
+    struct traffic_stats_worker *w = traffic_stats_create(SOCKET_ID_ANY, 0U, 1U, 0U, 60U);
     pcap_t *capture = pcap_open_offline(argv[1], error);
     bool ok = false;
     if (pool != NULL && w != NULL && capture != NULL && pcap_datalink(capture) == DLT_EN10MB) {

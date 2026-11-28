@@ -1,4 +1,5 @@
 #include <inttypes.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "traffic_stats_internal.h"
@@ -67,14 +68,15 @@ bool traffic_stats_collect(struct traffic_stats_worker *const workers[], size_t 
         workers[0] == NULL || start < workers[0]->origin_unix_s || start % 60U != 0U) {
         return false;
     }
-    uint64_t index = (start - workers[0]->origin_unix_s) / 60U;
+    const struct traffic_stats_worker *first = workers[0];
+    uint64_t index = (start - first->origin_unix_s) / 60U;
     for (size_t i = 0; i < count; ++i) {
         const struct traffic_stats_worker *w = workers[i];
 
-        if (w == NULL || w->origin_unix_s != workers[0]->origin_unix_s ||
-            w->origin_tsc != workers[0]->origin_tsc ||
-            w->minute_cycles != workers[0]->minute_cycles ||
-            atomic_load_explicit(&w->watermark, memory_order_acquire) <= index) {
+        if (w == NULL || w->origin_unix_s != first->origin_unix_s ||
+            w->minute_ring.origin_tsc != first->minute_ring.origin_tsc ||
+            w->minute_ring.cycles != first->minute_ring.cycles ||
+            atomic_load_explicit(&w->minute_ring.watermark, memory_order_acquire) <= index) {
             return false;
         }
         for (size_t j = 0; j < i; ++j) {
@@ -83,18 +85,40 @@ bool traffic_stats_collect(struct traffic_stats_worker *const workers[], size_t 
             }
         }
     }
+    const struct traffic_topn **topn = calloc(count, sizeof(*topn));
+    struct traffic_minute **ready = calloc(count, sizeof(*ready));
+    struct traffic_slot **slots = calloc(count, sizeof(*slots));
+    size_t n = 0U;
+    bool ok = topn != NULL && ready != NULL && slots != NULL;
+
     memset(out, 0, sizeof(*out));
     out->start_unix_s = start;
-    for (size_t i = 0; i < count; ++i) {
-        struct traffic_slot *slot = &workers[i]->slots[index % TRAFFIC_STATS_SLOTS];
+    for (size_t i = 0; ok && i < count; ++i) {
+        size_t at = index % TRAFFIC_STATS_SLOTS;
+        struct traffic_slot *slot = &workers[i]->minute_ring.slots[at];
 
         if (atomic_load_explicit(&slot->tag, memory_order_acquire) == index + 1U) {
-            merge(out, &slot->minute);
-            memset(&slot->minute, 0, sizeof(slot->minute));
-            atomic_store_explicit(&slot->tag, 0U, memory_order_release);
+            slots[n] = slot;
+            ready[n++] = &workers[i]->minutes[at];
         }
     }
-    return true;
+    for (size_t kind = 0; ok && kind < TRAFFIC_TOPN_KINDS; ++kind) {
+        for (size_t i = 0; i < n; ++i) {
+            topn[i] = &ready[i]->topn[kind];
+        }
+        ok = traffic_topn_merge(&out->topn[kind], topn, n);
+    }
+    if (ok) {
+        for (size_t i = 0; i < n; ++i) {
+            merge(out, ready[i]);
+            memset(ready[i], 0, sizeof(*ready[i]));
+            atomic_store_explicit(&slots[i]->tag, 0U, memory_order_release);
+        }
+    }
+    free(topn);
+    free(ready);
+    free(slots);
+    return ok;
 }
 
 static void write_volume(FILE *f, struct traffic_volume v)
@@ -158,12 +182,12 @@ static void write_latency(FILE *f, struct traffic_latency metric)
                   metric.count, metric.sum_us, metric.max_us);
 }
 
-bool traffic_stats_write(FILE *f, const struct traffic_minute *m)
+bool traffic_stats_write(FILE *f, const struct traffic_minute *m, uint32_t topn)
 {
-    if (f == NULL || m == NULL) {
+    if (f == NULL || m == NULL || topn == 0U || topn > TRAFFIC_TOPN_CAPACITY) {
         return false;
     }
-    (void)fprintf(f, "{\"version\":1,\"start_unix_s\":%" PRIu64 ",\"duration_s\":60,\"total\":",
+    (void)fprintf(f, "{\"version\":2,\"start_unix_s\":%" PRIu64 ",\"duration_s\":60,\"total\":",
                   m->start_unix_s);
     write_volume(f, m->total);
     (void)fputs(",\"ports\":", f);
@@ -197,6 +221,8 @@ bool traffic_stats_write(FILE *f, const struct traffic_minute *m)
     write_counts(f, m->http_status, RTE_DIM(m->http_status), 100U);
     (void)fputs("},\"dns\":{\"latency\":", f);
     write_latency(f, m->dns);
-    (void)fprintf(f, ",\"failures\":%" PRIu64 "}}\n", m->dns_failures);
+    (void)fprintf(f, ",\"failures\":%" PRIu64 "}", m->dns_failures);
+    traffic_write_topn(f, m, topn);
+    (void)fputs("}\n", f);
     return ferror(f) == 0;
 }
