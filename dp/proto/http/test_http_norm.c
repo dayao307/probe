@@ -157,10 +157,11 @@ static void on_emit(void *arg, const struct http_txn_view *t)
         return;
     }
     const struct http_str *p = &t->field[HTTP_F_URI_PATH];
-    if (p->length != 0U) {
-        memcpy(cap.uri_path[i], p->data, p->length);
+    const uint32_t un = p->length < 511U ? p->length : 511U;
+    if (un != 0U) {
+        memcpy(cap.uri_path[i], p->data, un);
     }
-    cap.uri_path[i][p->length] = '\0';
+    cap.uri_path[i][un] = '\0';
     cap.uri_path_trunc[i] = p->truncated;
     cap.uri_flags[i] = t->uri_flags;
     cap.file_count[i] = t->file_count;
@@ -515,6 +516,66 @@ static void test_file_ids_encode(void **state)
     assert_true(found);
 }
 
+static void test_review_regressions(void **state)
+{
+    (void)state;
+    setup_parser(4U, 0U);
+    feed(PKT_DIR_C2S, "GET /a\xff HTTP/1.1\r\n\r\n");
+    const int r = find_buf(HTTP_BUF_URI_RAW, PKT_DIR_C2S);
+    assert_true(r >= 0);
+    assert_int_equal(cap.buf[r].len, 3);
+    assert_memory_equal(cap.buf[r].data, "/a\xff", 3); /* 原始字节，不替换为 '?' */
+    feed(PKT_DIR_S2C, "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; "
+                      "filename*=ISO-8859-1''caf%E9.txt\r\nContent-Length: 6\r\n\r\nabcd");
+    feed(PKT_DIR_S2C, "ef"); /* 首片恰好用完 4 字节预算 */
+    assert_int_equal(cap.body_bytes[PKT_DIR_S2C], 4);
+    assert_int_equal(cap.body_trunc, 1);
+    feed(PKT_DIR_C2S, "GET /b HTTP/1.1\r\n\r\n");
+    feed(PKT_DIR_S2C, "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; "
+                      "filename*=koi8-r''%C1; filename=fb.txt\r\nContent-Length: 1\r\n\r\nx");
+    feed(PKT_DIR_C2S, "GET /br HTTP/1.1\r\n\r\n");
+    feed(PKT_DIR_S2C, "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 2\r\n\r\nzz");
+    char head[128];
+    snprintf(head, sizeof(head),
+             "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: 12\r\n\r\n");
+    feed(PKT_DIR_C2S, "GET /z HTTP/1.1\r\n\r\n");
+    feed(PKT_DIR_S2C, head);
+    (void)http_session_parse(&session, z, 12U, PKT_DIR_S2C, 1U); /* 压缩流被 HTTP 帧截断 */
+    http_session_end(&session);
+    assert_int_equal(cap.begin_count, 3); /* br 消息体不建文件 */
+    assert_int_equal(cap.nfile, 3);
+    assert_string_equal(cap.file[0].filename, "caf\xc3\xa9.txt");
+    assert_int_equal(cap.file[0].flags, 0);
+    assert_string_equal(cap.file[1].filename, "fb.txt");
+    assert_true((cap.file[2].flags & HTTP_FILE_F_TRUNCATED) != 0U);
+    assert_true((cap.file[2].flags & HTTP_FILE_F_DECODED) != 0U);
+    assert_int_equal(cap.txns, 4);
+    assert_int_equal(cap.file_count[2], 0);
+    http_worker_fini(&worker);
+}
+
+static void test_long_uri_pipeline(void **state)
+{
+    (void)state;
+    setup_parser(0U, 0U);
+    static char req[2200];
+    memset(req, 0, sizeof(req));
+    memcpy(req, "GET /", 5U);
+    memset(req + 5, 'a', 1900U);
+    strcat(req, " HTTP/1.1\r\n\r\n");
+    for (int i = 0; i < 4; i++) {
+        feed(PKT_DIR_C2S, req); /* 4 × 1.9 KiB：路径与原始 URI 共用字段区，不提前淘汰 */
+    }
+    assert_int_equal(worker.stats.txn_evicted, 0);
+    for (int i = 0; i < 4; i++) {
+        feed(PKT_DIR_S2C, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    }
+    http_session_end(&session);
+    assert_int_equal(cap.txns, 4);
+    assert_int_equal(strlen(cap.uri_path[3]), 511U); /* 捕获区上限 */
+    http_worker_fini(&worker);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -526,6 +587,8 @@ int main(void)
         cmocka_unit_test(test_file_hook),
         cmocka_unit_test(test_file_gzip_and_resync),
         cmocka_unit_test(test_file_ids_encode),
+        cmocka_unit_test(test_review_regressions),
+        cmocka_unit_test(test_long_uri_pipeline),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

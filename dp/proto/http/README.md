@@ -68,7 +68,7 @@
   去掉路径前缀）、归一化 `uri_path`、host），返回非 0 文件 ID 表示接收；随后 `HTTP_FILE_DATA`
   （解压后数据、`offset` 单调，缺口处跳跃）与一次 `HTTP_FILE_END`（`size` 与
   `HTTP_FILE_F_DECODED/GAP/LIMIT/TRUNCATED/ERROR`）。文件 ID 写入事务（每事务最多
-  `HTTP_FILE_IDS_MAX`=2，请求/响应各一）并输出 `http_file_ids`。没有解压槽位的压缩体不建文件。
+  `HTTP_FILE_IDS_MAX`=2，请求/响应各一）并输出 `http_file_ids`。没有解压槽位或编码不支持（br/zstd/多层）的消息体不建文件；压缩流在 HTTP 帧结束时仍未到流结尾，END 带 `TRUNCATED`。`filename*` 只接受 UTF-8 与 ISO-8859-1，其他字符集退回 `filename`。`http.uri.raw` 为原始字节，xDR 的 `http_uri` 输出时才整理为合法 UTF-8；归一化结果与原始 URI 相同时两字段共用字段区。
 - **缺口**：定长体或 chunk 数据内的缺口直接跳过（事务记 `gap`，停止解码）；其他位置的缺口
   放弃当前消息并进入重新同步，只接受已知方法或 `HTTP/1.` 开头的行，最多扫描 64 KiB，
   失败后放弃本方向（`resync_fail`）。
@@ -126,7 +126,7 @@ Zlib 许可证是宽松许可，但不在 `DEPENDENCIES.yaml` 的白名单里（
 - `test-proto-http`（cmocka，14 组）：keep-alive、逐字节切分、gzip/x-gzip/zlib/裸 deflate（含 chunked）、
   解压炸弹（16 MiB 零）、事务表淘汰与会话冲刷、HEAD/100/304/CONNECT 隧道、缺口跳过与重新同步、
   截断与 Basic/Digest 用户名、走私类异常、接口适配与事件编码、孤立响应与读到关闭。
-- `test-proto-http-norm`（cmocka，8 组）：24 个 URI 用例（单/多层 `%xx`、`%2e`/`%2e%2e`/`%252e%252e`、
+- `test-proto-http-norm`（cmocka，10 组）：24 个 URI 用例（单/多层 `%xx`、`%2e`/`%2e%2e`/`%252e%252e`、
   大小写十六进制、重复 `/`、`.`/`..`、越根、编码斜杠与反斜杠、过长 UTF-8、`%u`、全角、`%00`、非法与截断
   `%`、UTF-8 与非法 UTF-8、absolute-form、轮数上限）、容量截断与 2 KiB `/..` 线性、解析器 `http_uri_path`
   截断、检测缓冲区内容/标志/快照生命周期/描述表、头部与消息体上限、文件钩子（文件名、filename*、
@@ -147,7 +147,7 @@ Zlib 许可证是宽松许可，但不在 `DEPENDENCIES.yaml` 的白名单里（
   在接入阶段框架后产生，本模块只提供 `http_session_end`。
 - 解析阶段（dp_stage）装配依赖 T30 注册表，当前以库形式提供。
 - 路径归一化不做大小写折叠（大小写敏感的服务器上折叠会产生误报）；`;` 路径参数原样保留。
-- 检测缓冲区快照只覆盖最近一次头部（每方向一份），消息体只走推送接口。
+- 检测缓冲区快照只覆盖最近一次头部（每方向一份），同一次 parse 内后续消息的起始行会作废前一份快照；完整的逐消息缓冲区以推送接口为准，消息体只走推送接口。
 
 ## 下一步
 
