@@ -204,13 +204,13 @@ bool traffic_topn_merge(struct traffic_topn *out, const struct traffic_topn *con
 {
     size_t cap = count * TRAFFIC_TOPN_CAPACITY;
     uint32_t mask = pow2_at_least((uint64_t)cap * 2U) - 1U;
-    struct merge_entry *entries = cap == 0U ? NULL : calloc(cap, sizeof(*entries));
+    struct merge_entry *entries = calloc(cap + 1U, sizeof(*entries));
     uint32_t *index = calloc((size_t)mask + 1U, sizeof(*index));
     uint64_t mins = 0U;
     size_t used = 0U;
 
     memset(out, 0, sizeof(*out));
-    if ((cap != 0U && entries == NULL) || index == NULL) {
+    if (entries == NULL || index == NULL) {
         free(entries);
         free(index);
         return false;
@@ -229,6 +229,9 @@ bool traffic_topn_merge(struct traffic_topn *out, const struct traffic_topn *con
 
             for (uint32_t n = 0; n <= mask; ++n, at = (at + 1U) & mask) {
                 if (index[at] == 0U) {
+                    if (used >= cap) {
+                        break;
+                    }
                     e = &entries[used++];
                     e->key = *key;
                     index[at] = (uint32_t)used;
