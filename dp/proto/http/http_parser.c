@@ -902,9 +902,21 @@ static void enter_resync(struct http_session *s, struct http_dir *d)
     d->line_trunc = 0U;
 }
 
+/* 正在解析的响应属于已淘汰事务（被跳过）时，放弃该响应也要把它从 resp_skip 中扣除。 */
+static bool retire_skipped(struct http_session *s, const struct http_dir *d)
+{
+    if (d->role != ROLE_RESP || d->ident != 0U || d->state == ST_START || d->state == ST_RESYNC ||
+        s->resp_skip == 0U) {
+        return false;
+    }
+    s->resp_skip--;
+    return true;
+}
+
 static void parse_error(struct http_session *s, struct http_dir *d)
 {
     s->worker->stats.parse_errors++;
+    (void)retire_skipped(s, d);
     struct http_txn_slot *t = dir_txn(s, d);
     if (t != NULL) {
         t->flags |= TXN_F_REQ_DONE;
@@ -1318,7 +1330,9 @@ void http_session_gap(struct http_session *session, uint8_t direction, uint32_t 
     }
     /* 无法跨越缺口：放弃当前消息，标记事务并重新同步。 */
     struct http_txn_slot *t = dir_txn(session, d);
-    if (t != NULL && d->state != ST_START) {
+    if (retire_skipped(session, d)) {
+        /* 放弃的是已淘汰事务的响应，其余事务不受影响。 */
+    } else if (t != NULL && d->state != ST_START) {
         t->flags |= TXN_F_GAP | TXN_F_REQ_DONE;
         if (d->role == ROLE_RESP) {
             txn_pop(session, HTTP_TXN_GAP, true);
