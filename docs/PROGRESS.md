@@ -69,6 +69,7 @@
 - **完成内容**：新增 `dp/app` 的 nDPI 6.0 动态封装；每会话最多提交前八个载荷包，分类完成或退出时释放状态，结果写入 flow 和当前包；预分配有界内存并对容量不足降级计数。加入 cmocka、RTC/pipeline3 PCAP 回归、libFuzzer 和微基准，数据见 [T30 测试与调优报告](reports/T30-part1-ndpi.md)。
 - **未完成事项**：自研域名/SNI/IP 前缀特征库、RCU 热更新及自定义应用留给第 2 部分；生产主链及最终话单接线待接口评审；鲲鹏原生 `tools/ci_local.sh` 待在设备执行。
 - **验证**：x86 `tools/ci_local.sh` 26 通过、5 跳过、0 失败；aarch64 交叉编译及 qemu-user 下 T30 单测、RTC/pipeline3 PCAP 验证通过，不替代鲲鹏原生门禁。
+- **鲲鹏门禁修复**：T28 话单文件 sink 先在局部缓冲区格式化路径，检查长度后再复制到 sink，避免 openEuler GCC 12.3.1 的 `-Wrestrict` 编译失败；文件命名和边界不变。
 - **接口变更申请**：[T30 应用识别阶段接入](interface-change/T30-应用识别阶段接入.md)，需要在最终话单读取和会话回收前收尾识别；未修改冻结的 `dp/include/`、`schema/`。
 - **下一步**：本分片合入后继续 **T30 第 2 部分**（`feature/T30-part2`）；提示词位于 `docs/AI开发提示词.md`「T30 应用识别」→「续接提示词（第 2 个会话）」。
 
