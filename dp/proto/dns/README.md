@@ -8,6 +8,7 @@
 - 请求用 ID、方向、操作码、首个问题的类型/类别/完整展开名配对；仅 DNS ASCII 大小写不敏感。话单保留请求的大小写。省略问题的响应只有在 ID/方向/操作码唯一时配对；其它未匹配响应只计数。重传保留首次时间，不重开超时窗口。超时默认 3 秒，从完整请求可见时开始；响应时延也在完整消息边界计算。每流 8 个待应答事务，满时输出最旧事务（`incomplete`）并计数；关闭 FLUSH 未过期事务，已过期输出 `timeout` / `dns_unanswered`。TCP 缺口未过期事务为 `gap`。事务序号从 1 开始、不回绕。
 - 默认最多输出 32 个应答和 32 个 IP（分别计数）；域名文本 253 B、单项 RDATA 文本 1024 B，均可配。截断不改变配对键。A/AAAA、CNAME、NS、PTR、MX、SOA、TXT/SPF、HINFO、AFSDB、RT、KX、SRV、DNAME、NAPTR、CAA、URI、SVCB/HTTPS、DS/CDS、DNSKEY/CDNSKEY、RRSIG、SSHFP、TLSA/SMIMEA 解析为文本；OPT 校验选项边界并合并扩展 RCODE；未专门解释的 RR 保留 RFC 3597 风格十六进制数据。SVCB 参数及 DNSSEC 二进制部分用十六进制保留，不验证签名。只输出 Answer 区，Authority 和 Additional 用于边界校验及 EDNS，不加入 `dns_answers`。
 - `dns_parser_lookup` 注册 T11 的 `parse/reset`，模块内补齐 `probe/session_init/gap/session_free/buffers`。通过 T11 `detect_buf` 暴露 `dns.query`；按 T12 将 `dns_answers` 编作字符串列表，每项为包含 `type/data/ttl` 的 JSON 文本。调用方以预分配缓冲区编码 `DP_EVENT_XDR` 和提交到 T25 输出队列；`ts_ns` 由装配层从包时间转换，T28 补充通用标识和输出序号。输出拒绝计入 `output_dropped`。
+- 鲲鹏 920 的 openEuler GCC 12.3.1 将已有的 T28 `dp/xdr/file_sink.c` 同对象路径格式化报为 `-Werror=restrict`，阻塞 T32 全仓门禁。兼容修复先在独立栈缓冲区格式化，再按已校验的长度复制；文件命名、查重、切分和压缩流程不变。
 
 ## 需求对照与限制
 
