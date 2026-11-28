@@ -71,7 +71,7 @@
   - chunked（含扩展与 trailer）、CL/TE 判定（RFC 9112 §6.3，走私类异常计数）、HEAD/1xx/204/304/CONNECT/101 处理；每会话 8 个事务表，满时最旧事务提前输出并计数；会话结束冲刷 `incomplete`/`gap`；缺口跳过或重新同步。
   - gzip/x-gzip/deflate（zlib 封装与裸 deflate）流式解压：zlib-ng 原生 API（缺失时退回系统 zlib），每 Worker 16 个预分配槽位、zalloc 走固定内存区，限制每消息输出（默认 8 MiB）与解压比（默认 100）。
   - 事务编码为 `DP_EVENT_XDR` TLV（`http_txn_encode`），经 T25 `dp_output_serialize` 输出 JSON；消息体回调作为文件还原钩子基础。
-  - 测试：cmocka 12 组、PCAP 回归 11 个样本（新增 6 个构造样本 + `tests/pcap/gen/make_http.py`，字段准确率 100%）、`fuzz-http`（已接入 `tools/ci_local.sh`）、`bench-proto-http` 微基准。
+  - 测试：cmocka 12 组、PCAP 回归 12 个样本（含 T30 新增样本；新增 6 个构造样本 + `tests/pcap/gen/make_http.py`，字段准确率 100%）、`fuzz-http`（已接入 `tools/ci_local.sh`）、`bench-proto-http` 微基准。
 - **未完成事项**：URL 多重解码与路径归一化（`http_uri_path`）、`http.*` 检测缓冲区、文件还原钩子接入、fuzz 1 小时长跑（第 2 部分）；解析阶段装配依赖 T30 注册表。zlib-ng/zlib 为 Zlib 许可证，不在 `DEPENDENCIES.yaml` 白名单内，待评审确认后登记。
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md)（probe/session_init/gap/session_free/buffers/session_size、注册表与事件出口）；模块内以 `http_parser_ops` 过渡，未修改 `dp/include/`、`schema/`。
 - **下一步**：**T31 第 2 部分**（`feature/T31-part2`），提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「续接提示词（第 2 个会话）」。

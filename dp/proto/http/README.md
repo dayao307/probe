@@ -94,7 +94,7 @@ Zlib 许可证是宽松许可，但不在 `DEPENDENCIES.yaml` 的白名单里（
 - `test-proto-http`（cmocka，12 组）：keep-alive、逐字节切分、gzip/x-gzip/zlib/裸 deflate（含 chunked）、
   解压炸弹（16 MiB 零）、事务表淘汰与会话冲刷、HEAD/100/304/CONNECT 隧道、缺口跳过与重新同步、
   截断与 Basic/Digest 用户名、走私类异常、接口适配与事件编码、孤立响应与读到关闭。
-- `proto-http-pcap`：`tests/pcap/protocols/http-1x/` 全部 11 个样本（5 个 T13 样本 + 6 个 T31 构造样本，
+- `proto-http-pcap`：`tests/pcap/protocols/http-1x/` 全部 12 个样本（5 个 T13 样本、1 个 T30 样本、6 个 T31 构造样本，
   生成脚本 `tests/pcap/gen/make_http.py`），期望在 `tests/pcap/expected/protocols/http-1x/app/`，
   逐字段比较，要求准确率 ≥ 99%（当前 100%）。
 - `fuzz-http`：`tools/ci_local.sh` 冒烟 1000 次；本地 120 秒 313 万次无崩溃。1 小时长跑与语料扩充在第 2 部分完成。
