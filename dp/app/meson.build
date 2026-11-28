@@ -14,7 +14,7 @@ if not cross_configure_only
     dependencies: [dpdk_dep, ndpi_dep],
   )
   app_ndpi_unit = executable('test-app-ndpi', 'test_app_ndpi.c',
-    dependencies: [app_ndpi_dep, cmocka_dep])
+    dependencies: [app_ndpi_dep, cmocka_dep, decode_dep])
   test('app-ndpi-unit', app_ndpi_unit, timeout: 180)
 
   app_ndpi_pcap = executable('app-ndpi-pcap', 'app_pcap.c',

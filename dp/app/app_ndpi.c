@@ -5,8 +5,10 @@
 #include <sys/types.h>
 
 #include <ndpi_api.h>
+#include <rte_ip.h>
 #include <rte_malloc.h>
 
+#include "../decode/decode.h"
 #include "flow.h"
 #include "pkt_meta.h"
 
@@ -211,6 +213,39 @@ static bool readable_mbuf(const struct rte_mbuf *mbuf)
     return segment == NULL && length == mbuf->pkt_len;
 }
 
+static uint32_t ipv6_first_fragment(const struct rte_mbuf *mbuf, uint32_t l3, uint32_t size,
+                                    uint8_t protocol)
+{
+    uint32_t offset = 40U;
+    for (uint8_t i = 0U; i < DP_DECODE_MAX_IPV6_EXT && size - offset >= 8U; i++) {
+        if (protocol != 0U && protocol != 43U && protocol != 44U && protocol != 51U &&
+            protocol != 60U) {
+            break;
+        }
+        uint8_t header[8];
+        const uint8_t *ext = rte_pktmbuf_read(mbuf, l3 + offset, sizeof(header), header);
+        if (ext == NULL) {
+            break;
+        }
+        if (protocol == 44U) {
+            return ext[2] == 0U && ext[3] == 1U ? offset : 0U;
+        }
+        uint32_t length = protocol == 51U ? (ext[1] + 2U) * 4U : (ext[1] + 1U) * 8U;
+        if (length > size - offset) {
+            break;
+        }
+        offset += length;
+        protocol = ext[0];
+    }
+    return 0U;
+}
+
+static void write_be16(uint8_t *field, uint16_t value)
+{
+    field[0] = (uint8_t)(value >> 8);
+    field[1] = (uint8_t)value;
+}
+
 static const uint8_t *read_ip(struct app_ndpi_worker *worker, const struct rte_mbuf *mbuf,
                               const struct pkt_meta *meta, uint16_t *length)
 {
@@ -228,20 +263,56 @@ static const uint8_t *read_ip(struct app_ndpi_worker *worker, const struct rte_m
     }
     uint32_t size =
         v4 ? ((uint32_t)ip[2] << 8) | ip[3] : minimum + (((uint32_t)ip[4] << 8) | ip[5]);
+    uint32_t available = mbuf->pkt_len - l3;
+    uint32_t ihl = v4 ? (ip[0] & 0x0fU) * 4U : minimum;
+    if (size < ihl || size > available || ihl < minimum || ihl > meta->payload_offset - l3) {
+        return NULL;
+    }
+    /* T21 重组保留首片头并清除元数据分片标志。 / T21 keeps the first header and clears the metadata
+     * flag. */
+    bool can_be_reassembled = mbuf->nb_segs > 1U && size < available;
+    uint32_t ipv6_fragment = 0U;
+    bool reassembled = false;
     if (v4) {
-        uint32_t ihl = (ip[0] & 0x0fU) * 4U;
-        if (ihl < minimum || ihl > meta->payload_offset - l3 || (ip[6] & 0x3fU) != 0U ||
-            ip[7] != 0U) {
+        if ((ip[6] & 0x1fU) != 0U || ip[7] != 0U) {
             return NULL;
         }
+        reassembled = (ip[6] & 0x20U) != 0U;
+        if (reassembled && !can_be_reassembled) {
+            return NULL;
+        }
+    } else if (can_be_reassembled) {
+        ipv6_fragment = ipv6_first_fragment(mbuf, l3, size, ip[6]);
+        reassembled = ipv6_fragment != 0U;
+    }
+    if (reassembled) {
+        size = available;
     }
     uint32_t relative_payload = meta->payload_offset - l3;
-    if (size > UINT16_MAX || size > mbuf->pkt_len - l3 || relative_payload > size ||
+    if (size > UINT16_MAX || relative_payload > size ||
         meta->payload_length > size - relative_payload) {
         return NULL;
     }
     *length = (uint16_t)size;
-    return rte_pktmbuf_read(mbuf, l3, size, worker->scratch);
+    ip = rte_pktmbuf_read(mbuf, l3, size, worker->scratch);
+    if (ip == NULL || !reassembled) {
+        return ip;
+    }
+    uint8_t *normalized = worker->scratch;
+    if (ip != normalized) {
+        memcpy(normalized, ip, size);
+    }
+    if (v4) {
+        write_be16(normalized + 2U, *length);
+        normalized[6] &= (uint8_t)~0x20U;
+        write_be16(normalized + 10U, 0U);
+        uint16_t checksum = (uint16_t)~rte_raw_cksum(normalized, ihl);
+        memcpy(normalized + 10U, &checksum, sizeof(checksum));
+    } else {
+        write_be16(normalized + 4U, (uint16_t)(size - minimum));
+        normalized[ipv6_fragment + 3U] &= (uint8_t)~1U;
+    }
+    return normalized;
 }
 
 static uint64_t packet_time_ms(const struct app_ndpi_worker *worker, uint64_t tsc)

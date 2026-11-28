@@ -129,6 +129,71 @@ static void flow_capacity_and_close(void **state)
     assert_true(app_ndpi_worker_destroy(other));
 }
 
+static void reassembled_ipv4_ipv6(void **state)
+{
+    (void)state;
+    static const uint8_t request[] = "GET /probe HTTP/1.1\r\nHost: example.test\r\n\r\n";
+    struct app_ndpi_worker *worker = app_ndpi_worker_create(1U, 1000000U, SOCKET_ID_ANY);
+    assert_non_null(worker);
+    for (unsigned int version = 4U; version <= 6U; version += 2U) {
+        const bool v4 = version == 4U;
+        const uint16_t l3 = 14U;
+        const uint16_t l4 = l3 + (v4 ? 20U : 56U);
+        const uint16_t first_end = l4 + 24U;
+        uint8_t first[94] = {0};
+        first[12] = v4 ? 0x08U : 0x86U;
+        first[13] = v4 ? 0U : 0xddU;
+        first[l3] = v4 ? 0x45U : 0x60U;
+        if (v4) {
+            first[l3 + 3U] = 44U;
+            first[l3 + 6U] = 0x20U;
+            first[l3 + 8U] = 64U;
+            first[l3 + 9U] = 6U;
+        } else {
+            first[l3 + 5U] = 40U;
+            first[l3 + 7U] = 64U;
+            first[l3 + 40U] = 44U;
+            first[l3 + 48U] = 6U;
+            first[l3 + 51U] = 1U;
+        }
+        first[l4] = 0xcfU;
+        first[l4 + 1U] = 0x99U;
+        first[l4 + 2U] = 0x20U;
+        first[l4 + 3U] = 0xfbU;
+        first[l4 + 12U] = 0x50U;
+        first[l4 + 13U] = 0x18U;
+        memcpy(first + l4 + 20U, request, 4U);
+        struct decode_test_packet packet = {0};
+        struct rte_mbuf tail;
+        struct dp_flow flow = {0};
+        decode_test_mbuf(&packet.mbuf, first, first_end);
+        assert_int_equal(dp_decode_packet(&packet.mbuf, &packet.meta, NULL), DP_DECODE_OK);
+        assert_true((packet.meta.flags & PKT_META_F_FRAGMENT) != 0U);
+        packet.meta.flow = &flow;
+        const uint64_t submitted = app_ndpi_worker_stats(worker)->submitted;
+        process_one(worker, &packet);
+        assert_int_equal(app_ndpi_worker_stats(worker)->submitted, submitted);
+
+        decode_test_mbuf(&tail, request + 4U, sizeof(request) - 5U);
+        packet.mbuf.nb_segs = 2U;
+        packet.mbuf.next = &tail;
+        packet.mbuf.pkt_len += tail.data_len;
+        const struct dp_decode_resume resume = {.l3_offset = l3, .end = packet.mbuf.pkt_len};
+        assert_int_equal(dp_decode_packet_detail(&packet.mbuf, &packet.meta, NULL, &resume),
+                         DP_DECODE_OK);
+        assert_false((packet.meta.flags & PKT_META_F_FRAGMENT) != 0U);
+        assert_int_equal(packet.meta.payload_length, sizeof(request) - 1U);
+        process_one(worker, &packet);
+        assert_int_equal(app_ndpi_worker_stats(worker)->submitted, submitted + 1U);
+        assert_int_equal(app_ndpi_worker_stats(worker)->invalid, 0U);
+        assert_int_equal(first[l3 + (v4 ? 3U : 5U)], v4 ? 44U : 40U);
+        assert_int_equal(first[l3 + (v4 ? 6U : 51U)], v4 ? 0x20U : 1U);
+        assert_true(app_ndpi_flow_close(worker, &flow));
+        assert_int_equal(flow.cl2.app_id, NDPI_PROTOCOL_HTTP);
+    }
+    assert_true(app_ndpi_worker_destroy(worker));
+}
+
 static void bounded_allocator(void **state)
 {
     (void)state;
@@ -175,6 +240,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(packet_limit_and_bounds),
         cmocka_unit_test(flow_capacity_and_close),
+        cmocka_unit_test(reassembled_ipv4_ipv6),
         cmocka_unit_test(bounded_allocator),
     };
     int result = cmocka_run_group_tests(tests, NULL, NULL);
