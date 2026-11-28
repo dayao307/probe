@@ -11,31 +11,44 @@
 #define TRAFFIC_MAX_SEGS 64U
 #define TRAFFIC_MAX_VLANS 8U
 
-bool traffic_stats_init(struct traffic_stats_worker *w, uint64_t origin_tsc, uint64_t hz,
-                        uint64_t origin_unix_s)
+static void ring_init(struct traffic_ring *ring, uint64_t origin_tsc, uint64_t cycles)
 {
-    if (w == NULL || hz == 0U || hz > UINT64_MAX / 60U || origin_unix_s % 60U != 0U) {
+    ring->active = -1;
+    ring->closed_before = 0U;
+    ring->origin_tsc = origin_tsc;
+    ring->cycles = cycles;
+    atomic_init(&ring->watermark, 0U);
+    for (size_t i = 0; i < TRAFFIC_STATS_SLOTS; ++i) {
+        atomic_init(&ring->slots[i].tag, 0U);
+        ring->slots[i].open = false;
+        ring->slots[i].index = 0U;
+    }
+}
+
+bool traffic_stats_init(struct traffic_stats_worker *w, uint64_t origin_tsc, uint64_t hz,
+                        uint64_t origin_unix_s, uint32_t sketch_s)
+{
+    if (w == NULL || hz == 0U || hz > UINT64_MAX / 60U || origin_unix_s % 60U != 0U ||
+        sketch_s == 0U || 60U % sketch_s != 0U) {
         return false;
     }
     memset(w, 0, sizeof(*w));
-    w->origin_tsc = origin_tsc;
-    w->minute_cycles = hz * 60U;
+    ring_init(&w->minute_ring, origin_tsc, hz * 60U);
+    ring_init(&w->sketch_ring, origin_tsc, hz * sketch_s);
     w->origin_unix_s = origin_unix_s;
-    atomic_init(&w->watermark, 0U);
-    for (size_t i = 0; i < TRAFFIC_STATS_SLOTS; ++i) {
-        atomic_init(&w->slots[i].tag, 0U);
-    }
+    w->sketch_s = sketch_s;
     dp_stats_init(&w->health);
+    dp_stats_init(&w->sketch_health);
     return true;
 }
 
 struct traffic_stats_worker *traffic_stats_create(int socket, uint64_t origin_tsc, uint64_t hz,
-                                                  uint64_t origin_unix_s)
+                                                  uint64_t origin_unix_s, uint32_t sketch_s)
 {
     struct traffic_stats_worker *w =
         rte_zmalloc_socket("traffic_stats", sizeof(*w), RTE_CACHE_LINE_SIZE, socket);
 
-    if (w != NULL && !traffic_stats_init(w, origin_tsc, hz, origin_unix_s)) {
+    if (w != NULL && !traffic_stats_init(w, origin_tsc, hz, origin_unix_s, sketch_s)) {
         rte_free(w);
         return NULL;
     }
@@ -49,28 +62,69 @@ const struct dp_stats *traffic_stats_health(const struct traffic_stats_worker *w
     return w == NULL ? NULL : &w->health;
 }
 
-void traffic_stats_tick(struct traffic_stats_worker *w, uint64_t now)
+const struct dp_stats *traffic_stats_sketch_health(const struct traffic_stats_worker *w)
 {
-    if (w == NULL || now < w->origin_tsc) {
+    return w == NULL ? NULL : &w->sketch_health;
+}
+
+void traffic_ring_tick(struct traffic_ring *ring, uint64_t now)
+{
+    if (now < ring->origin_tsc) {
         return;
     }
-    uint64_t index = (now - w->origin_tsc) / w->minute_cycles;
-    if (index <= w->closed_before) {
+    uint64_t index = (now - ring->origin_tsc) / ring->cycles;
+    if (index <= ring->closed_before) {
         return;
     }
-    for (size_t i = 0; i < TRAFFIC_STATS_SLOTS; ++i) {
-        struct traffic_slot *slot = &w->slots[i];
+    for (int32_t i = 0; i < (int32_t)TRAFFIC_STATS_SLOTS; ++i) {
+        struct traffic_slot *slot = &ring->slots[i];
 
         if (slot->open && slot->index < index) {
-            if (w->active == slot) {
-                w->active = NULL;
+            if (ring->active == i) {
+                ring->active = -1;
             }
             slot->open = false;
             atomic_store_explicit(&slot->tag, slot->index + 1U, memory_order_release);
         }
     }
-    w->closed_before = index;
-    atomic_store_explicit(&w->watermark, index, memory_order_release);
+    ring->closed_before = index;
+    atomic_store_explicit(&ring->watermark, index, memory_order_release);
+}
+
+void traffic_stats_tick(struct traffic_stats_worker *w, uint64_t now)
+{
+    if (w != NULL) {
+        traffic_ring_tick(&w->minute_ring, now);
+        traffic_ring_tick(&w->sketch_ring, now);
+    }
+}
+
+int traffic_ring_window(struct traffic_ring *ring, uint64_t now, struct dp_stats *health)
+{
+    if (now < ring->origin_tsc) {
+        dp_stats_add(health, DP_STAT_DROPS, 1U);
+        return -1;
+    }
+    uint64_t index = (now - ring->origin_tsc) / ring->cycles;
+    if (index < ring->closed_before) {
+        dp_stats_add(health, DP_STAT_DROPS, 1U);
+        return -1;
+    }
+    if (ring->active < 0 || ring->slots[ring->active].index != index) {
+        int32_t at = (int32_t)(index % TRAFFIC_STATS_SLOTS);
+        struct traffic_slot *slot = &ring->slots[at];
+
+        if ((slot->open && slot->index != index) ||
+            (!slot->open && atomic_load_explicit(&slot->tag, memory_order_acquire) != 0U)) {
+            dp_stats_add(health, DP_STAT_DROPS, 1U);
+            dp_stats_add(health, DP_STAT_RING_FULL, 1U);
+            return -1;
+        }
+        slot->index = index;
+        slot->open = true;
+        ring->active = at;
+    }
+    return ring->active;
 }
 
 static struct traffic_minute *window(struct traffic_stats_worker *w, uint64_t now)
@@ -78,29 +132,14 @@ static struct traffic_minute *window(struct traffic_stats_worker *w, uint64_t no
     if (w == NULL) {
         return NULL;
     }
-    if (now < w->origin_tsc) {
-        dp_stats_add(&w->health, DP_STAT_DROPS, 1U);
-        return NULL;
-    }
-    uint64_t index = (now - w->origin_tsc) / w->minute_cycles;
-    if (index < w->closed_before) {
-        dp_stats_add(&w->health, DP_STAT_DROPS, 1U);
-        return NULL;
-    }
-    if (w->active == NULL || w->active->index != index) {
-        struct traffic_slot *slot = &w->slots[index % TRAFFIC_STATS_SLOTS];
+    int at = traffic_ring_window(&w->minute_ring, now, &w->health);
+    return at < 0 ? NULL : &w->minutes[at];
+}
 
-        if ((slot->open && slot->index != index) ||
-            (!slot->open && atomic_load_explicit(&slot->tag, memory_order_acquire) != 0U)) {
-            dp_stats_add(&w->health, DP_STAT_DROPS, 1U);
-            dp_stats_add(&w->health, DP_STAT_RING_FULL, 1U);
-            return NULL;
-        }
-        slot->index = index;
-        slot->open = true;
-        w->active = slot;
-    }
-    return &w->active->minute;
+static struct traffic_sketch *sketch_window(struct traffic_stats_worker *w, uint64_t now)
+{
+    int at = traffic_ring_window(&w->sketch_ring, now, &w->sketch_health);
+    return at < 0 ? NULL : &w->sketches[at];
 }
 
 static bool read_bytes(const struct rte_mbuf *mbuf, uint32_t offset, uint8_t *dst, uint32_t len)
@@ -167,6 +206,45 @@ static void distribute(struct traffic_minute *m, uint16_t port, uint32_t l2, uin
     traffic_key_add(&m->app, app, value);
 }
 
+static bool has_ports(uint8_t proto) { return proto == 6U || proto == 17U || proto == 132U; }
+
+static const void *address(const struct pkt_flow_key *key, bool dst)
+{
+    if (key->ip_version == 4U) {
+        return dst ? (const void *)&key->address.ipv4.dst : (const void *)&key->address.ipv4.src;
+    }
+    return dst ? (const void *)key->address.ipv6.dst : (const void *)key->address.ipv6.src;
+}
+
+/* TopN 与摘要更新；flags 为 -1 表示非 TCP 或缺失。 / TopN and sketch update; -1 = no flags. */
+static void summarize(struct traffic_stats_worker *w, struct traffic_minute *m,
+                      const struct pkt_meta *meta, uint32_t bytes, int flags)
+{
+    const struct pkt_flow_key *key = &meta->key;
+    struct traffic_topn_key src, dst, port;
+    uint16_t l4 = meta->offsets.inner_l3 != 0U ? meta->offsets.inner_l4 : meta->offsets.outer_l4;
+    bool ports = has_ports(key->l4_proto) && l4 != 0U;
+
+    if (key->ip_version != 4U && key->ip_version != 6U) {
+        return;
+    }
+    traffic_key_ip(&src, key->ip_version, address(key, false));
+    traffic_key_ip(&dst, key->ip_version, address(key, true));
+    traffic_topn_add(&m->topn[TRAFFIC_TOPN_SRC_IP], &src, bytes, 1U);
+    traffic_topn_add(&m->topn[TRAFFIC_TOPN_DST_IP], &dst, bytes, 1U);
+    if (ports) {
+        traffic_key_port(&port, key->l4_proto, key->src_port);
+        traffic_topn_add(&m->topn[TRAFFIC_TOPN_SRC_PORT], &port, bytes, 1U);
+        traffic_key_port(&port, key->l4_proto, key->dst_port);
+        traffic_topn_add(&m->topn[TRAFFIC_TOPN_DST_PORT], &port, bytes, 1U);
+    }
+    struct traffic_sketch *s = sketch_window(w, meta->timestamp_tsc);
+    if (s != NULL) {
+        traffic_sketch_packet(s, &src, &dst, ports ? &port : NULL, bytes,
+                              flags < 0 ? 0U : (uint8_t)flags);
+    }
+}
+
 static void packet(struct traffic_stats_worker *w, const struct rte_mbuf *mbuf)
 {
     if (mbuf == NULL || mbuf->priv_size < PKT_META_PRIV_SIZE) {
@@ -182,6 +260,7 @@ static void packet(struct traffic_stats_worker *w, const struct rte_mbuf *mbuf)
                meta->key.l4_proto, meta->app_proto_id,
                (struct traffic_volume){.packets = 1U, .bytes = mbuf->pkt_len});
     size_t bin = length_bin(mbuf->pkt_len);
+    int tcp = -1;
     m->lengths[bin] = traffic_add(m->lengths[bin], 1U);
     if ((meta->key.ip_version == 4U || meta->key.ip_version == 6U) && meta->key.l4_proto == 6U) {
         uint32_t off =
@@ -191,10 +270,12 @@ static void packet(struct traffic_stats_worker *w, const struct rte_mbuf *mbuf)
         if (off != 0U && off <= mbuf->pkt_len && mbuf->pkt_len - off >= 20U &&
             read_bytes(mbuf, off + 13U, &flags, 1U)) {
             m->tcp_flags[flags] = traffic_add(m->tcp_flags[flags], 1U);
+            tcp = flags;
         } else {
             m->missing_tcp_flags = traffic_add(m->missing_tcp_flags, 1U);
         }
     }
+    summarize(w, m, meta, mbuf->pkt_len, tcp);
 }
 
 static int stage_init(struct dp_stage_ctx *ctx)
@@ -236,6 +317,65 @@ static void latency(struct traffic_latency *metric, uint64_t us)
     metric->max_us = RTE_MAX(metric->max_us, us);
 }
 
+static void session_summary(struct traffic_stats_worker *w, struct traffic_minute *m, uint64_t now,
+                            const struct flow_session_record *r)
+{
+    const struct pkt_flow_key *key = &r->key;
+    struct traffic_topn_key k;
+    uint8_t n = key->ip_version == 4U ? 4U : 16U;
+
+    if (key->ip_version != 4U && key->ip_version != 6U) {
+        return;
+    }
+    k.data[0] = key->ip_version;
+    k.data[1] = key->l4_proto;
+    memcpy(&k.data[2], &key->src_port, 2U);
+    memcpy(&k.data[4], &key->dst_port, 2U);
+    memcpy(&k.data[6], address(key, false), n);
+    memcpy(&k.data[6U + n], address(key, true), n);
+    k.len = (uint8_t)(6U + 2U * n);
+    k.truncated = 0U;
+    k.hash = traffic_hash(k.data, k.len);
+    traffic_topn_add(&m->topn[TRAFFIC_TOPN_SESSION], &k, traffic_add(r->bytes[0], r->bytes[1]),
+                     traffic_add(r->pkts[0], r->pkts[1]));
+    if (key->l4_proto == 6U &&
+        (r->tcp_state == FLOW_TCP_SYN_ONLY || r->tcp_state == FLOW_TCP_HALF_OPEN)) {
+        struct traffic_sketch *s = sketch_window(w, now);
+        if (s != NULL) {
+            traffic_key_ip(&k, key->ip_version, address(key, false));
+            traffic_sketch_failure(s, &k);
+        }
+    }
+}
+
+bool traffic_stats_domain(struct traffic_stats_worker *w, uint64_t now, const char *name,
+                          size_t len)
+{
+    struct traffic_topn_key k = {0};
+    uint8_t lower[255];
+
+    if (name == NULL || len == 0U || len > 255U || memchr(name, 0, len) != NULL) {
+        return false;
+    }
+    if (name[len - 1U] == '.' && --len == 0U) {
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        uint8_t c = (uint8_t)name[i];
+        lower[i] = c >= 'A' && c <= 'Z' ? (uint8_t)(c + 32U) : c;
+    }
+    struct traffic_minute *m = window(w, now);
+    if (m == NULL) {
+        return false;
+    }
+    k.len = (uint8_t)RTE_MIN(len, (size_t)TRAFFIC_TOPN_KEY_MAX);
+    k.truncated = len > TRAFFIC_TOPN_KEY_MAX;
+    memcpy(k.data, lower, k.len);
+    k.hash = traffic_hash(lower, len);
+    traffic_topn_add(&m->topn[TRAFFIC_TOPN_DOMAIN], &k, 1U, 0U);
+    return true;
+}
+
 void traffic_stats_session(struct traffic_stats_worker *w, uint64_t now, uint32_t l2,
                            const struct flow_session_record *r)
 {
@@ -248,6 +388,7 @@ void traffic_stats_session(struct traffic_stats_worker *w, uint64_t now, uint32_
     }
     distribute(m, r->ingress_port, RTE_MIN(l2, TRAFFIC_STATS_UNKNOWN_L2), r->key.ip_version,
                r->key.l4_proto, r->app_id, (struct traffic_volume){.sessions = 1U});
+    session_summary(w, m, now, r);
     if (r->key.l4_proto != 6U) {
         return;
     }
