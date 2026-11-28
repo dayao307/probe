@@ -1422,8 +1422,10 @@ static void file_begin(struct http_session *s, uint8_t dirn, struct http_txn_slo
     const bool undecoded =
         d->encoding == HTTP_ENC_UNSUPPORTED ||
         ((d->encoding == HTTP_ENC_GZIP || d->encoding == HTTP_ENC_DEFLATE) && d->slot < 0);
-    uint16_t flags = undecoded ? HTTP_FILE_F_UNDECODED : 0U;
-    flags |= d->slot >= 0 ? HTTP_FILE_F_DECODED : 0U;
+    if (undecoded) {
+        return; /* 无法得到明文的消息体不建文件，避免空文件 ID 混入话单 */
+    }
+    uint16_t flags = d->slot >= 0 ? HTTP_FILE_F_DECODED : 0U;
     if (d->body_mode == BODY_LENGTH) {
         flags |= HTTP_FILE_F_HAS_LENGTH;
         ev.content_length = d->remaining;
