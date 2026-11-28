@@ -1495,4 +1495,4 @@ samples:
   license: 项目自有
   sha256: caca86de700589c376dad16206da2318b0a8a104d66ac17d161d6bb8abd2a1f2
   size_bytes: 527
-  expected_points: TCP 无载荷包不计入、非标准端口双向载荷分类、识别后释放状态、RTC/pipeline3 一致性
+  expected_points: TCP 握手不占载荷额度、非标准端口双向载荷分类、识别后释放状态、RTC/pipeline3 一致性

@@ -194,6 +194,93 @@ static void reassembled_ipv4_ipv6(void **state)
     assert_true(app_ndpi_worker_destroy(worker));
 }
 
+static void send_tcp(struct app_ndpi_worker *worker, struct dp_flow *flow, bool reverse,
+                     uint8_t flags, uint32_t seq, uint32_t ack, const uint8_t *payload,
+                     uint16_t length)
+{
+    uint8_t ip[40U + 1537U] = {0};
+    assert_true(length <= sizeof(ip) - 40U);
+    const uint16_t total = 40U + length;
+    ip[0] = 0x45U;
+    ip[2] = (uint8_t)(total >> 8U);
+    ip[3] = (uint8_t)total;
+    ip[8] = 64U;
+    ip[9] = 6U;
+    ip[12] = 192U;
+    ip[15] = reverse ? 2U : 1U;
+    ip[16] = 192U;
+    ip[19] = reverse ? 1U : 2U;
+    ip[20] = reverse ? 0xeaU : 0xcfU;
+    ip[21] = reverse ? 0x60U : 0x99U;
+    ip[22] = reverse ? 0xcfU : 0xeaU;
+    ip[23] = reverse ? 0x99U : 0x60U;
+    const uint32_t numbers[] = {rte_cpu_to_be_32(seq), rte_cpu_to_be_32(ack)};
+    memcpy(ip + 24U, numbers, sizeof(numbers));
+    ip[32] = 0x50U;
+    ip[33] = flags;
+    if (length != 0U) {
+        memcpy(ip + 40U, payload, length);
+    }
+    struct decode_test_packet packet = {0};
+    decode_test_mbuf(&packet.mbuf, ip, total);
+    packet.meta = (struct pkt_meta){
+        .flow = flow,
+        .key = {.ip_version = 4U, .l4_proto = 6U},
+        .offsets = {.outer_l4 = 20U},
+        .direction = reverse ? PKT_DIR_S2C : PKT_DIR_C2S,
+        .payload_offset = 40U,
+        .payload_length = length,
+    };
+    process_one(worker, &packet);
+}
+
+static void tcp_handshake(struct app_ndpi_worker *worker, struct dp_flow *flow)
+{
+    send_tcp(worker, flow, false, 0x02U, 100U, 0U, NULL, 0U);
+    send_tcp(worker, flow, false, 0x02U, 100U, 0U, NULL, 0U);
+    send_tcp(worker, flow, true, 0x12U, 200U, 101U, NULL, 0U);
+    send_tcp(worker, flow, false, 0x10U, 101U, 201U, NULL, 0U);
+    send_tcp(worker, flow, false, 0x10U, 101U, 201U, NULL, 0U);
+}
+
+static void tcp_handshake_context(void **state)
+{
+    (void)state;
+    struct app_ndpi_worker *worker = app_ndpi_worker_create(1U, 1000000U, SOCKET_ID_ANY);
+    assert_non_null(worker);
+    struct dp_flow midstream = {0}, complete = {0}, budget = {0};
+    const struct app_ndpi_stats *stats = app_ndpi_worker_stats(worker);
+    const uint8_t client[1537] = {3U};
+    const uint8_t server[] = {3U, 1U};
+    send_tcp(worker, &midstream, false, 0x10U, 101U, 201U, NULL, 0U);
+    assert_int_equal(stats->submitted, 0U);
+    assert_int_equal(stats->active, 0U);
+    send_tcp(worker, &midstream, false, 0x18U, 101U, 201U, client, sizeof(client));
+    send_tcp(worker, &midstream, true, 0x18U, 201U, 1638U, server, sizeof(server));
+    assert_true(app_ndpi_flow_close(worker, &midstream));
+    assert_int_not_equal(midstream.cl2.app_id, NDPI_PROTOCOL_RTMP);
+
+    tcp_handshake(worker, &complete);
+    assert_int_equal(stats->submitted, 5U);
+    send_tcp(worker, &complete, false, 0x18U, 101U, 201U, client, sizeof(client));
+    send_tcp(worker, &complete, true, 0x18U, 201U, 1638U, server, sizeof(server));
+    assert_true(app_ndpi_flow_close(worker, &complete));
+    assert_int_equal(complete.cl2.app_id, NDPI_PROTOCOL_RTMP);
+
+    tcp_handshake(worker, &budget);
+    assert_int_equal(stats->submitted, 10U);
+    const uint8_t unknown[] = {0xffU, 0x81U, 0xbbU};
+    for (unsigned i = 0U; i < APP_NDPI_PACKET_LIMIT; i++) {
+        assert_int_equal(app_ndpi_flow_status(&budget), APP_NDPI_INSPECTING);
+        send_tcp(worker, &budget, false, 0x18U, 101U + i * sizeof(unknown), 201U, unknown,
+                 sizeof(unknown));
+    }
+    assert_int_equal(stats->budget_exhausted, 1U);
+    assert_int_equal(stats->active, 0U);
+    assert_int_equal(stats->submitted, 10U + APP_NDPI_PACKET_LIMIT);
+    assert_true(app_ndpi_worker_destroy(worker));
+}
+
 static void bounded_allocator(void **state)
 {
     (void)state;
@@ -238,9 +325,8 @@ int main(void)
         return 1;
     }
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(packet_limit_and_bounds),
-        cmocka_unit_test(flow_capacity_and_close),
-        cmocka_unit_test(reassembled_ipv4_ipv6),
+        cmocka_unit_test(packet_limit_and_bounds), cmocka_unit_test(flow_capacity_and_close),
+        cmocka_unit_test(reassembled_ipv4_ipv6),   cmocka_unit_test(tcp_handshake_context),
         cmocka_unit_test(bounded_allocator),
     };
     int result = cmocka_run_group_tests(tests, NULL, NULL);

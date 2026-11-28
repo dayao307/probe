@@ -7,6 +7,7 @@
 #include <ndpi_api.h>
 #include <rte_ip.h>
 #include <rte_malloc.h>
+#include <rte_tcp.h>
 
 #include "../decode/decode.h"
 #include "flow.h"
@@ -24,6 +25,7 @@ struct app_slot {
     struct dp_flow *flow;
     uint32_t next;
     uint8_t packets;
+    uint8_t handshake_packets;
     struct ndpi_flow_struct dpi;
 } __rte_cache_aligned;
 
@@ -143,6 +145,7 @@ static struct app_slot *take_slot(struct app_ndpi_worker *worker, struct dp_flow
     worker->free_slot = slot->next;
     slot->flow = flow;
     slot->packets = 0U;
+    slot->handshake_packets = 0U;
     memset(&slot->dpi, 0, sizeof(slot->dpi));
     flow->cl2.recognition_state = APP_SLOT_BASE + index;
     worker->stats.active++;
@@ -322,6 +325,28 @@ static uint64_t packet_time_ms(const struct app_ndpi_worker *worker, uint64_t ts
     return sec <= (UINT64_MAX - ms) / 1000U ? sec * 1000U + ms : UINT64_MAX;
 }
 
+static bool tcp_handshake_packet(const struct pkt_meta *meta, const uint8_t *ip, uint16_t length,
+                                 uint8_t index)
+{
+    const uint8_t flags[] = {RTE_TCP_SYN_FLAG, RTE_TCP_SYN_FLAG | RTE_TCP_ACK_FLAG,
+                             RTE_TCP_ACK_FLAG};
+    const uint32_t l3 =
+        meta->offsets.inner_l3 != 0U ? meta->offsets.inner_l3 : meta->offsets.outer_l3;
+    const uint32_t l4 =
+        meta->offsets.inner_l3 != 0U ? meta->offsets.inner_l4 : meta->offsets.outer_l4;
+    const uint32_t minimum = meta->key.ip_version == 4U ? 20U : 40U;
+    if (index >= RTE_DIM(flags) || l4 < l3 + minimum || l4 - l3 > length ||
+        length - (l4 - l3) < sizeof(struct rte_tcp_hdr)) {
+        return false;
+    }
+    const uint8_t *tcp = ip + (l4 - l3);
+    const uint32_t header_length = (tcp[12] >> 4) * 4U;
+    const uint8_t control =
+        RTE_TCP_SYN_FLAG | RTE_TCP_ACK_FLAG | RTE_TCP_FIN_FLAG | RTE_TCP_RST_FLAG;
+    return header_length >= sizeof(struct rte_tcp_hdr) &&
+           l4 + header_length == meta->payload_offset && (tcp[13] & control) == flags[index];
+}
+
 static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf)
 {
     struct pkt_meta *meta = pkt_meta_from_mbuf(mbuf);
@@ -331,8 +356,15 @@ static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf
     }
     meta->app_proto_id = (uint16_t)flow->cl2.app_id;
     enum app_ndpi_status status = app_ndpi_flow_status(flow);
-    if ((status != APP_NDPI_NEW && status != APP_NDPI_INSPECTING) || meta->payload_length == 0U ||
+    const bool has_payload = meta->payload_length != 0U;
+    if ((status != APP_NDPI_NEW && status != APP_NDPI_INSPECTING) ||
+        (!has_payload && meta->key.l4_proto != IPPROTO_TCP) ||
         (meta->flags & (PKT_META_F_FRAGMENT | PKT_META_F_TRUNCATED)) != 0U) {
+        return;
+    }
+    struct app_slot *slot = status == APP_NDPI_INSPECTING ? find_slot(worker, flow) : NULL;
+    if ((status == APP_NDPI_INSPECTING && slot == NULL) ||
+        (!has_payload && slot != NULL && (slot->packets != 0U || slot->handshake_packets >= 3U))) {
         return;
     }
     uint16_t length;
@@ -341,8 +373,13 @@ static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf
         worker->stats.invalid++;
         return;
     }
-    struct app_slot *slot =
-        status == APP_NDPI_NEW ? take_slot(worker, flow) : find_slot(worker, flow);
+    if (!has_payload &&
+        !tcp_handshake_packet(meta, ip, length, slot != NULL ? slot->handshake_packets : 0U)) {
+        return;
+    }
+    if (slot == NULL) {
+        slot = take_slot(worker, flow);
+    }
     if (slot == NULL) {
         return;
     }
@@ -357,9 +394,13 @@ static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf
         ndpi_detection_process_packet(worker->module, &slot->dpi, ip, length,
                                       packet_time_ms(worker, meta->timestamp_tsc), &input);
     worker->stats.submitted++;
-    slot->packets++;
+    if (has_payload) {
+        slot->packets++;
+    } else {
+        slot->handshake_packets++;
+    }
     bool done = result.state == NDPI_STATE_CLASSIFIED || result.state == NDPI_STATE_MONITORING;
-    if (!done && !worker->pool.exhausted && slot->packets == APP_NDPI_PACKET_LIMIT) {
+    if (has_payload && !done && !worker->pool.exhausted && slot->packets == APP_NDPI_PACKET_LIMIT) {
         worker->stats.budget_exhausted++;
         result = ndpi_detection_giveup(worker->module, &slot->dpi);
         done = true;
