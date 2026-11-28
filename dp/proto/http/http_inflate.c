@@ -144,7 +144,7 @@ enum http_inflate_rc http_inflate_feed(struct http_worker *worker, int slot, con
         s->initialized = 1U;
     }
     const struct http_config *cfg = &worker->config;
-    s->strm.next_in = data;
+    s->strm.next_in = (void *)(uintptr_t)data;
     s->strm.avail_in = length;
     /* 每次调用最多产生 max_output 字节，循环次数有界。 */
     const uint32_t max_iter = cfg->max_output / HTTP_INFLATE_CHUNK + 4U;
