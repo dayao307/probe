@@ -7,8 +7,8 @@
 
 #include <cmocka.h>
 
-#include "g5sbi.h"
-#include "g5sbi_h2.h"
+#include "g5sbi_util.h"
+#include "g5sbi_h2_util.h"
 
 static const char create_roam_out_json[] =
     "{\"supi\":\"imsi-460001234567890\","
@@ -29,7 +29,13 @@ static const char create_roam_out_json[] =
     "\"hSmfUri\":\"https://h-smf.example/nsmf-pdusession/v1\","
     "\"n1SmMsg\":\"deadbeef\"}";
 
-static void test_parse_create_roam_out(void **state)
+/**
+ * 函数名称：test_g5sbi_util_parse_create_roam_out
+ * 函数功能：验证漫出 Create SM Context 字段提取。
+ * 参数说明：
+ *   [输入/输出] state：cmocka 状态。
+ */
+static void test_g5sbi_util_parse_create_roam_out(void **state)
 {
     (void)state;
     struct g5sbi_config config;
@@ -37,11 +43,11 @@ static void test_parse_create_roam_out(void **state)
     struct g5sbi_user_table table;
     struct g5sbi_user_node *node;
 
-    g5sbi_config_init(&config, "46000");
-    assert_int_equal(g5sbi_parse_json(G5SBI_IF_N16, G5SBI_MSG_REQUEST, "POST",
-                                      "/nsmf-pdusession/v1/sm-contexts",
-                                      (const uint8_t *)create_roam_out_json,
-                                      strlen(create_roam_out_json), &config, &signal),
+    g5sbi_util_config_init(&config, "46000");
+    assert_int_equal(g5sbi_util_parse_json(G5SBI_IF_N16, G5SBI_MSG_REQUEST, "POST",
+                                           "/nsmf-pdusession/v1/sm-contexts",
+                                           (const uint8_t *)create_roam_out_json,
+                                           strlen(create_roam_out_json), &config, &signal),
                      0);
     assert_int_equal(signal.procedure, G5SBI_PROC_CREATE_SM_CONTEXT);
     assert_int_equal(signal.roaming, G5SBI_ROAMING_OUT);
@@ -59,17 +65,23 @@ static void test_parse_create_roam_out(void **state)
     assert_int_equal(signal.pdu_session_id, 10);
     assert_int_equal(signal.n1_sm_msg_len, 8);
 
-    g5sbi_user_table_init(&table);
-    node = g5sbi_user_table_upsert(&table, &signal, 1000U);
+    g5sbi_util_user_table_init(&table);
+    node = g5sbi_util_user_table_upsert(&table, &signal, 1000U);
     assert_non_null(node);
     assert_int_equal(table.count, 1);
     assert_true(signal.user_node_id != 0U);
     assert_int_equal(node->procedure_seen[G5SBI_PROC_CREATE_SM_CONTEXT], 1);
     assert_string_equal(node->supi, signal.supi);
-    assert_ptr_equal(g5sbi_user_table_find(&table, signal.supi), node);
+    assert_ptr_equal(g5sbi_util_user_table_find(&table, signal.supi), node);
 }
 
-static void test_parse_create_roam_in(void **state)
+/**
+ * 函数名称：test_g5sbi_util_parse_create_roam_in
+ * 函数功能：验证漫入 Create SM Context 字段提取。
+ * 参数说明：
+ *   [输入/输出] state：cmocka 状态。
+ */
+static void test_g5sbi_util_parse_create_roam_in(void **state)
 {
     static const char body[] =
         "{\"supi\":\"imsi-310260123456789\",\"pduSessionId\":3,\"dnn\":\"ims\","
@@ -78,17 +90,23 @@ static void test_parse_create_roam_in(void **state)
     struct g5sbi_signal signal;
 
     (void)state;
-    g5sbi_config_init(&config, "46000");
-    assert_int_equal(g5sbi_parse_json(G5SBI_IF_N11, G5SBI_MSG_REQUEST, "POST",
-                                      "/nsmf-pdusession/v1/sm-contexts", (const uint8_t *)body,
-                                      strlen(body), &config, &signal),
+    g5sbi_util_config_init(&config, "46000");
+    assert_int_equal(g5sbi_util_parse_json(G5SBI_IF_N11, G5SBI_MSG_REQUEST, "POST",
+                                           "/nsmf-pdusession/v1/sm-contexts", (const uint8_t *)body,
+                                           strlen(body), &config, &signal),
                      0);
     assert_int_equal(signal.roaming, G5SBI_ROAMING_IN);
     assert_string_equal(signal.home_plmn, "310260");
     assert_string_equal(signal.serving_plmn, "46000");
 }
 
-static void test_update_correlation_and_tlv(void **state)
+/**
+ * 函数名称：test_g5sbi_util_update_correlation_and_tlv
+ * 函数功能：验证用户节点更新与 TLV 编码。
+ * 参数说明：
+ *   [输入/输出] state：cmocka 状态。
+ */
+static void test_g5sbi_util_update_correlation_and_tlv(void **state)
 {
     static const char update_body[] =
         "{\"supi\":\"imsi-460001234567890\",\"hoState\":\"PREPARING\","
@@ -109,23 +127,23 @@ static void test_update_correlation_and_tlv(void **state)
     bool saw_node = false;
 
     (void)state;
-    g5sbi_config_init(&config, "46000");
-    assert_int_equal(g5sbi_parse_json(G5SBI_IF_N16, G5SBI_MSG_REQUEST, "POST",
-                                      "/nsmf-pdusession/v1/sm-contexts",
-                                      (const uint8_t *)create_roam_out_json,
-                                      strlen(create_roam_out_json), &config, &first),
+    g5sbi_util_config_init(&config, "46000");
+    assert_int_equal(g5sbi_util_parse_json(G5SBI_IF_N16, G5SBI_MSG_REQUEST, "POST",
+                                           "/nsmf-pdusession/v1/sm-contexts",
+                                           (const uint8_t *)create_roam_out_json,
+                                           strlen(create_roam_out_json), &config, &first),
                      0);
-    assert_int_equal(g5sbi_parse_json(G5SBI_IF_N16, G5SBI_MSG_REQUEST, "POST",
-                                      "/nsmf-pdusession/v1/sm-contexts/abc123/modify",
-                                      (const uint8_t *)update_body, strlen(update_body), &config,
-                                      &update),
+    assert_int_equal(g5sbi_util_parse_json(G5SBI_IF_N16, G5SBI_MSG_REQUEST, "POST",
+                                           "/nsmf-pdusession/v1/sm-contexts/abc123/modify",
+                                           (const uint8_t *)update_body, strlen(update_body),
+                                           &config, &update),
                      0);
     assert_int_equal(update.procedure, G5SBI_PROC_HANDOVER_UPDATE);
     assert_string_equal(update.sm_context_ref, "abc123");
 
-    g5sbi_user_table_init(&table);
-    assert_non_null(g5sbi_user_table_upsert(&table, &first, 1000U));
-    node = g5sbi_user_table_upsert(&table, &update, 2000U);
+    g5sbi_util_user_table_init(&table);
+    assert_non_null(g5sbi_util_user_table_upsert(&table, &first, 1000U));
+    node = g5sbi_util_user_table_upsert(&table, &update, 2000U);
     assert_non_null(node);
     assert_int_equal(table.count, 1);
     assert_int_equal(node->procedure_seen[G5SBI_PROC_CREATE_SM_CONTEXT], 1);
@@ -133,7 +151,8 @@ static void test_update_correlation_and_tlv(void **state)
     assert_string_equal(node->sm_context_ref, "abc123");
     assert_int_equal(node->last_procedure, G5SBI_PROC_HANDOVER_UPDATE);
 
-    assert_int_equal(g5sbi_encode_tlv_frame(&update, 2000U, frame, sizeof(frame), &frame_len), 0);
+    assert_int_equal(g5sbi_util_encode_tlv_frame(&update, 2000U, frame, sizeof(frame), &frame_len),
+                     0);
     assert_true(frame_len > G5SBI_TLVLOG_HEADER_SIZE);
     assert_int_equal(frame[0], 'G');
     assert_int_equal(frame[1], '5');
@@ -167,7 +186,14 @@ struct h2_capture {
     uint8_t bodies[2][512];
 };
 
-static void capture_h2(void *user, const struct g5sbi_h2_message *message)
+/**
+ * 函数名称：test_g5sbi_util_capture_h2
+ * 函数功能：捕获测试中的 HTTP/2 完整消息。
+ * 参数说明：
+ *   [输入/输出] user：回调上下文。
+ *   [输入] message：HTTP/2 消息。
+ */
+static void test_g5sbi_util_capture_h2(void *user, const struct g5sbi_h2_message *message)
 {
     struct h2_capture *capture = user;
     struct g5sbi_h2_message *dst;
@@ -182,8 +208,20 @@ static void capture_h2(void *user, const struct g5sbi_h2_message *message)
     capture->count++;
 }
 
-static size_t put_frame(uint8_t *output, uint8_t type, uint8_t flags, uint32_t stream_id,
-                        const uint8_t *payload, size_t payload_len)
+/**
+ * 函数名称：test_g5sbi_util_put_frame
+ * 函数功能：构造一个 HTTP/2 -wire 帧。
+ * 参数说明：
+ *   [输入/输出] output：函数处理上下文参数。
+ *   [输入] type：函数处理上下文参数。
+ *   [输入] flags：帧标志。
+ *   [输入] stream_id：stream 标识。
+ *   [输入] payload：负载。
+ *   [输入] payload_len：函数处理上下文参数。
+ */
+static size_t test_g5sbi_util_put_frame(uint8_t *output, uint8_t type, uint8_t flags,
+                                        uint32_t stream_id, const uint8_t *payload,
+                                        size_t payload_len)
 {
     output[0] = (uint8_t)(payload_len >> 16U);
     output[1] = (uint8_t)(payload_len >> 8U);
@@ -198,7 +236,13 @@ static size_t put_frame(uint8_t *output, uint8_t type, uint8_t flags, uint32_t s
     return 9U + payload_len;
 }
 
-static void test_http2_message_extraction(void **state)
+/**
+ * 函数名称：test_g5sbi_util_http2_message_extraction
+ * 函数功能：验证 HTTP/2 消息和头部提取。
+ * 参数说明：
+ *   [输入/输出] state：cmocka 状态。
+ */
+static void test_g5sbi_util_http2_message_extraction(void **state)
 {
     static const char path[] = "/nsmf-pdusession/v1/sm-contexts";
     static const char req[] =
@@ -216,37 +260,43 @@ static void test_http2_message_extraction(void **state)
     request_headers[1] = 0x04; /* literal without indexing, indexed name :path */
     request_headers[2] = (uint8_t)strlen(path);
     memcpy(request_headers + 3U, path, strlen(path));
-    len = put_frame(stream, 0x1, 0x4, 1U, request_headers, 3U + strlen(path));
+    len = test_g5sbi_util_put_frame(stream, 0x1, 0x4, 1U, request_headers, 3U + strlen(path));
     pos += len;
-    len = put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)req, strlen(req));
+    len = test_g5sbi_util_put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)req, strlen(req));
     pos += len;
 
-    parser = g5sbi_h2_parser_new(4U, 4096U);
+    parser = g5sbi_h2_util_parser_new(4U, 4096U);
     assert_non_null(parser);
-    assert_int_equal(
-        g5sbi_h2_parser_feed(parser, stream, pos, G5SBI_H2_CLIENT_TO_SERVER, capture_h2, &capture),
-        0);
+    assert_int_equal(g5sbi_h2_util_parser_feed(parser, stream, pos, G5SBI_H2_CLIENT_TO_SERVER,
+                                               test_g5sbi_util_capture_h2, &capture),
+                     0);
     assert_int_equal(capture.count, 1);
     assert_string_equal(capture.messages[0].method, "POST");
     assert_string_equal(capture.messages[0].path, path);
     assert_int_equal(capture.messages[0].body_len, strlen(req));
 
     pos = 0U;
-    len = put_frame(stream, 0x1, 0x4, 1U, (const uint8_t *)"\x88", 1U);
+    len = test_g5sbi_util_put_frame(stream, 0x1, 0x4, 1U, (const uint8_t *)"\x88", 1U);
     pos += len;
-    len = put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)rsp, strlen(rsp));
+    len = test_g5sbi_util_put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)rsp, strlen(rsp));
     pos += len;
-    assert_int_equal(
-        g5sbi_h2_parser_feed(parser, stream, pos, G5SBI_H2_SERVER_TO_CLIENT, capture_h2, &capture),
-        0);
+    assert_int_equal(g5sbi_h2_util_parser_feed(parser, stream, pos, G5SBI_H2_SERVER_TO_CLIENT,
+                                               test_g5sbi_util_capture_h2, &capture),
+                     0);
     assert_int_equal(capture.count, 2);
     assert_int_equal(capture.messages[1].status, 200);
     assert_string_equal(capture.messages[1].path, "");
     assert_int_equal(capture.messages[1].body_len, strlen(rsp));
-    g5sbi_h2_parser_free(parser);
+    g5sbi_h2_util_parser_free(parser);
 }
 
-static void test_http2_huffman_headers_when_available(void **state)
+/**
+ * 函数名称：test_g5sbi_util_http2_huffman_headers_when_available
+ * 函数功能：验证 nghttp2 可用时的 Huffman 头部解码。
+ * 参数说明：
+ *   [输入/输出] state：cmocka 状态。
+ */
+static void test_g5sbi_util_http2_huffman_headers_when_available(void **state)
 {
     static const uint8_t compressed_headers[] = {
         0x83, 0x04, 0x96, 0x62, 0xa4, 0x53, 0x2a, 0xd5, 0xc9, 0x6a, 0x0a, 0x84, 0x18,
@@ -260,23 +310,24 @@ static void test_http2_huffman_headers_when_available(void **state)
     struct h2_capture capture = {0};
 
     (void)state;
-    parser = g5sbi_h2_parser_new(2U, 1024U);
+    parser = g5sbi_h2_util_parser_new(2U, 1024U);
     assert_non_null(parser);
-    if (!g5sbi_h2_parser_has_hpack_huffman(parser)) {
-        g5sbi_h2_parser_free(parser);
+    if (!g5sbi_h2_util_parser_has_hpack_huffman(parser)) {
+        g5sbi_h2_util_parser_free(parser);
         skip();
     }
-    len = put_frame(stream, 0x1, 0x4, 1U, compressed_headers, sizeof(compressed_headers));
+    len = test_g5sbi_util_put_frame(stream, 0x1, 0x4, 1U, compressed_headers,
+                                    sizeof(compressed_headers));
     pos += len;
-    len = put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)req, strlen(req));
+    len = test_g5sbi_util_put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)req, strlen(req));
     pos += len;
-    assert_int_equal(
-        g5sbi_h2_parser_feed(parser, stream, pos, G5SBI_H2_CLIENT_TO_SERVER, capture_h2, &capture),
-        0);
+    assert_int_equal(g5sbi_h2_util_parser_feed(parser, stream, pos, G5SBI_H2_CLIENT_TO_SERVER,
+                                               test_g5sbi_util_capture_h2, &capture),
+                     0);
     assert_int_equal(capture.count, 1);
     assert_string_equal(capture.messages[0].method, "POST");
     assert_string_equal(capture.messages[0].path, "/nsmf-pdusession/v1/sm-contexts");
-    g5sbi_h2_parser_free(parser);
+    g5sbi_h2_util_parser_free(parser);
 }
 
 struct tlv_capture {
@@ -285,8 +336,17 @@ struct tlv_capture {
     size_t last_frame_len;
 };
 
-static void capture_tlv(void *user, const struct g5sbi_signal *signal, const uint8_t *frame,
-                        size_t frame_len)
+/**
+ * 函数名称：test_g5sbi_util_capture_tlv
+ * 函数功能：捕获测试中的 TLV 输出。
+ * 参数说明：
+ *   [输入/输出] user：回调上下文。
+ *   [输入] signal：用户信令对象。
+ *   [输入] frame：TLV 帧。
+ *   [输入] frame_len：帧长度。
+ */
+static void test_g5sbi_util_capture_tlv(void *user, const struct g5sbi_signal *signal,
+                                        const uint8_t *frame, size_t frame_len)
 {
     struct tlv_capture *capture = user;
 
@@ -296,7 +356,13 @@ static void capture_tlv(void *user, const struct g5sbi_signal *signal, const uin
     capture->last_frame_len = frame_len;
 }
 
-static void test_observer_end_to_end(void **state)
+/**
+ * 函数名称：test_g5sbi_util_observer_end_to_end
+ * 函数功能：验证观察器端到端关联、漫游判定和用户聚合。
+ * 参数说明：
+ *   [输入/输出] state：cmocka 状态。
+ */
+static void test_g5sbi_util_observer_end_to_end(void **state)
 {
     static const char path[] = "/nsmf-pdusession/v1/sm-contexts";
     static const char rsp[] = "{\"cause\":\"SUCCESS\"}";
@@ -314,17 +380,18 @@ static void test_observer_end_to_end(void **state)
     request_headers[1] = 0x04;
     request_headers[2] = (uint8_t)strlen(path);
     memcpy(request_headers + 3U, path, strlen(path));
-    len = put_frame(stream, 0x1, 0x4, 1U, request_headers, 3U + strlen(path));
+    len = test_g5sbi_util_put_frame(stream, 0x1, 0x4, 1U, request_headers, 3U + strlen(path));
     pos += len;
-    len = put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)create_roam_out_json,
-                    strlen(create_roam_out_json));
+    len =
+        test_g5sbi_util_put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)create_roam_out_json,
+                                  strlen(create_roam_out_json));
     pos += len;
 
-    g5sbi_config_init(&config, "46000");
-    observer = g5sbi_observer_new(&config, G5SBI_IF_N16, 4U, 4096U);
+    g5sbi_util_config_init(&config, "46000");
+    observer = g5sbi_h2_util_observer_new(&config, G5SBI_IF_N16, 4U, 4096U);
     assert_non_null(observer);
-    assert_int_equal(g5sbi_observer_feed(observer, stream, pos, G5SBI_H2_CLIENT_TO_SERVER, 1000U,
-                                         capture_tlv, &capture),
+    assert_int_equal(g5sbi_h2_util_observer_feed(observer, stream, pos, G5SBI_H2_CLIENT_TO_SERVER,
+                                                 1000U, test_g5sbi_util_capture_tlv, &capture),
                      0);
     assert_int_equal(capture.count, 1);
     assert_int_equal(capture.last.roaming, G5SBI_ROAMING_OUT);
@@ -341,13 +408,15 @@ static void test_observer_end_to_end(void **state)
         response_headers[3] = (uint8_t)strlen(location);
         memcpy(response_headers + 4U, location, strlen(location));
         pos = 0U;
-        len = put_frame(stream, 0x1, 0x4, 1U, response_headers, 4U + strlen(location));
+        len = test_g5sbi_util_put_frame(stream, 0x1, 0x4, 1U, response_headers,
+                                        4U + strlen(location));
         pos += len;
-        len = put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)rsp, strlen(rsp));
+        len = test_g5sbi_util_put_frame(stream + pos, 0x0, 0x1, 1U, (const uint8_t *)rsp,
+                                        strlen(rsp));
         pos += len;
     }
-    assert_int_equal(g5sbi_observer_feed(observer, stream, pos, G5SBI_H2_SERVER_TO_CLIENT, 2000U,
-                                         capture_tlv, &capture),
+    assert_int_equal(g5sbi_h2_util_observer_feed(observer, stream, pos, G5SBI_H2_SERVER_TO_CLIENT,
+                                                 2000U, test_g5sbi_util_capture_tlv, &capture),
                      0);
     assert_int_equal(capture.count, 2);
     assert_int_equal(capture.last.http_status, 200);
@@ -363,35 +432,41 @@ static void test_observer_end_to_end(void **state)
         request_headers[1] = 0x04;
         request_headers[2] = (uint8_t)strlen(update_path);
         memcpy(request_headers + 3U, update_path, strlen(update_path));
-        pos = put_frame(stream, 0x1, 0x4, 3U, request_headers, 3U + strlen(update_path));
-        pos +=
-            put_frame(stream + pos, 0x0, 0x1, 3U, (const uint8_t *)empty_body, strlen(empty_body));
+        pos = test_g5sbi_util_put_frame(stream, 0x1, 0x4, 3U, request_headers,
+                                        3U + strlen(update_path));
+        pos += test_g5sbi_util_put_frame(stream + pos, 0x0, 0x1, 3U, (const uint8_t *)empty_body,
+                                         strlen(empty_body));
     }
-    assert_int_equal(g5sbi_observer_feed(observer, stream, pos, G5SBI_H2_CLIENT_TO_SERVER, 3000U,
-                                         capture_tlv, &capture),
+    assert_int_equal(g5sbi_h2_util_observer_feed(observer, stream, pos, G5SBI_H2_CLIENT_TO_SERVER,
+                                                 3000U, test_g5sbi_util_capture_tlv, &capture),
                      0);
     assert_int_equal(capture.count, 3);
     assert_int_equal(capture.last.procedure, G5SBI_PROC_UPDATE_SM_CONTEXT);
     assert_string_equal(capture.last.supi, "imsi-460001234567890");
     assert_string_equal(capture.last.user_key, "imsi-460001234567890");
 
-    users = g5sbi_observer_users(observer);
+    users = g5sbi_h2_util_observer_users(observer);
     assert_non_null(users);
     assert_int_equal(users->count, 1);
-    assert_non_null(g5sbi_user_table_find(users, "imsi-460001234567890"));
-    assert_non_null(g5sbi_user_table_find_context(users, "abc123"));
-    g5sbi_observer_free(observer);
+    assert_non_null(g5sbi_util_user_table_find(users, "imsi-460001234567890"));
+    assert_non_null(g5sbi_util_user_table_find_context(users, "abc123"));
+    g5sbi_h2_util_observer_free(observer);
 }
 
+/**
+ * 函数名称：main（工具/框架固定入口，不能重命名）
+ * 函数功能：注册并运行全部 G5SBI 单元测试。
+ * 参数说明：无。
+ */
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_parse_create_roam_out),
-        cmocka_unit_test(test_parse_create_roam_in),
-        cmocka_unit_test(test_update_correlation_and_tlv),
-        cmocka_unit_test(test_http2_message_extraction),
-        cmocka_unit_test(test_observer_end_to_end),
-        cmocka_unit_test(test_http2_huffman_headers_when_available),
+        cmocka_unit_test(test_g5sbi_util_parse_create_roam_out),
+        cmocka_unit_test(test_g5sbi_util_parse_create_roam_in),
+        cmocka_unit_test(test_g5sbi_util_update_correlation_and_tlv),
+        cmocka_unit_test(test_g5sbi_util_http2_message_extraction),
+        cmocka_unit_test(test_g5sbi_util_observer_end_to_end),
+        cmocka_unit_test(test_g5sbi_util_http2_huffman_headers_when_available),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

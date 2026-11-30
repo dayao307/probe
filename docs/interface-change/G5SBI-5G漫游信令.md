@@ -34,4 +34,4 @@
 
 ## 当前过渡方案
 
-模块内 `g5sbi.h` 固定私有 TLV 字段定义，`probe-g5sbi-replay` 输出 `G5LT` 二进制 TLV 和 `users.jsonl`。这不影响冻结接口，可独立验收、后续替换字段映射。
+模块内 `g5sbi_util.h` 固定私有 TLV 字段定义，`probe-g5sbi-replay` 输出 `G5LT` 二进制 TLV 和 `users.jsonl`。这不影响冻结接口，可独立验收、后续替换字段映射。

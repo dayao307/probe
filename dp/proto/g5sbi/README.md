@@ -79,7 +79,7 @@
 16 .. payload     TLV[]  field_id:u16le | length:u16le | value
 ```
 
-字段 ID 使用 `0xE000` 起的模块私有高位区间，避免占用冻结 XDR schema 的公共编号。整数字段均为小端序；字符串为无 NUL 终止符的 UTF-8。字段定义见 `g5sbi.h` 的 `enum g5sbi_tlv_field`。
+字段 ID 使用 `0xE000` 起的模块私有高位区间，避免占用冻结 XDR schema 的公共编号。整数字段均为小端序；字符串为无 NUL 终止符的 UTF-8。字段定义见 `g5sbi_util.h` 的 `enum g5sbi_tlv_field`。
 
 ## 可执行回归工具
 
@@ -96,7 +96,7 @@ probe-g5sbi-replay \
 
 - `signaling.tlv`：上述二进制 TLV 日志；
 - `users.jsonl`：每个用户节点一行 JSON，便于回归检查；
-- `decode_tlv.py signaling.tlv`：把二进制 TLV 日志转换为 JSON Lines 便于检查；
+- `decode_tlv_util.py signaling.tlv`：把二进制 TLV 日志转换为 JSON Lines 便于检查；
 - stdout：`records=<TLV条数> users=<节点数>`。
 
 ## 测试

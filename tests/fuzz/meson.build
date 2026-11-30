@@ -109,9 +109,9 @@ executable(
 # G5SBI：5G N11/N16 JSON、用户节点与 HTTP/2 帧输入模糊测试。
 executable(
   'fuzz-g5sbi',
-  '../../dp/proto/g5sbi/fuzz_g5sbi.c',
-  '../../dp/proto/g5sbi/g5sbi.c',
-  '../../dp/proto/g5sbi/g5sbi_h2.c',
+  '../../dp/proto/g5sbi/fuzz_g5sbi_util.c',
+  '../../dp/proto/g5sbi/g5sbi_util.c',
+  '../../dp/proto/g5sbi/g5sbi_h2_util.c',
   '../../dp/core/event.c',
   include_directories: g5sbi_includes,
   dependencies: [yyjson_dep, g5sbi_dl_dep],

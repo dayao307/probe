@@ -8,16 +8,31 @@ import tempfile
 from pathlib import Path
 
 
-def frame(frame_type: int, flags: int, stream_id: int, payload: bytes) -> bytes:
+def test_replay_util_frame(frame_type: int, flags: int, stream_id: int, payload: bytes) -> bytes:
+    """
+    函数名称：test_replay_util_frame
+    函数功能：构造一个 HTTP/2 wire 帧。
+    参数说明：frame_type: [输入] HTTP/2 帧类型；flags: [输入] 帧标志；stream_id: [输入] stream 标识；payload: [输入] 帧负载。
+    """
     return len(payload).to_bytes(3, "big") + bytes([frame_type, flags]) + stream_id.to_bytes(4, "big") + payload
 
 
-def literal_path(path: str) -> bytes:
+def test_replay_util_literal_path(path: str) -> bytes:
+    """
+    函数名称：test_replay_util_literal_path
+    函数功能：构造非索引 literal :path HPACK 头。
+    参数说明：path: [输入] 请求路径。
+    """
     raw = path.encode()
     return b"\x83\x04" + bytes([len(raw)]) + raw
 
 
-def main() -> int:
+def test_replay_util_main() -> int:
+    """
+    函数名称：test_replay_util_main
+    函数功能：执行端到端回放回归。
+    参数说明：无参数；命令行参数由 sys.argv [输入] 隐式读取。
+    """
     exe = Path(sys.argv[1])
     body = (
         b'{"supi":"imsi-460001234567890","gpsi":"msisdn-8613800138000",'
@@ -25,8 +40,8 @@ def main() -> int:
         b'"servingNetwork":{"mcc":"001","mnc":"01"},"requestType":"INITIAL_REQUEST"}'
     )
     path = "/nsmf-pdusession/v1/sm-contexts"
-    c2s = frame(0x1, 0x4, 1, literal_path(path)) + frame(0x0, 0x1, 1, body)
-    s2c = frame(0x1, 0x4, 1, b"\x88") + frame(0x0, 0x1, 1, b'{"cause":"SUCCESS"}')
+    c2s = test_replay_util_frame(0x1, 0x4, 1, test_replay_util_literal_path(path)) + test_replay_util_frame(0x0, 0x1, 1, body)
+    s2c = test_replay_util_frame(0x1, 0x4, 1, b"\x88") + test_replay_util_frame(0x0, 0x1, 1, b'{"cause":"SUCCESS"}')
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -63,7 +78,7 @@ def main() -> int:
             print("missing TLV magic", file=sys.stderr)
             return 1
         decoded = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("decode_tlv.py")), str(root / "out.tlv")],
+            [sys.executable, str(Path(__file__).with_name("decode_tlv_util.py")), str(root / "out.tlv")],
             text=True,
             capture_output=True,
             check=False,
@@ -82,4 +97,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(test_replay_util_main())

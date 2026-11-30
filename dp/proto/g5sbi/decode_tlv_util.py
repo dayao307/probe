@@ -43,7 +43,12 @@ FIELDS = {
 }
 
 
-def value(kind: str, raw: bytes):
+def decode_tlv_util_value(kind: str, raw: bytes):
+    """
+    函数名称：decode_tlv_util_value
+    函数功能：按字段类型解码 TLV 值。
+    参数说明：kind: [输入] 字段类型；raw: [输入] 原始字节。
+    """
     if kind == "str":
         return raw.decode("utf-8", "replace")
     if kind == "u8":
@@ -57,7 +62,12 @@ def value(kind: str, raw: bytes):
     return raw.hex()
 
 
-def decode(data: bytes):
+def decode_tlv_util_decode(data: bytes):
+    """
+    函数名称：decode_tlv_util_decode
+    函数功能：迭代解码 G5LT 二进制日志记录。
+    参数说明：data: [输入] 完整 TLV 日志字节。
+    """
     pos = 0
     while pos + 16 <= len(data):
         magic, version, payload_len, ts_ns = struct.unpack_from("<IHHQ", data, pos)
@@ -74,10 +84,10 @@ def decode(data: bytes):
             cursor += 4
             raw = data[cursor : cursor + length]
             if len(raw) != length:
-                raise ValueError("truncated TLV value")
+                raise ValueError("truncated TLV decode_tlv_util_value")
             cursor += length
             name, kind = FIELDS.get(field_id, (f"field_{field_id:#x}", "hex"))
-            item[name] = value(kind, raw)
+            item[name] = decode_tlv_util_value(kind, raw)
         if cursor != end:
             raise ValueError("trailing partial TLV header")
         yield item
@@ -86,18 +96,23 @@ def decode(data: bytes):
         raise ValueError(f"trailing {len(data) - pos} byte(s)")
 
 
-def main() -> int:
+def decode_tlv_util_main() -> int:
+    """
+    函数名称：decode_tlv_util_main
+    函数功能：命令行入口，输出 JSON Lines。
+    参数说明：无参数；命令行参数由 sys.argv [输入] 隐式读取。
+    """
     if len(sys.argv) != 2:
         print(f"Usage: {Path(sys.argv[0]).name} <signaling.tlv>", file=sys.stderr)
         return 2
     try:
-        for item in decode(Path(sys.argv[1]).read_bytes()):
+        for item in decode_tlv_util_decode(Path(sys.argv[1]).read_bytes()):
             print(json.dumps(item, ensure_ascii=False, sort_keys=True))
     except (OSError, ValueError) as exc:
-        print(f"decode failed: {exc}", file=sys.stderr)
+        print(f"decode_tlv_util_decode failed: {exc}", file=sys.stderr)
         return 1
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(decode_tlv_util_main())

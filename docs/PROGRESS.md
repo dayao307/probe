@@ -474,8 +474,8 @@
   - 新增漫游方向判定：以 SUPI 归属 PLMN、`servingNetwork` 与配置的本地 PLMN 判定 `roam-in`/`roam-out`/非漫游/第三方漫游；无本地 PLMN 时只按接口启发式推断并在依据字段中说明。
   - 新增 HTTP/2 输入适配：帧与 DATA/HEADERS/CONTINUATION 重组、请求响应 stream 关联、跨 stream `smContextRef` 用户关联；运行时优先 `dlopen` 系统 nghttp2 完成 HPACK/Huffman 解码，缺失时使用受限的内部降级解码器。
   - 提取 SUPI/GPSI/PEI、PLMN、GUAMI、DNN、S-NSSAI、PDU Session、SM Context、UE IP/前缀、位置、RAT/接入类型、NF 标识、cause 与 N1/N2 容器长度；固定容量用户节点表按 SUPI→GPSI→PEI→SM Context 聚合，容量满淘汰最久未出现节点。
-  - 输出模块私有 `G5LT` 二进制 TLV 日志（`0xE000` 起字段，避免改动冻结 schema）；新增 `decode_tlv.py` 转 JSON Lines，`probe-g5sbi-replay` 回放已解密且 TCP 重组后的双向 HTTP/2 字节流并输出 TLV 与 `users.jsonl`。
-  - 新增 cmocka 单测、端到端回放回归、libFuzzer harness 与 CI 1000 次冒烟；DEPENDENCIES.yaml 增加可选 nghttp2（MIT）说明。
+  - 输出模块私有 `G5LT` 二进制 TLV 日志（`0xE000` 起字段，避免改动冻结 schema）；新增 `decode_tlv_util.py` 转 JSON Lines，`probe-g5sbi-replay` 回放已解密且 TCP 重组后的双向 HTTP/2 字节流并输出 TLV 与 `users.jsonl`。
+  - 新增 cmocka 单测、端到端回放回归、libFuzzer harness 与 CI 1000 次冒烟；DEPENDENCIES.yaml 增加可选 nghttp2（MIT）说明。 后续按用户要求将共用源码统一改为 `_util` 文件结尾和 `g5sbi_util_`/`g5sbi_h2_util_` 等函数前缀，并补齐每个函数的名称、功能及参数输入/输出说明。
 - **未完成事项**：尚未接入实时 DPDK/T23 TCP 重组流水线，不做 TLS 解密与 NAS/N2 容器内部解码；境外 IMSI 的 MNC 长度存在规范内歧义，生产部署应配置本地 PLMN 并在后续引入 PLMN 前缀表；用户节点尚未接入 dp/xdr 补充信息框架。
 - **验证**：x86_64 `tools/ci_local.sh` 22 通过、6 跳过、0 失败；22 项 Meson 测试（含 `g5sbi-unit`、`g5sbi-replay`）、clang-format/clang-tidy、ASan/UBSan、PCAP/net_pcap、微基准及 libFuzzer 冒烟均通过；`tools/check_dependencies.py` 手动复跑为 12 项、0 问题。鲲鹏原生门禁未跑：已请求本地机接入但未连接，直连 192.168.1.70 SSH 超时。
 - **接口变更申请**：`docs/interface-change/G5SBI-5G漫游信令.md`；未修改冻结的 `dp/include/` 与 `schema/`，当前使用模块私有 TLV 过渡。
