@@ -1437,6 +1437,20 @@ static bool read_u16_field(yyjson_val *obj, const char *key, bool required, uint
     return true;
 }
 
+static bool read_opt_str_field(yyjson_val *obj, const char *key, const char **out)
+{
+    *out = NULL;
+    yyjson_val *v = yyjson_obj_get(obj, key);
+    if (v == NULL) {
+        return true;
+    }
+    if (!yyjson_is_str(v)) {
+        return false;
+    }
+    *out = yyjson_get_str(v);
+    return *out != NULL;
+}
+
 static bool has_app_id(const struct app_sig_app_def *apps, size_t count, uint16_t id)
 {
     for (size_t i = 0U; i < count; i++) {
@@ -1552,8 +1566,9 @@ enum app_sig_load_status app_sig_snapshot_from_json(const char *json, size_t jso
                 break;
             }
             const char *name = yyjson_get_str(yyjson_obj_get(item, "name"));
-            const char *cat = yyjson_get_str(yyjson_obj_get(item, "category"));
-            if (name == NULL || strlen(name) == 0U || strlen(name) >= APP_SIG_MAX_NAME ||
+            const char *cat = NULL;
+            if (name == NULL || !read_opt_str_field(item, "category", &cat) ||
+                strlen(name) == 0U || strlen(name) >= APP_SIG_MAX_NAME ||
                 (cat != NULL && strlen(cat) >= APP_SIG_MAX_CATEGORY)) {
                 set_err(err, err_cap, "apps[%zu] name/category invalid", idx);
                 st = APP_SIG_ERR_FORMAT;
@@ -1613,11 +1628,13 @@ enum app_sig_load_status app_sig_snapshot_from_json(const char *json, size_t jso
                 break;
             }
             const char *cidr = yyjson_get_str(yyjson_obj_get(item, "cidr"));
-            const char *side_s = yyjson_get_str(yyjson_obj_get(item, "side"));
-            const char *proto_s = yyjson_get_str(yyjson_obj_get(item, "proto"));
+            const char *side_s = NULL;
+            const char *proto_s = NULL;
             uint16_t app_id = 0U;
             uint16_t prio = 100U;
-            if (cidr == NULL || !read_u16_field(item, "app_id", true, 0U, &app_id) ||
+            if (cidr == NULL || !read_opt_str_field(item, "side", &side_s) ||
+                !read_opt_str_field(item, "proto", &proto_s) ||
+                !read_u16_field(item, "app_id", true, 0U, &app_id) ||
                 !read_u16_field(item, "priority", false, 100U, &prio) ||
                 !parse_cidr_str(cidr, &ips[idx].ip_version, ips[idx].addr, &ips[idx].prefix_len) ||
                 !parse_side_str(side_s, &ips[idx].match_side) ||
@@ -1661,10 +1678,13 @@ enum app_sig_load_status app_sig_snapshot_from_json(const char *json, size_t jso
                 st = APP_SIG_ERR_FORMAT;
                 break;
             }
-            const char *proto_s = yyjson_get_str(yyjson_obj_get(item, "proto"));
-            const char *ip_side_s = yyjson_get_str(yyjson_obj_get(item, "ip_side"));
-            const char *port_side_s = yyjson_get_str(yyjson_obj_get(item, "port_side"));
-            if (!parse_proto_str(proto_s, &c->l4_proto) ||
+            const char *proto_s = NULL;
+            const char *ip_side_s = NULL;
+            const char *port_side_s = NULL;
+            if (!read_opt_str_field(item, "proto", &proto_s) ||
+                !read_opt_str_field(item, "ip_side", &ip_side_s) ||
+                !read_opt_str_field(item, "port_side", &port_side_s) ||
+                !parse_proto_str(proto_s, &c->l4_proto) ||
                 !parse_side_str(ip_side_s, &c->ip_match_side) ||
                 !parse_side_str(port_side_s, &c->port_match_side)) {
                 set_err(err, err_cap, "custom_apps[%zu] proto/side invalid", idx);
@@ -1745,8 +1765,14 @@ enum app_sig_load_status app_sig_snapshot_from_json(const char *json, size_t jso
                 break;
             }
             /* 可选内联应用名称/分类自动注册。 / Optional inline app metadata registration. */
-            const char *cname = yyjson_get_str(yyjson_obj_get(item, "name"));
-            const char *ccat = yyjson_get_str(yyjson_obj_get(item, "category"));
+            const char *cname = NULL;
+            const char *ccat = NULL;
+            if (!read_opt_str_field(item, "name", &cname) ||
+                !read_opt_str_field(item, "category", &ccat)) {
+                set_err(err, err_cap, "custom_apps[%zu] name/category must be string", idx);
+                st = APP_SIG_ERR_FORMAT;
+                break;
+            }
             if (cname != NULL && strlen(cname) > 0U && strlen(cname) < APP_SIG_MAX_NAME &&
                 (ccat == NULL || strlen(ccat) < APP_SIG_MAX_CATEGORY) &&
                 !has_app_id(apps, app_count, c->app_id)) {
