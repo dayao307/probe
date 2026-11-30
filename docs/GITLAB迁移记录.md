@@ -29,6 +29,7 @@
 ## 70 实际部署记录
 
 - 仓库只推送了 heads 和 tags，未使用 `git push --mirror`；迁移 MR 为 [!1](https://192.168.1.70/devin_zengbiao/probe/-/merge_requests/1)。
+- [MR 流水线 9](https://192.168.1.70/devin_zengbiao/probe/-/pipelines/9) 只生成了 `x86_64` job。根因是鲲鹏的 fork 排除规则引用了 GitLab 未定义的目标项目 ID 变量，导致同项目 MR 的来源项目 ID 与空值比较时也触发 `when: never`。修正 `.gitlab-ci.yml:41`，用 `CI_MERGE_REQUEST_PROJECT_ID` 与 `CI_MERGE_REQUEST_SOURCE_PROJECT_ID` 比较：同项目 MR 在开关启用时允许跑鲲鹏，fork MR 仍排除。
 - 鲲鹏 Runner 为 `kunpeng-70-shell`（openEuler 24.03，aarch64），executor 为 `shell`，以 `gitlab-runner` 用户运行；标签为 `kunpeng`、`aarch64`、`openeuler`，不接收 untagged 作业。CA 文件为 `/etc/gitlab-runner/certs/192.168.1.70.crt`。
 - GitLab Runner **19.6.1** 通过清华镜像安装；仓库配置在 `/etc/yum.repos.d/gitlab-runner-tuna.repo`，`enabled=0`，RPM 依赖的 helper-images 随 dnf 安装。
 - Runner 环境：`XDRUP_SKIP_DOCKER=1`，`GOPROXY` 使用 `goproxy.cn`，`PKG_CONFIG_PATH=/usr/local/lib64/pkgconfig:/opt/probe-deps/lib64/pkgconfig:/opt/probe-deps/lib/pkgconfig:/opt/probe-deps/vectorscan/lib64/pkgconfig`。第四个目录存放 Vectorscan 的 `libhs.pc`。
