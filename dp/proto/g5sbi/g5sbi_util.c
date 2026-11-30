@@ -503,8 +503,38 @@ static const uint8_t *g5sbi_util_find_bytes(const uint8_t *haystack, size_t hays
 }
 
 /**
+ * 函数名称：g5sbi_util_multipart_boundary_repeats
+ * 函数功能：判断候选 boundary 行是否在后续 multipart 内容中重复出现。
+ * 参数说明：
+ *   [输入] candidate：候选 boundary 起始位置。
+ *   [输入] end：报文结束位置。
+ */
+static bool g5sbi_util_multipart_boundary_repeats(const uint8_t *candidate, const uint8_t *end)
+{
+    const uint8_t *line_end;
+    const uint8_t *search;
+    size_t line_len;
+
+    line_end =
+        g5sbi_util_find_bytes(candidate, (size_t)(end - candidate), (const uint8_t *)"\r\n", 2U);
+    if (line_end == NULL) {
+        return false;
+    }
+    line_len = (size_t)(line_end - candidate);
+    if (line_len <= 2U) {
+        return false;
+    }
+    for (search = line_end + 2U; search + line_len <= end; search++) {
+        if (memcmp(search, candidate, line_len) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * 函数名称：g5sbi_util_multipart_input
- * 函数功能：跳过 MIME 前言并定位首个 multipart boundary。
+ * 函数功能：跳过 MIME 前言并定位首个重复出现的 multipart boundary。
  * 参数说明：
  *   [输入] body：报文字节内容。
  *   [输入] body_len：报文字节长度。
@@ -514,20 +544,41 @@ static const uint8_t *g5sbi_util_find_bytes(const uint8_t *haystack, size_t hays
 static bool g5sbi_util_multipart_input(const uint8_t *body, size_t body_len, const uint8_t **out,
                                        size_t *out_len)
 {
-    const uint8_t *start;
+    const uint8_t *end = body + body_len;
+    const uint8_t *candidate = NULL;
+    const uint8_t *fallback = NULL;
+    const uint8_t *search = body;
 
     if (body_len >= 2U && body[0] == '-' && body[1] == '-') {
-        *out = body;
-        *out_len = body_len;
+        candidate = body;
+    }
+    while (candidate != NULL || search + 4U <= end) {
+        const uint8_t *found;
+
+        if (candidate != NULL) {
+            if (fallback == NULL) {
+                fallback = candidate;
+            }
+            if (g5sbi_util_multipart_boundary_repeats(candidate, end)) {
+                *out = candidate;
+                *out_len = (size_t)(end - candidate);
+                return true;
+            }
+            search = candidate + 2U;
+        }
+        found =
+            g5sbi_util_find_bytes(search, (size_t)(end - search), (const uint8_t *)"\r\n--", 4U);
+        if (found == NULL) {
+            break;
+        }
+        candidate = found + 2U;
+    }
+    if (fallback != NULL) {
+        *out = fallback;
+        *out_len = (size_t)(end - fallback);
         return true;
     }
-    start = g5sbi_util_find_bytes(body, body_len, (const uint8_t *)"\r\n--", 4U);
-    if (start == NULL) {
-        return false;
-    }
-    *out = start + 2U;
-    *out_len = body_len - (size_t)(start + 2U - body);
-    return true;
+    return false;
 }
 
 /**

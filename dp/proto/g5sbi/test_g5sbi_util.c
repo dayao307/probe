@@ -180,6 +180,33 @@ static void test_g5sbi_util_update_correlation_and_tlv(void **state)
     assert_true(saw_node);
 }
 
+/**
+ * 函数名称：test_g5sbi_util_multipart_preamble_boundary
+ * 函数功能：验证 MIME 前言中的 boundary 样文本不会覆盖真实 multipart boundary。
+ * 参数说明：
+ *   [输入/输出] state：cmocka 状态。
+ */
+static void test_g5sbi_util_multipart_preamble_boundary(void **state)
+{
+    static const char body[] = "--junk\r\npreamble {\"supi\":\"imsi-999999999999999\"}\r\n"
+                               "--mime-boundary\r\n"
+                               "Content-Type: application/json\r\n\r\n"
+                               "{\"supi\":\"imsi-460001234567890\",\"pduSessionId\":10,"
+                               "\"servingNetwork\":{\"mcc\":\"001\",\"mnc\":\"01\"}}"
+                               "\r\n--mime-boundary--\r\n";
+    struct g5sbi_config config;
+    struct g5sbi_signal signal;
+
+    (void)state;
+    g5sbi_util_config_init(&config, "46000");
+    assert_int_equal(g5sbi_util_parse_json(G5SBI_IF_N16, G5SBI_MSG_REQUEST, "POST",
+                                           "/nsmf-pdusession/v1/sm-contexts", (const uint8_t *)body,
+                                           strlen(body), &config, &signal),
+                     0);
+    assert_string_equal(signal.supi, "imsi-460001234567890");
+    assert_int_equal(signal.roaming, G5SBI_ROAMING_OUT);
+}
+
 struct h2_capture {
     unsigned count;
     struct g5sbi_h2_message messages[2];
@@ -399,7 +426,7 @@ static void test_g5sbi_util_observer_end_to_end(void **state)
 
     {
         static const char location[] =
-            "https://h-smf.example/nsmf-pdusession/v1/sm-contexts/abc123";
+            "https://h-smf.example/nsmf-pdusession/v1/pdu-sessions/abc123";
         uint8_t response_headers[256];
 
         response_headers[0] = 0x88;
@@ -464,6 +491,7 @@ int main(void)
         cmocka_unit_test(test_g5sbi_util_parse_create_roam_out),
         cmocka_unit_test(test_g5sbi_util_parse_create_roam_in),
         cmocka_unit_test(test_g5sbi_util_update_correlation_and_tlv),
+        cmocka_unit_test(test_g5sbi_util_multipart_preamble_boundary),
         cmocka_unit_test(test_g5sbi_util_http2_message_extraction),
         cmocka_unit_test(test_g5sbi_util_observer_end_to_end),
         cmocka_unit_test(test_g5sbi_util_http2_huffman_headers_when_available),

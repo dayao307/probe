@@ -93,6 +93,40 @@ def test_replay_util_main() -> int:
         if users[0].get("roaming") != "roam-out":
             print(f"unexpected roaming direction: {users[0]}", file=sys.stderr)
             return 1
+
+        long_c2s = b""
+        long_s2c = b""
+        for index in range(65):
+            stream_id = index * 2 + 1
+            long_c2s += test_replay_util_frame(0x1, 0x4, stream_id, test_replay_util_literal_path(path))
+            long_c2s += test_replay_util_frame(0x0, 0x1, stream_id, body)
+            long_s2c += test_replay_util_frame(0x1, 0x4, stream_id, b"\x88")
+            long_s2c += test_replay_util_frame(0x0, 0x1, stream_id, b'{"cause":"SUCCESS"}')
+        (root / "c2s-long.bin").write_bytes(long_c2s)
+        (root / "s2c-long.bin").write_bytes(long_s2c)
+        long_result = subprocess.run(
+            [
+                str(exe),
+                "--interface",
+                "n16",
+                "--plmn",
+                "46000",
+                "--c2s",
+                str(root / "c2s-long.bin"),
+                "--s2c",
+                str(root / "s2c-long.bin"),
+                "--tlv",
+                str(root / "out-long.tlv"),
+                "--users",
+                str(root / "users-long.jsonl"),
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if long_result.returncode != 0 or "records=130 users=1" not in long_result.stdout:
+            print(f"unexpected long replay: {long_result.returncode} {long_result.stdout} {long_result.stderr}", file=sys.stderr)
+            return 1
     return 0
 
 

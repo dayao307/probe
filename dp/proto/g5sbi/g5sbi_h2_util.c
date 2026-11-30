@@ -932,10 +932,15 @@ static void g5sbi_h2_util_extract_ref_from_location(const char *location, char *
         return;
     }
     anchor = strstr(location, "/sm-contexts/");
-    if (anchor == NULL) {
-        return;
+    if (anchor != NULL) {
+        anchor += strlen("/sm-contexts/");
+    } else {
+        anchor = strstr(location, "/pdu-sessions/");
+        if (anchor == NULL) {
+            return;
+        }
+        anchor += strlen("/pdu-sessions/");
     }
-    anchor += strlen("/sm-contexts/");
     end = strchr(anchor, '/');
     if (end == NULL) {
         end = anchor + strlen(anchor);
@@ -1046,6 +1051,31 @@ static void g5sbi_h2_util_observer_merge_node(struct g5sbi_signal *signal,
 }
 
 /**
+ * 函数名称：g5sbi_h2_util_observer_streams_grow
+ * 函数功能：扩容 stream 请求关联表以覆盖长回放中的全部未完成请求。
+ * 参数说明：
+ *   [输入/输出] observer：信令观察器。
+ */
+static int g5sbi_h2_util_observer_streams_grow(struct g5sbi_observer *observer)
+{
+    struct observer_stream_corr *entries;
+    size_t old_capacity = observer->max_streams;
+    size_t new_capacity = old_capacity == 0U ? 1U : old_capacity * 2U;
+
+    if (new_capacity < old_capacity || new_capacity > SIZE_MAX / sizeof(*entries)) {
+        return -1;
+    }
+    entries = realloc(observer->streams, new_capacity * sizeof(*entries));
+    if (entries == NULL) {
+        return -1;
+    }
+    memset(entries + old_capacity, 0, (new_capacity - old_capacity) * sizeof(*entries));
+    observer->streams = entries;
+    observer->max_streams = new_capacity;
+    return 0;
+}
+
+/**
  * 函数名称：g5sbi_h2_util_observer_message
  * 函数功能：解析完整 HTTP/2 消息、关联用户节点并输出 TLV。
  * 参数说明：
@@ -1092,16 +1122,22 @@ static void g5sbi_h2_util_observer_message(void *user, const struct g5sbi_h2_mes
     }
     if (type == G5SBI_MSG_RESPONSE) {
         g5sbi_h2_util_observer_merge_request(&signal, request);
+        if (corr != NULL) {
+            corr->used = false;
+        }
     }
     if (signal.sm_context_ref[0] != '\0') {
         g5sbi_h2_util_observer_merge_node(
             &signal, g5sbi_util_user_table_find_context(&observer->users, signal.sm_context_ref));
     }
-    if (signal.user_key[0] == '\0') {
-        return;
-    }
-    (void)g5sbi_util_user_table_upsert(&observer->users, &signal, ctx->ts_ns);
     if (type == G5SBI_MSG_REQUEST) {
+        if (corr == NULL && empty == NULL) {
+            size_t old_capacity = observer->max_streams;
+            if (g5sbi_h2_util_observer_streams_grow(observer) != 0) {
+                return;
+            }
+            empty = &observer->streams[old_capacity];
+        }
         if (corr == NULL) {
             corr = empty;
         }
@@ -1110,9 +1146,11 @@ static void g5sbi_h2_util_observer_message(void *user, const struct g5sbi_h2_mes
             corr->stream_id = message->stream_id;
             corr->request = signal;
         }
-    } else if (corr != NULL) {
-        corr->used = false;
     }
+    if (signal.user_key[0] == '\0') {
+        return;
+    }
+    (void)g5sbi_util_user_table_upsert(&observer->users, &signal, ctx->ts_ns);
     if (ctx->callback != NULL &&
         g5sbi_util_encode_tlv_frame(&signal, ctx->ts_ns, frame, sizeof(frame), &frame_len) == 0) {
         ctx->callback(ctx->user, &signal, frame, frame_len);
