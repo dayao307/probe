@@ -1730,7 +1730,7 @@ enum app_sig_load_status app_sig_snapshot_from_json(const char *json, size_t jso
             }
             if (pay_v != NULL) {
                 const char *ps = yyjson_get_str(pay_v);
-                size_t plen = ps != NULL ? strlen(ps) : 0U;
+                size_t plen = ps != NULL ? yyjson_get_len(pay_v) : 0U;
                 if (ps == NULL || plen == 0U || plen > APP_SIG_MAX_PAYLOAD_LEN) {
                     set_err(err, err_cap, "custom_apps[%zu].payload invalid", idx);
                     st = APP_SIG_ERR_FORMAT;
