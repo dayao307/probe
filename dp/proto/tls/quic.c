@@ -307,13 +307,12 @@ static enum proto_parse_status parse(struct proto_parse_ctx *ctx, const uint8_t 
         while (in.n && !s->stopped) {
             struct long_packet header;
             struct tls_bytes packet;
-            if (!long_header(in, &header)) {
+            if (!long_header(in, &header) || !tls_take(&in, header.total, &packet)) {
                 if (in.n == length && !s->have_keys) {
                     status = PROTO_PARSE_REJECT;
                 }
                 break;
             }
-            (void)tls_take(&in, header.total, &packet);
             if (!header.type) {
                 status = initial(s, packet, &header, dir);
             }
