@@ -430,6 +430,7 @@ printf '本地质量门禁开始：%s\n' "$(date -Is)"
 printf '日志文件：%s\n' "$LOG_PATH"
 run_gate "依赖与工具探测" check_tools
 run_gate "依赖镜像认证与 CA" bash tests/scripts/test_download_deps.sh
+run_gate "GitHub x86 转发与 GitLab 汇总" bash tests/scripts/test_ci_github_x86.sh
 
 if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "第三方依赖许可证清单" python3 tools/check_dependencies.py

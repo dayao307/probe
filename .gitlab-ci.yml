@@ -7,6 +7,7 @@ workflow:
 
 stages:
   - verify
+  - summary
 
 default:
   interruptible: true
@@ -25,15 +26,17 @@ variables:
 x86_64:
   stage: verify
   tags:
-    - x86_64
+    - kunpeng
+  timeout: 100 minutes
   variables:
-    PROBE_REQUIRE_CROSS: "1"
+    GIT_DEPTH: "0"
   rules:
-    # 暂无可访问内网 GitLab 的 x86 Runner。
-    - when: manual
-      allow_failure: true
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_MERGE_REQUEST_PROJECT_ID'
+      when: never
+    - when: on_success
+  before_script: []
   script:
-    - ./tools/ci_local.sh
+    - bash tools/ci_github_x86.sh
 
 kunpeng:
   stage: verify
@@ -72,3 +75,21 @@ kunpeng:
       ) 2>&1 | tee build/logs/precheck.log || exit 1
   script:
     - ./tools/ci_local.sh
+
+summary:
+  stage: summary
+  tags:
+    - kunpeng
+  needs:
+    - job: x86_64
+      artifacts: true
+    - job: kunpeng
+      artifacts: true
+      optional: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_MERGE_REQUEST_PROJECT_ID'
+      when: never
+    - when: always
+  before_script: []
+  script:
+    - bash tools/ci_summary.sh
