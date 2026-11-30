@@ -1044,7 +1044,9 @@ static void g5sbi_h2_util_observer_merge_node(struct g5sbi_signal *signal,
     if (signal->roaming == G5SBI_ROAMING_UNKNOWN) {
         signal->roaming = node->roaming;
     }
-    if (node->key[0] != '\0') {
+    if (node->key[0] != '\0' &&
+        (signal->user_key[0] == '\0' ||
+         (strncmp(signal->user_key, "smctx:", 6U) == 0 && strncmp(node->key, "smctx:", 6U) != 0))) {
         g5sbi_h2_util_copy_text(signal->user_key, sizeof(signal->user_key), node->key,
                                 strlen(node->key));
     }
