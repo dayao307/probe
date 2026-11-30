@@ -25,7 +25,7 @@
 | 14 | T30 | 待评审（第 1 部分） | `feature/T30-part1` | 1 | nDPI 有界封装；第 2 部分待本分片合并 |
 | 15 | T31 | 待评审（第 2 部分） | 第 1 部分：#26；第 2 部分：`feature/T31-part2` | 2 | 第 2 部分 URL 多重解码与路径归一化、`http.*` 检测缓冲区、文件还原钩子、fuzz 与回归已完成，待评审合并 |
 | 16 | T32 | 已完成 | `feature/T32-dns` | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
-| 17 | T33 | 未开始 | — | 0 | |
+| 17 | T33 | 进行中 | — | 1 | 第 1 部分：TLS 解析与回归已实现；`88a6fd0` x86 26 通过/5 跳过/0 失败，鲲鹏 72 原生 25 通过/4 跳过/0 失败；生产接线和第 2 部分 QUIC 待完成 |
 | 18 | T34 | 未开始 | — | 0 | |
 | 19 | T35 | 未开始 | — | 0 | |
 | 20 | T36 | 未开始 | — | 0 | |
@@ -76,7 +76,31 @@
 - **门禁**：x86 `tools/ci_local.sh`（合并 main 后 `866f0c0`）为 27 通过、5 跳过、0 失败（退出码 0，`ci-local-20261130-024401.log`）；鲲鹏 920 原生（openEuler 24.03 SP1，GCC 12.3.1，`2db6268`）为 26 通过、4 跳过、0 失败（退出码 0，`ci-local-20261130-112138.log`），RTC 调度开销最大 2.87%。
 - **未完成事项**：解析阶段装配仍依赖 T30 注册表；文件落盘/哈希由 T44 消费 `http_config.file`；检测阶段（T40）尚未消费 `http.*` 缓冲区；Zlib 许可证登记仍待评审。
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md) 新增“第 2 部分补充”：`buffers` 带方向签名与缓冲区描述表、检测推送出口、`DETECT_BUF_F_EVASION`、通用文件还原 ops；均以模块内 `http_parser_ops`/`http_config` 过渡，未修改 `dp/include/`、`schema/`。
-- **下一步**：T31 完成；T32 已合并（#30），下一任务 **T33 第 1 部分**（`feature/T33-part1`），提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「提示词（第 1 个会话）」。
+- **下一步**：T31 完成；T32（#30）与 T33 第 1 部分（#29）已合并，下一任务 **T33 第 2 部分**（`feature/T33-part2`），提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
+
+### 2026-11-28｜T33 第 1 部分交接
+
+- **任务/分片**：T33 第 1 部分（`feature/T33-part1`，基于 `origin/main` `e722f36`）。
+- **完成内容**：双向流式解析 TLS ClientHello、ServerHello 和明文 X.509 DER 叶证书；
+  提取 SNI、ALPN、JA3/JA3S/JA4、证书指纹和有效期，冷路径验签判断自签名；
+  TLS 检测缓冲区、单事务冲刷、T12/T28 话单 TLV 适配。补齐 cmocka、PCAP、fuzz
+  harness、微基准和模块说明。
+- **验证**：8 个 TLS PCAP 样本在 RTC 与 pipeline3 下 **288/288** 字段一致；
+  TLS 模块生产源码行覆盖率 **87.45%**；aarch64 交叉编译、QEMU 4 项 cmocka 全过。
+  x86 每会话 **83,008 B**，ClientHello **1124.93 ns/包**、有保护记录 **15.31 ns/包**。
+  `88a6fd0` 的 x86 `tools/ci_local.sh`（libFuzzer 单独绑核）：**26 通过、5 跳过、0 失败**（退出码 0）。
+  同一提交在鲲鹏 72（openEuler 24.03 SP1、GCC 12.3.1、DPDK 24.11.3）原生运行
+  `tools/ci_local.sh`：**25 通过、4 跳过、0 失败**（退出码 0）。
+  跳过项：ClickHouse DDL（未安装 `clickhouse-local`）、aarch64 Meson configure（由原生构建覆盖）、
+  热路径性能基准（T71 未实现）、Suricata 夜间对照。
+  TLS libFuzzer 持续 **3601 秒、90,521,823 次执行**，无崩溃或 ASan/UBSan 报错。
+- **未完成事项**：T30 第 1 部分已提供应用识别阶段，
+  尚无生产解析器分发及生命周期接线；检测 ID 和冷路径验签/T28 话单装配待接入。QUIC 不在本分片。
+- **接口变更申请**：[T33-TLS 解析器接线](interface-change/T33-TLS解析器接线.md)；
+  未修改 `dp/include/` 或 `schema/`。
+- **下一步**：第 1 部分合入后，继续 **T33 第 2 部分**（`feature/T33-part2`，
+  QUIC Initial 解密与 SNI/ALPN），提示词见 `docs/AI开发提示词.md`
+  「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
 
 ### 2026-11-28｜T32 DNS 交接
 
