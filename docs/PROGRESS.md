@@ -468,7 +468,7 @@
 
 ### 2026-11-27｜G5SBI 5G N11/N16 漫游信令交接
 
-- **任务/分片**：序列外用户直接需求（分支 `devin/1795767360-g5-roaming-sbi`，基于 `origin/main` `0380b63`）。
+- **任务/分片**：序列外用户直接需求（分支 `devin/1795767360-g5-roaming-sbi`，基于 `origin/main` `5164a5f`）。
 - **完成内容**：
   - 新增 `dp/proto/g5sbi`：按 TS 29.502/29.518/23.003 的字段约定解析 N11/N16 SBI JSON，识别 Create/Update/Release/Retrieve SM Context、Create UE Context、N1N2 Transfer 与切换 Update。
   - 新增漫游方向判定：以 SUPI 归属 PLMN、`servingNetwork` 与配置的本地 PLMN 判定 `roam-in`/`roam-out`/非漫游/第三方漫游；无本地 PLMN 时只按接口启发式推断并在依据字段中说明。
@@ -477,7 +477,7 @@
   - 输出模块私有 `G5LT` 二进制 TLV 日志（`0xE000` 起字段，避免改动冻结 schema）；新增 `decode_tlv_util.py` 转 JSON Lines，`probe-g5sbi-replay` 回放已解密且 TCP 重组后的双向 HTTP/2 字节流并输出 TLV 与 `users.jsonl`。
   - 新增 cmocka 单测、端到端回放回归、libFuzzer harness 与 CI 1000 次冒烟；DEPENDENCIES.yaml 增加可选 nghttp2（MIT）说明。 后续按用户要求将共用源码统一改为 `_util` 文件结尾和 `g5sbi_util_`/`g5sbi_h2_util_` 等函数前缀，并补齐每个函数的名称、功能及参数输入/输出说明。
 - **未完成事项**：尚未接入实时 DPDK/T23 TCP 重组流水线，不做 TLS 解密与 NAS/N2 容器内部解码；境外 IMSI 的 MNC 长度存在规范内歧义，生产部署应配置本地 PLMN 并在后续引入 PLMN 前缀表；用户节点尚未接入 dp/xdr 补充信息框架。
-- **验证**：x86_64 `tools/ci_local.sh` 22 通过、6 跳过、0 失败；22 项 Meson 测试（含 `g5sbi-unit`、`g5sbi-replay`）、clang-format/clang-tidy、ASan/UBSan、PCAP/net_pcap、微基准及 libFuzzer 冒烟均通过；`tools/check_dependencies.py` 手动复跑为 12 项、0 问题。鲲鹏原生门禁未跑：已请求本地机接入但未连接，直连 192.168.1.70 SSH 超时。
+- **验证**：同步最新 main 并完成评审修复后，x86_64 `tools/ci_local.sh` 27 通过、5 跳过、0 失败（`build/logs/ci-local-20261130-072036.log`）；48 项 Meson 测试（含 `g5sbi-unit`、`g5sbi-replay`）、clang-format/clang-tidy、ASan/UBSan、PCAP/net_pcap、微基准及 libFuzzer 冒烟均通过。鲲鹏原生门禁未跑：已请求本地机接入但未连接，直连 192.168.1.70 SSH 超时。
 - **接口变更申请**：`docs/interface-change/G5SBI-5G漫游信令.md`；未修改冻结的 `dp/include/` 与 `schema/`，当前使用模块私有 TLV 过渡。
 - **下一步**：评审并合入本 PR；随后按接口变更申请分配正式 schema 字段，接入 T23 重组输出/TLS 明文边界与 dp/xdr 用户关联。
 
