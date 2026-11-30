@@ -366,13 +366,14 @@ static bool extract_http_host(const uint8_t *payload, uint32_t payload_len, char
         while (pos < limit && payload[pos] != '\n') {
             pos++;
         }
+        if (pos >= limit) {
+            break; /* 当前段未见换行符，避免截断 Host 误匹配 / Incomplete line across TCP split */
+        }
         uint32_t line_end = pos;
         if (line_end > line_start && payload[line_end - 1U] == '\r') {
             line_end--;
         }
-        if (pos < limit) {
-            pos++;
-        }
+        pos++;
         if (line_end == line_start) {
             break; /* 头部结束 / End of headers */
         }
