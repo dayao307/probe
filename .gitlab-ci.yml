@@ -28,6 +28,10 @@ x86_64:
     - x86_64
   variables:
     PROBE_REQUIRE_CROSS: "1"
+  rules:
+    # 暂无可访问内网 GitLab 的 x86 Runner。
+    - when: manual
+      allow_failure: true
   script:
     - ./tools/ci_local.sh
 

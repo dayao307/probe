@@ -11,8 +11,8 @@
 | 文件:行 | 迁移前 | 迁移后 |
 |---|---|---|
 | `.gitlab-ci.yml:1–6` | 没有显式流水线触发规则 | MR、默认分支 push、手动（Run pipeline）、标签均可触发；普通分支 push 不单独运行 |
-| `.gitlab-ci.yml:11–30` | 无日志制品、Go 代理、内网依赖地址和交叉检查强制开关 | 总是尝试上传 `build/logs/`（含依赖安装失败日志），使用 `https://goproxy.cn,direct` 与 GitLab 包库；x86_64 设置 `PROBE_REQUIRE_CROSS=1` |
-| `.gitlab-ci.yml:34–70` | 鲲鹏有标签，无作业条件，与 x86 同样执行环境安装 | 保留 `kunpeng` 标签；仅当 `KUNPENG_RUNNER=true` 执行，排除 fork MR。鲲鹏改为只预检 Go 1.22.x、golangci-lint 1.64.8 和六项 pkg-config 依赖，写入 `build/logs/precheck.log`，失败即停止；x86 仍按原流程安装依赖 |
+| `.gitlab-ci.yml:11–36` | 无日志制品、Go 代理、内网依赖地址和交叉检查强制开关 | 总是尝试上传 `build/logs/`（含依赖安装失败日志），使用 `https://goproxy.cn,direct` 与 GitLab 包库；x86_64 设置 `PROBE_REQUIRE_CROSS=1`，暂改为手动且不阻塞流水线 |
+| `.gitlab-ci.yml:38–74` | 鲲鹏有标签，无作业条件，与 x86 同样执行环境安装 | 保留 `kunpeng` 标签；仅当 `KUNPENG_RUNNER=true` 执行，排除 fork MR。鲲鹏改为只预检 Go 1.22.x、golangci-lint 1.64.8 和六项 pkg-config 依赖，写入 `build/logs/precheck.log`，失败即停止；x86 手动运行时仍按原流程安装依赖 |
 | `tools/bootstrap_deps.sh:4,107–122` | 通用镜像只执行不带认证和 CA 参数的 curl | 通用镜像调用 `download_deps_mirror`；本地缓存与旧 GitHub Release 分支不变；下载后的固定 SHA-256 校验不变（`:126–148`） |
 | `tools/download_deps.sh:3–36` | 无认证下载工具 | 同实例默认发 `JOB-TOKEN`；显式令牌默认发 `PRIVATE-TOKEN`；可配置 CA。带令牌的下载要求 HTTPS 且不跟随跳转 |
 | `tools/ci_local.sh:432`、`tests/scripts/test_download_deps.sh:1–59` | 无镜像认证测试 | 在现有本地门禁中核对实际传给 curl 的认证头、CA、跳转控制和 URL 范围，不访问内网 |
@@ -29,12 +29,13 @@
 ## 70 实际部署记录
 
 - 仓库只推送了 heads 和 tags，未使用 `git push --mirror`；迁移 MR 为 [!1](https://192.168.1.70/devin_zengbiao/probe/-/merge_requests/1)。
-- [MR 流水线 9](https://192.168.1.70/devin_zengbiao/probe/-/pipelines/9) 只生成了 `x86_64` job。根因是鲲鹏的 fork 排除规则引用了 GitLab 未定义的目标项目 ID 变量，导致同项目 MR 的来源项目 ID 与空值比较时也触发 `when: never`。修正 `.gitlab-ci.yml:41`，用 `CI_MERGE_REQUEST_PROJECT_ID` 与 `CI_MERGE_REQUEST_SOURCE_PROJECT_ID` 比较：同项目 MR 在开关启用时允许跑鲲鹏，fork MR 仍排除。
+- [MR 流水线 9](https://192.168.1.70/devin_zengbiao/probe/-/pipelines/9) 只生成了 `x86_64` job。根因是鲲鹏的 fork 排除规则引用了 GitLab 未定义的目标项目 ID 变量，导致同项目 MR 的来源项目 ID 与空值比较时也触发 `when: never`。修正 `.gitlab-ci.yml:45`，用 `CI_MERGE_REQUEST_PROJECT_ID` 与 `CI_MERGE_REQUEST_SOURCE_PROJECT_ID` 比较：同项目 MR 在开关启用时允许跑鲲鹏，fork MR 仍排除。
 - 鲲鹏 Runner 为 `kunpeng-70-shell`（openEuler 24.03，aarch64），executor 为 `shell`，以 `gitlab-runner` 用户运行；标签为 `kunpeng`、`aarch64`、`openeuler`，不接收 untagged 作业。CA 文件为 `/etc/gitlab-runner/certs/192.168.1.70.crt`。
 - GitLab Runner **19.6.1** 通过清华镜像安装；仓库配置在 `/etc/yum.repos.d/gitlab-runner-tuna.repo`，`enabled=0`，RPM 依赖的 helper-images 随 dnf 安装。
 - Runner 环境：`XDRUP_SKIP_DOCKER=1`，`GOPROXY` 使用 `goproxy.cn`，`PKG_CONFIG_PATH=/usr/local/lib64/pkgconfig:/opt/probe-deps/lib64/pkgconfig:/opt/probe-deps/lib/pkgconfig:/opt/probe-deps/vectorscan/lib64/pkgconfig`。第四个目录存放 Vectorscan 的 `libhs.pc`。
 - Go 预装在 `/usr/local/go`，golangci-lint **1.64.8** 已安装到 `/usr/local/bin`，Meson 为 **1.3.1**。项目变量 `KUNPENG_RUNNER=true`。鲲鹏 CI 复用这些预装依赖，不运行 `setup_env.sh`。
 - 包库 `probe-deps/2026.11` 已上传 **13 个文件和 `SHA256SUMS`**。目前明确待补传 `golangci-lint-1.64.8-linux-amd64.tar.gz` 和 `probe-deps-x86_64-ubuntu22.04.tar.gz`；x86 Runner 尚未配置。
+- 现有 x86_64 Ubuntu 22.04 VM 直连 `https://192.168.1.70/` 超时，暂不能用作 GitLab Runner。GitLab 的 `x86_64` job 暂改为手动且不阻塞；暂以 VM 上 `tools/ci_local.sh` 的本地结果作为 x86 门禁依据（29 通过、5 跳过、0 失败；日志 `build/logs/ci-local-20261130-075859.log`）。待内网 x86_64 Ubuntu 22.04 机器到位，注册带 `x86_64` 标签的 Runner，验收后移除临时手动规则，恢复自动运行。
 
 ## 迁库与 Runner 配置
 
