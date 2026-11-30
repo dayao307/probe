@@ -320,19 +320,43 @@ static void copy_text(struct tls_text *out, struct tls_bytes value, size_t max, 
     *cut |= value.n > max;
 }
 
-static void save_alpn(struct tls_session *s, struct tls_bytes values)
+static void save_alpn(struct tls_text *alpn, uint8_t *count, bool *cut,
+                      const struct tls_limits *limits, struct tls_bytes values)
 {
-    struct tls_record *r = &s->record;
     struct tls_bytes item;
-    r->alpn_count = 0;
-    r->alpn_cut = false;
+    *count = 0;
+    *cut = false;
     while (values.n && tls_vec(&values, 1, &item)) {
-        if (r->alpn_count == s->limits.alpn_entries) {
-            r->alpn_cut = true;
+        if (*count == limits->alpn_entries) {
+            *cut = true;
             break;
         }
-        copy_text(&r->alpn[r->alpn_count++], item, s->limits.alpn_bytes, &r->alpn_cut);
+        copy_text(&alpn[(*count)++], item, limits->alpn_bytes, cut);
     }
+}
+
+static void save_sni(struct tls_text *sni, bool *cut, uint16_t limit, struct tls_bytes value)
+{
+    sni->len = 0;
+    *cut = false;
+    if (value.n) {
+        copy_text(sni, value, limit, cut);
+    }
+}
+
+enum proto_parse_status tls_client_hello_metadata(struct tls_bytes msg,
+                                                  const struct tls_limits *limits,
+                                                  struct tls_text *sni, bool *sni_cut,
+                                                  struct tls_text *alpn, uint8_t *alpn_count,
+                                                  bool *alpn_cut)
+{
+    struct hello h = {0};
+    enum proto_parse_status status = read_hello(msg, true, &h);
+    if (status == PROTO_PARSE_OK) {
+        save_sni(sni, sni_cut, limits->sni, h.sni);
+        save_alpn(alpn, alpn_count, alpn_cut, limits, h.alpn);
+    }
+    return status;
 }
 
 enum proto_parse_status tls_hello(struct tls_session *s, struct tls_bytes msg, bool client,
@@ -346,12 +370,8 @@ enum proto_parse_status tls_hello(struct tls_session *s, struct tls_bytes msg, b
     struct tls_record *r = &s->record;
     *retry = h.retry;
     if (client) {
-        r->sni.len = 0;
-        r->sni_cut = false;
-        if (h.sni.n) {
-            copy_text(&r->sni, h.sni, s->limits.sni, &r->sni_cut);
-        }
-        save_alpn(s, h.alpn);
+        save_sni(&r->sni, &r->sni_cut, s->limits.sni, h.sni);
+        save_alpn(r->alpn, &r->alpn_count, &r->alpn_cut, &s->limits, h.alpn);
         ja3(&h, true, r->ja3);
         ja4(&h, r->ja4);
         s->session_id_len = h.session_id.n;
@@ -364,7 +384,7 @@ enum proto_parse_status tls_hello(struct tls_session *s, struct tls_bytes msg, b
                          : h.session_id.n && h.session_id.n == s->session_id_len &&
                                !memcmp(h.session_id.p, s->session_id, h.session_id.n);
         if (h.alpn.n) {
-            save_alpn(s, h.alpn);
+            save_alpn(r->alpn, &r->alpn_count, &r->alpn_cut, &s->limits, h.alpn);
         }
         ja3(&h, false, r->ja3s);
     }

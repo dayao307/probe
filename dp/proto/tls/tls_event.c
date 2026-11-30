@@ -1,4 +1,5 @@
 #include "gen/xdr_fields.h"
+#include "quic.h"
 #include "tls_event.h"
 #include "tls_internal.h"
 
@@ -44,6 +45,69 @@ static bool list_valid(const struct tls_text *list, size_t n, size_t max)
         }
     }
     return true;
+}
+
+bool quic_event_encode(const struct quic_record *r, uint64_t session_id,
+                       const struct pkt_meta *meta, uint16_t lcore, uint8_t *out, size_t capacity,
+                       size_t *written)
+{
+    static const char *const states[] = {"complete", "incomplete", "gap", "timeout"};
+    static const uint8_t type[] = "quic";
+    static const uint8_t version[] = "0x00000001";
+    static const uint8_t cut = 1;
+    if (!r || !out || !written || capacity < DP_EVENT_HEADER_SIZE || r->version != 1 ||
+        (unsigned)r->txn_state >= sizeof(states) / sizeof(states[0]) || r->sni.len > 253 ||
+        !list_valid(r->alpn, r->alpn_count, TLS_ALPN_MAX)) {
+        return false;
+    }
+    uint8_t seq[4], start[8], duration[8], alpn[TLS_ALPN_MAX * (3 * TLS_TEXT_MAX + 2)];
+    le(seq, r->txn_seq, sizeof(seq));
+    struct dp_event_tlv tlvs[10];
+    size_t n = 0;
+#define ADD(id, ptr, len)                                                                          \
+    (tlvs[n++] = (struct dp_event_tlv){DP_XDR_QUIC_FIELD_##id, (len), (const uint8_t *)(ptr)})
+    ADD(RECORD_TYPE, type, sizeof(type) - 1);
+    ADD(TXN_SEQ, seq, sizeof(seq));
+    ADD(TXN_STATE, states[r->txn_state], strlen(states[r->txn_state]));
+    ADD(QUIC_VERSION, version, sizeof(version) - 1);
+    if (r->start_ns) {
+        le(start, r->start_ns, sizeof(start));
+        ADD(TS, start, sizeof(start));
+        if (r->end_ns >= r->start_ns) {
+            le(duration, (r->end_ns - r->start_ns) / 1000000U, sizeof(duration));
+            ADD(RESP_TIME_MS, duration, sizeof(duration));
+        }
+    }
+    if (r->sni.len) {
+        ADD(QUIC_SNI, r->sni.data, r->sni.len);
+    }
+    if (r->sni_cut) {
+        ADD(QUIC_SNI_TRUNCATED, &cut, 1);
+    }
+    if (r->alpn_count) {
+        ADD(QUIC_ALPN, alpn, encode_list(alpn, r->alpn, r->alpn_count, true));
+    }
+    if (r->alpn_cut) {
+        ADD(QUIC_ALPN_TRUNCATED, &cut, 1);
+    }
+#undef ADD
+
+    size_t payload;
+    if (dp_event_tlvs_encode(out + DP_EVENT_HEADER_SIZE, capacity - DP_EVENT_HEADER_SIZE, tlvs, n,
+                             &payload) != DP_EVENT_OK) {
+        return false;
+    }
+    struct dp_event_header hdr = {
+        .magic = DP_EVENT_MAGIC,
+        .version = DP_EVENT_VERSION,
+        .type = DP_EVENT_XDR,
+        .length = (uint32_t)(DP_EVENT_HEADER_SIZE + payload),
+        .lcore_id = lcore,
+        .tsc = meta ? meta->timestamp_tsc : 0,
+        .session_id = session_id,
+    };
+    *written = hdr.length;
+    return dp_event_header_encode(out, &hdr) == DP_EVENT_OK;
 }
 
 static const char *version_name(uint16_t version)

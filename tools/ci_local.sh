@@ -397,6 +397,9 @@ fuzzer_check() {
     local dns_corpus_dir="build/fuzz/corpus-dns-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_dns.py --fuzz-corpus "$dns_corpus_dir" || return 1
     build/fuzz/dp/proto/dns/fuzz-dns -runs=1000 "$dns_corpus_dir" || fuzz_status=1
+    local quic_corpus_dir="build/fuzz/corpus-quic-ci-$(date +%s)"
+    python3 tests/pcap/gen/quic_fixture.py --fuzz-corpus "$quic_corpus_dir" || return 1
+    build/fuzz/dp/proto/tls/fuzz-quic -runs=1000 "$quic_corpus_dir" || fuzz_status=1
     local http_corpus_dir="build/fuzz/corpus-http-ci-$(date +%s)"
     python3 dp/proto/http/fuzz_seed.py "$http_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-http-libfuzzer" \

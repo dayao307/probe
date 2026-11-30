@@ -1,0 +1,27 @@
+{
+  "t33-reordered-initial.pcap": [
+    {
+      "record_type": "quic",
+      "txn_seq": 1,
+      "ts": 1760000000000000000,
+      "quic_version": "0x00000001",
+      "txn_state": "complete",
+      "resp_time_ms": 3,
+      "quic_sni": "quic.fixture",
+      "quic_alpn": [
+        "h3",
+        "h3-test"
+      ]
+    }
+  ],
+  "t33-incomplete-initial.pcap": [
+    {
+      "record_type": "quic",
+      "txn_seq": 1,
+      "ts": 1760000000000000000,
+      "quic_version": "0x00000001",
+      "txn_state": "incomplete",
+      "resp_time_ms": 0
+    }
+  ]
+}
