@@ -585,6 +585,11 @@ static bool valid_side(uint8_t side)
     return side == APP_MATCH_DST || side == APP_MATCH_SRC || side == APP_MATCH_ANY;
 }
 
+static bool valid_sig_app_id(uint16_t app_id)
+{
+    return app_id >= APP_ID_SIG_BASE && app_id <= APP_ID_CUSTOM_MAX;
+}
+
 enum app_sig_load_status app_sig_snapshot_build(const struct app_sig_bundle *bundle,
                                                 struct app_sig_snapshot **out, char *err,
                                                 size_t err_cap)
@@ -615,7 +620,7 @@ enum app_sig_load_status app_sig_snapshot_build(const struct app_sig_bundle *bun
         const struct app_sig_app_def *a = &bundle->apps[i];
         size_t nlen = strnlen(a->name, APP_SIG_MAX_NAME);
         size_t clen = strnlen(a->category, APP_SIG_MAX_CATEGORY);
-        if (a->app_id == APP_ID_UNKNOWN || nlen == 0U || nlen == APP_SIG_MAX_NAME ||
+        if (!valid_sig_app_id(a->app_id) || nlen == 0U || nlen == APP_SIG_MAX_NAME ||
             clen == APP_SIG_MAX_CATEGORY) {
             set_err(err, err_cap, "invalid app metadata entry at index %zu", i);
             return APP_SIG_ERR_FORMAT;
@@ -626,7 +631,7 @@ enum app_sig_load_status app_sig_snapshot_build(const struct app_sig_bundle *bun
     for (size_t i = 0U; i < bundle->domain_count; i++) {
         const struct app_sig_domain_def *d = &bundle->domains[i];
         size_t raw_len = strnlen(d->domain, sizeof(d->domain));
-        if (d->app_id == APP_ID_UNKNOWN || raw_len == 0U || raw_len == sizeof(d->domain)) {
+        if (!valid_sig_app_id(d->app_id) || raw_len == 0U || raw_len == sizeof(d->domain)) {
             set_err(err, err_cap, "invalid domain entry at index %zu", i);
             return APP_SIG_ERR_FORMAT;
         }
@@ -647,7 +652,7 @@ enum app_sig_load_status app_sig_snapshot_build(const struct app_sig_bundle *bun
 
     for (size_t i = 0U; i < bundle->ip_prefix_count; i++) {
         const struct app_sig_ip_def *ip = &bundle->ip_prefixes[i];
-        if (ip->app_id == APP_ID_UNKNOWN || !valid_side(ip->match_side)) {
+        if (!valid_sig_app_id(ip->app_id) || !valid_side(ip->match_side)) {
             set_err(err, err_cap, "invalid IP prefix entry at index %zu", i);
             return APP_SIG_ERR_FORMAT;
         }
@@ -671,7 +676,7 @@ enum app_sig_load_status app_sig_snapshot_build(const struct app_sig_bundle *bun
 
     for (size_t i = 0U; i < bundle->custom_rule_count; i++) {
         const struct app_sig_custom_def *c = &bundle->custom_rules[i];
-        if (c->app_id == APP_ID_UNKNOWN || c->rule_id == 0U || !valid_side(c->ip_match_side) ||
+        if (!valid_sig_app_id(c->app_id) || c->rule_id == 0U || !valid_side(c->ip_match_side) ||
             !valid_side(c->port_match_side)) {
             set_err(err, err_cap, "invalid custom rule header at index %zu", i);
             return APP_SIG_ERR_FORMAT;
