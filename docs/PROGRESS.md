@@ -22,10 +22,10 @@
 | 11 | T28 | 已合并 | 第 1 部分：#22；第 2 部分：#24 | 2 | 话单输出框架、文件 sink（JSONL/CSV、切分、.ok 清单、压缩线程、目录上限）与 `probe-xdr-up`（SFTP/FTP/Redis）已完成；鲲鹏原生门禁已随 T30 第 1 部分（#25）补测通过 |
 | 12 | T26 | 已合并（#20） | 第 1 部分：#18；第 2 部分：#20 | 2 | ClickHouse 索引、热区覆盖与温区迁移已实现；告警回填及主链装配待接入 |
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
-| 14 | T30 | 待评审（第 2 部分） | 第 1 部分：#25；第 2 部分：`feature/T30-part2` | 2 | nDPI 6.0 有界封装（#25 已合入）+ 自研域名/SNI/IP 前缀特征库、RCU 热更新与自定义应用；x86 与鲲鹏均 0 FAIL |
-| 15 | T31 | 未开始 | — | 0 | |
-| 16 | T32 | 未开始 | — | 0 | |
-| 17 | T33 | 未开始 | — | 0 | |
+| 14 | T30 | 待评审（第 2 部分） | 第 1 部分：#25；第 2 部分：#31 | 2 | nDPI 6.0 有界封装（#25 已合入）+ 自研域名/SNI/IP 前缀特征库、RCU 热更新与自定义应用；x86 与鲲鹏均 0 FAIL |
+| 15 | T31 | 进行中 | 第 1 部分：#26 | 1 | HTTP/1.x 行/头/字段、chunked、gzip/deflate（限解压比与输出）已完成；第 2 部分待做 |
+| 16 | T32 | 已完成 | #30 | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
+| 17 | T33 | 进行中 | 第 1 部分：#29 | 1 | 第 1 部分：TLS 解析与回归已实现；`88a6fd0` x86 26 通过/5 跳过/0 失败，鲲鹏 72 原生 25 通过/4 跳过/0 失败；生产接线和第 2 部分 QUIC 待完成 |
 | 18 | T34 | 未开始 | — | 0 | |
 | 19 | T35 | 未开始 | — | 0 | |
 | 20 | T36 | 未开始 | — | 0 | |
@@ -65,7 +65,7 @@
 
 ### 2026-11-30｜T30 第 2 部分交接
 
-- **任务/分片**：T30 第 2 部分（`feature/T30-part2`，基于 `origin/main` `9cc6f63`，含 T30 第 1 部分 `#25`）。
+- **任务/分片**：T30 第 2 部分（`feature/T30-part2`，PR #31，基于 `origin/main` `9cc6f63` 并合入含 T31 第 1 部分 `#26`、T32 `#30`、T33 第 1 部分 `#29` 的最新 `main`）。
 - **完成内容**：
   - 新增 `dp/app/app_sig.h` 与 `dp/app/app_sig.c`：实现自研域名/SNI 特征库（精确匹配优先于最长后缀匹配，热路径无分配提取 TLS ClientHello SNI、HTTP/1.x Host、DNS QNAME）、IPv4/IPv6 CIDR 最长前缀匹配（LPM）、用户自定义应用（IPv4/IPv6 CIDR、L4 协议、端口范围、域名/SNI、有界载荷字面量/十六进制多条件 AND 与优先级排序）、yyjson JSON 加载与严格边界校验、以及基于冻结 `dp_rcu_domain` 的不可变快照原子发布与宽限期延迟回收。
   - 将自研特征库与 RCU 快照集成进 `app_ndpi_stage`（每批一次 RCU 读锁，优先级：自定义应用 → 域名/SNI → nDPI 6.0 → IP 前缀兜底），提供 `app_ndpi_worker_attach_sig()` 与 `app_ndpi_resolve_app()`。
@@ -75,8 +75,57 @@
   - x86_64 `tools/ci_local.sh`：**27 通过、5 跳过、0 失败**（`app_sig sni+rcu 98.79 ns/pkt`、`custom+rcu 80.57 ns/pkt`、`ip_lpm+rcu 21.78 ns/pkt`；`app_ndpi classify 1915.92 ns/pkt`、`complete 4.60 ns/pkt`）。
   - 鲲鹏 920 原生 `tools/ci_local.sh`（`/home/probe-t30-part2`）：**26 通过、4 跳过、0 失败**（`app_sig sni+rcu 166.58 ns/pkt`、`custom+rcu 124.88 ns/pkt`、`ip_lpm+rcu 37.08 ns/pkt`；`app_ndpi classify 3649.99 ns/pkt`、`complete 5.55 ns/pkt`）。
 - **接口变更申请**：延续并补充 [T30 应用识别阶段接入](interface-change/T30-应用识别阶段接入.md)（补充自研/自定义应用 ID 命名空间与 RCU 热更新/名称解析过渡说明）；未修改冻结的 `dp/include/`、`schema/`。
-- **下一步**：T30 全部完成。待本 PR 合入 `main` 后，按主序列启动 **T31 第 1 部分**（`feature/T31-part1`，HTTP/1.x 协议解析）；提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「提示词（第 1 个会话）」。
+- **下一步**：T30 全部完成。当前 `main` 已合入 T31 第 1 部分（#26）、T32（#30）与 T33 第 1 部分（#29）；待本 PR 合入后，按主序列继续 **T31 第 2 部分**（`feature/T31-part2`，HTTP/1.x 抗逃逸、检测缓冲区与文件还原钩子），提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「续接提示词（第 2 个会话）」。
 
+### 2026-11-28｜T33 第 1 部分交接
+
+- **任务/分片**：T33 第 1 部分（`feature/T33-part1`，基于 `origin/main` `e722f36`）。
+- **完成内容**：双向流式解析 TLS ClientHello、ServerHello 和明文 X.509 DER 叶证书；
+  提取 SNI、ALPN、JA3/JA3S/JA4、证书指纹和有效期，冷路径验签判断自签名；
+  TLS 检测缓冲区、单事务冲刷、T12/T28 话单 TLV 适配。补齐 cmocka、PCAP、fuzz
+  harness、微基准和模块说明。
+- **验证**：8 个 TLS PCAP 样本在 RTC 与 pipeline3 下 **288/288** 字段一致；
+  TLS 模块生产源码行覆盖率 **87.45%**；aarch64 交叉编译、QEMU 4 项 cmocka 全过。
+  x86 每会话 **83,008 B**，ClientHello **1124.93 ns/包**、有保护记录 **15.31 ns/包**。
+  `88a6fd0` 的 x86 `tools/ci_local.sh`（libFuzzer 单独绑核）：**26 通过、5 跳过、0 失败**（退出码 0）。
+  同一提交在鲲鹏 72（openEuler 24.03 SP1、GCC 12.3.1、DPDK 24.11.3）原生运行
+  `tools/ci_local.sh`：**25 通过、4 跳过、0 失败**（退出码 0）。
+  跳过项：ClickHouse DDL（未安装 `clickhouse-local`）、aarch64 Meson configure（由原生构建覆盖）、
+  热路径性能基准（T71 未实现）、Suricata 夜间对照。
+  TLS libFuzzer 持续 **3601 秒、90,521,823 次执行**，无崩溃或 ASan/UBSan 报错。
+- **未完成事项**：T30 第 1 部分已提供应用识别阶段，
+  尚无生产解析器分发及生命周期接线；检测 ID 和冷路径验签/T28 话单装配待接入。QUIC 不在本分片。
+- **接口变更申请**：[T33-TLS 解析器接线](interface-change/T33-TLS解析器接线.md)；
+  未修改 `dp/include/` 或 `schema/`。
+- **下一步**：第 1 部分合入后，继续 **T33 第 2 部分**（`feature/T33-part2`，
+  QUIC Initial 解密与 SNI/ALPN），提示词见 `docs/AI开发提示词.md`
+  「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
+
+### 2026-11-28｜T32 DNS 交接
+
+- **任务/分片**：T32（`feature/T32-dns`，从 `e722f36` 开发，同步 `origin/main` `ce06ece`）；依用户的并行开发指令推进，不实现其它任务。
+- **完成内容**：DNS UDP/TCP（TCP 长度前缀跨段、双方向、T23 重组适配）；向低偏移的有界压缩指针；常见 RR、EDNS 和未知 RR 保留；事务配对、重传、超时、满表淘汰、缺口与关闭冲刷；T11 检测缓冲、解析器注册适配及 T12 话单事件编码。新增 cmocka、RTC/三级 pipeline PCAP 逐字段回归、ASan/UBSan libFuzzer 和微基准。
+- **x86_64 验证**：同步 main 后，`tools/ci_local.sh` 为 27 通过、5 跳过、0 失败（退出码 0，`ci-local-20261128-075730.log`），包含 DNS libFuzzer 1000 次冒烟。6 个 PCAP、7 条话单、121/121 字段吻合；生产源码行覆盖率 595/759（78.39%）。本次 UDP 微基准 175.09 ns/包；固定会话上下文 UDP 2368 B / TCP 133504 B。
+- **鲲鹏验证**：73 设备（aarch64，openEuler 24.03 SP1，GCC 12.3.1-67），在 `e7e0602` 上原生运行 `tools/ci_local.sh`：25 通过、4 跳过、0 失败（退出码 0，`ci-local-20261128-152115.log`）。RTC 调度开销最大 2.66%，pipeline 每跳 13.35 ns。DNS UDP 微基准 224.20 ns/包，固定会话上下文 UDP 2432 B / TCP 133632 B。因 `atmoz/sftp:alpine` 只有 amd64 镜像，鲲鹏以 `XDRUP_SKIP_DOCKER=1` 跳过 Docker SFTP 测试；该测试已在 x86 覆盖。
+- **长时模糊测试**：x86 DNS libFuzzer 连续运行 3601 秒，执行 58,120,895 次，无崩溃或 ASan/UBSan 报错（`build/logs/t32-fuzz-1h.log`）。
+- **未完成事项**：主链 stream/gap/close 与检测注册装配待接口评审。
+- **接口变更申请**：[T32-DNS解析器接入](interface-change/T32-DNS解析器接入.md)；冻结的 `dp/include/`、`schema/` 未改。
+- **下一步**：**T33 第 1 部分**（`feature/T33-part1`）；提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「提示词（第 1 个会话）」。
+
+### 2026-11-28｜T31 第 1 部分交接
+
+- **任务/分片**：T31 第 1 部分（`feature/T31-part1`，PR #26，基于 `origin/main` `e722f36`，已合入含 T30 第 1 部分 `#25` 的最新 `main`）。
+- **完成内容**：
+  - 新增 `dp/proto/http`：HTTP/1.x 双向流式状态机（任意字节切分）、请求/状态行与头部解析，提取 method/host/uri/version/status/UA/referer/XFF/cookie/请求与响应 Content-Type/体长度/location/server/auth_user（Basic/Digest，不存口令），字段截断可配置并输出 `*_truncated`。
+  - chunked（含扩展与 trailer）、CL/TE 判定（RFC 9112 §6.3，走私类异常计数）、HEAD/1xx/204/304/CONNECT/101 处理；每会话 8 个事务表，满时最旧事务提前输出并计数；会话结束冲刷 `incomplete`/`gap`；缺口跳过或重新同步。
+  - gzip/x-gzip/deflate（zlib 封装与裸 deflate）流式解压：zlib-ng 原生 API（缺失时退回系统 zlib），每 Worker 16 个预分配槽位、zalloc 走固定内存区，限制每消息输出（默认 8 MiB）与解压比（默认 100）。
+  - 事务编码为 `DP_EVENT_XDR` TLV（`http_txn_encode`），经 T25 `dp_output_serialize` 输出 JSON；消息体回调作为文件还原钩子基础。
+  - 测试：cmocka 12 组、PCAP 回归 12 个样本（含 T30 新增样本；新增 6 个构造样本 + `tests/pcap/gen/make_http.py`，字段准确率 100%）、`fuzz-http`（已接入 `tools/ci_local.sh`）、`bench-proto-http` 微基准。
+- **未完成事项**：URL 多重解码与路径归一化（`http_uri_path`）、`http.*` 检测缓冲区、文件还原钩子接入、fuzz 1 小时长跑（第 2 部分）；解析阶段装配依赖 T30 注册表。zlib-ng/zlib 为 Zlib 许可证，不在 `DEPENDENCIES.yaml` 白名单内，待评审确认后登记。
+- **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md)（probe/session_init/gap/session_free/buffers/session_size、注册表与事件出口）；模块内以 `http_parser_ops` 过渡，未修改 `dp/include/`、`schema/`。
+- **下一步**：**T31 第 2 部分**（`feature/T31-part2`），提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「续接提示词（第 2 个会话）」。
+
+>>>>>>> origin/main
 ### 2026-11-28｜T30 第 1 部分交接
 
 - **任务/分片**：T30 第 1 部分（`feature/T30-part1`，基于 `origin/main` `e722f36`）。

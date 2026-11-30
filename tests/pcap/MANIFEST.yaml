@@ -176,6 +176,66 @@ samples:
   sha256: dbc4065ed8196d2d6fb878e7a5e335f53ab71b2d501c9b4712f1e5ea26737c02
   size_bytes: 140
   expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/http-1x/t31-keepalive.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本（T31）
+  source_url: https://github.com/dayao307/probe/blob/feature/T31-part1/tests/pcap/gen/make_http.py
+  license: 项目自有
+  sha256: 664869dfccf575e4b3830f61ad696ab904b733081b03fd531c81212c700bd1b6
+  size_bytes: 1247
+  expected_points: keep-alive 两事务；Host/UA/Referer/XFF/Cookie/Basic 认证用户名/Server/Content-Type/Location/请求体长度；应用层期望见 tests/pcap/expected/protocols/http-1x/app/
+- file: tests/pcap/protocols/http-1x/t31-split.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本（T31）
+  source_url: https://github.com/dayao307/probe/blob/feature/T31-part1/tests/pcap/gen/make_http.py
+  license: 项目自有
+  sha256: 1821a953048cb84f1d71852c51e9e35ee2339fe5be12bfe945ba850e15008265
+  size_bytes: 3564
+  expected_points: 请求与响应按 1/3/7/2 与 5/11/2 字节任意切分的跨包重组；应用层期望见 tests/pcap/expected/protocols/http-1x/app/
+- file: tests/pcap/protocols/http-1x/t31-chunked-gzip.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本（T31）
+  source_url: https://github.com/dayao307/probe/blob/feature/T31-part1/tests/pcap/gen/make_http.py
+  license: 项目自有
+  sha256: a5d3ba28d232cbec2b4c629783f6863ba2aa5cf7f3525348682ea489c8cca10b
+  size_bytes: 1845
+  expected_points: chunked + gzip 响应，chunk 扩展与 trailer，解压长度与摘要；应用层期望见 tests/pcap/expected/protocols/http-1x/app/
+- file: tests/pcap/protocols/http-1x/t31-deflate-pipeline.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本（T31）
+  source_url: https://github.com/dayao307/probe/blob/feature/T31-part1/tests/pcap/gen/make_http.py
+  license: 项目自有
+  sha256: 92db3c7cdf6bf07d826208abb7dacf53119444a3d9d1d8e3293b58f83d700371
+  size_bytes: 1290
+  expected_points: 流水线两请求；zlib 封装 deflate 与裸 deflate 响应；应用层期望见 tests/pcap/expected/protocols/http-1x/app/
+- file: tests/pcap/protocols/http-1x/t31-methods-incomplete.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本（T31）
+  source_url: https://github.com/dayao307/probe/blob/feature/T31-part1/tests/pcap/gen/make_http.py
+  license: 项目自有
+  sha256: 35c158e4bf59bcb13199fa232a7c054c41fcb5f47857753a9edd6cfb880caa50
+  size_bytes: 1776
+  expected_points: HEAD 无体、100-continue、chunked 请求体、304、会话结束未应答事务 incomplete；应用层期望见 tests/pcap/expected/protocols/http-1x/app/
+- file: tests/pcap/protocols/http-1x/t31-gap.pcap
+  kind: protocol
+  category: http-1x
+  name: HTTP/1.x
+  source: 本项目 Python 标准库合成样本（T31）
+  source_url: https://github.com/dayao307/probe/blob/feature/T31-part1/tests/pcap/gen/make_http.py
+  license: 项目自有
+  sha256: 801adb0c01b21884f8c7992d0ae665bdc3dad1e10829b7565e4ce1c98efd9dcb
+  size_bytes: 3000
+  expected_points: 响应体内 TCP 缺口（txn_state=gap）及缺口后的下一事务；应用层期望见 tests/pcap/expected/protocols/http-1x/app/
 - file: tests/pcap/protocols/dns/sample-01.pcap
   kind: protocol
   category: dns
@@ -226,6 +286,16 @@ samples:
   sha256: 1744c1b998a39f637bcdbb31d5b76ab24d634b6b5b7531566d6ee8b77d855885
   size_bytes: 112
   expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/dns/transactions.pcap
+  kind: protocol
+  category: dns
+  name: DNS UDP/TCP 配对
+  source: 本项目 Python 合成样本（使用文档保留地址）
+  source_url: https://github.com/dayao307/probe/blob/feature/T32-dns/tests/pcap/gen/generate_dns.py
+  license: 项目自有
+  sha256: 54396f65f1a10ee53ae4578ec877e6934b8a2170322cc805ab364cc3a1721919
+  size_bytes: 1030
+  expected_points: UDP 重传、压缩资源记录、TCP 长度前缀跨段及乱序重组、两种调度话单逐字段一致
 - file: tests/pcap/protocols/tls-ssl/sample-01.pcap
   kind: protocol
   category: tls-ssl
@@ -276,6 +346,36 @@ samples:
   sha256: cb752f49f71ce0630ed8e7ccb5878388e39ddddbd1a33e20ccb5fb3748d84dcb
   size_bytes: 123
   expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tls-ssl/t33-alert.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目合成样本
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/tls_fixture.py
+  license: 项目自有
+  sha256: eb519d6764cd3341ccbffb421de71bd7931e8dc862de29b9a9d54b4ef36b0e19
+  size_bytes: 314
+  expected_points: ClientHello 指纹、SNI、ALPN 和明文 Alert 话单
+- file: tests/pcap/protocols/tls-ssl/t33-certificate.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目合成样本和临时 Ed25519 自签名证书
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/tls_fixture.py
+  license: 项目自有
+  sha256: 14e87a2dc7174a55f474403a89610b646c47655069e404bb4f8c51d24f9f988a
+  size_bytes: 1085
+  expected_points: 跨包和跨 record 握手、TLS 1.2 证书字段和有效期
+- file: tests/pcap/protocols/tls-ssl/t33-retry.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目合成样本
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/tls_fixture.py
+  license: 项目自有
+  sha256: 41e152c52806a6423dc6a9fd4eb01c9dab41d1999bbc08b76e3c1e7267d52f2f
+  size_bytes: 908
+  expected_points: TLS 1.3 HelloRetryRequest、PSK 恢复及单事务话单
 - file: tests/pcap/protocols/smtp/sample-01.pcap
   kind: protocol
   category: smtp

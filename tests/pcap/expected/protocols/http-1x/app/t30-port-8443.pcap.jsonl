@@ -1,0 +1,2 @@
+{"decoded": false, "direction": "s2c", "fnv1a": "9bce5400c6789a9d", "length": 2, "limit": false, "record_type": "http_body", "session_id": "0000000000000001", "txn_seq": 1}
+{"http_host": "example.test", "http_method": "GET", "http_req_body_len": 0, "http_resp_body_len": 2, "http_status": 200, "http_uri": "/probe", "http_version": "HTTP/1.1", "record_type": "http", "resp_time_ms": 1, "schema_version": "1.0.0", "session_id": "0000000000000001", "ts": 1700000000003000000, "txn_seq": 1, "txn_state": "complete"}
