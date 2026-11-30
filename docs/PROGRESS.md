@@ -24,7 +24,7 @@
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
 | 14 | T30 | 待评审（第 1 部分） | `feature/T30-part1` | 1 | nDPI 有界封装；第 2 部分待本分片合并 |
 | 15 | T31 | 待评审（第 2 部分） | 第 1 部分：#26；第 2 部分：`feature/T31-part2` | 2 | 第 2 部分 URL 多重解码与路径归一化、`http.*` 检测缓冲区、文件还原钩子、fuzz 与回归已完成，待评审合并 |
-| 16 | T32 | 未开始 | — | 0 | |
+| 16 | T32 | 已完成 | `feature/T32-dns` | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
 | 17 | T33 | 未开始 | — | 0 | |
 | 18 | T34 | 未开始 | — | 0 | |
 | 19 | T35 | 未开始 | — | 0 | |
@@ -70,11 +70,22 @@
   - `dp/proto/http/http_uri.c`：URL 多重解码（`%XX` 大小写不敏感、`%uXXXX`、过长 UTF-8、全角 ASCII，最多 3 轮）与路径归一化（`\`→`/`、合并 `/`、RFC 3986 去点段、越根丢弃），固定工作区、单遍线性；逃逸标志 `uri_flags` 与统计 `uri_normalized/uri_evasion/uri_traversal`；结果写入 `http_uri_path`。
   - `http.*` 检测缓冲区 16 个（method/uri/uri.raw/uri_path/host/host.raw/user_agent/cookie/referer/content_type/header/request_body/stat_code/server/location/response_body），推送 `http_config.detect` + 拉取 `http_session_buffers()`/`http_parser_ops.buffers`，描述表 `http_buffer_descs[]`；归一化缓冲区带 `DETECT_BUF_F_NORMALIZED`，超限带 `DETECT_BUF_F_TRUNCATED`。
   - 文件还原钩子 `http_config.file`（BEGIN/DATA/END）：Content-Type/Length/Range、Content-Disposition `filename*`/`filename`、uri_path/host、解压后数据、缺口/限制/截断/错误标志；文件 ID 输出到 `http_file_ids`。
-  - 测试：新增 `test-proto-http-norm`（8 组）；PCAP 新增 `t31-uri-evasion`、`t31-file-download`，回归工具输出 `http_detect`/`http_file` 记录，14 个样本字段准确率 100%；`fuzz-http` 接入检测/文件钩子与快照，新增 `fuzz-http-uri`（不变量检查），均接入 `tools/ci_local.sh` 1000 次冒烟。
+  - 测试：新增 `test-proto-http-norm`（10 组）；PCAP 新增 `t31-uri-evasion`、`t31-file-download`，回归工具输出 `http_detect`/`http_file` 记录，14 个样本字段准确率 100%；`fuzz-http` 接入检测/文件钩子与快照，新增 `fuzz-http-uri`（不变量检查），均接入 `tools/ci_local.sh` 1000 次冒烟。
 - **门禁**：x86 与鲲鹏 `tools/ci_local.sh` 汇总见 PR 描述。
 - **未完成事项**：解析阶段装配仍依赖 T30 注册表；文件落盘/哈希由 T44 消费 `http_config.file`；检测阶段（T40）尚未消费 `http.*` 缓冲区；Zlib 许可证登记仍待评审。
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md) 新增“第 2 部分补充”：`buffers` 带方向签名与缓冲区描述表、检测推送出口、`DETECT_BUF_F_EVASION`、通用文件还原 ops；均以模块内 `http_parser_ops`/`http_config` 过渡，未修改 `dp/include/`、`schema/`。
-- **下一步**：**T32 DNS**（`feature/T32-dns`），提示词位于 `docs/AI开发提示词.md`「T32 DNS」。
+- **下一步**：T31 完成；T32 已合并（#30），下一任务 **T33 第 1 部分**（`feature/T33-part1`），提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「提示词（第 1 个会话）」。
+
+### 2026-11-28｜T32 DNS 交接
+
+- **任务/分片**：T32（`feature/T32-dns`，从 `e722f36` 开发，同步 `origin/main` `ce06ece`）；依用户的并行开发指令推进，不实现其它任务。
+- **完成内容**：DNS UDP/TCP（TCP 长度前缀跨段、双方向、T23 重组适配）；向低偏移的有界压缩指针；常见 RR、EDNS 和未知 RR 保留；事务配对、重传、超时、满表淘汰、缺口与关闭冲刷；T11 检测缓冲、解析器注册适配及 T12 话单事件编码。新增 cmocka、RTC/三级 pipeline PCAP 逐字段回归、ASan/UBSan libFuzzer 和微基准。
+- **x86_64 验证**：同步 main 后，`tools/ci_local.sh` 为 27 通过、5 跳过、0 失败（退出码 0，`ci-local-20261128-075730.log`），包含 DNS libFuzzer 1000 次冒烟。6 个 PCAP、7 条话单、121/121 字段吻合；生产源码行覆盖率 595/759（78.39%）。本次 UDP 微基准 175.09 ns/包；固定会话上下文 UDP 2368 B / TCP 133504 B。
+- **鲲鹏验证**：73 设备（aarch64，openEuler 24.03 SP1，GCC 12.3.1-67），在 `e7e0602` 上原生运行 `tools/ci_local.sh`：25 通过、4 跳过、0 失败（退出码 0，`ci-local-20261128-152115.log`）。RTC 调度开销最大 2.66%，pipeline 每跳 13.35 ns。DNS UDP 微基准 224.20 ns/包，固定会话上下文 UDP 2432 B / TCP 133632 B。因 `atmoz/sftp:alpine` 只有 amd64 镜像，鲲鹏以 `XDRUP_SKIP_DOCKER=1` 跳过 Docker SFTP 测试；该测试已在 x86 覆盖。
+- **长时模糊测试**：x86 DNS libFuzzer 连续运行 3601 秒，执行 58,120,895 次，无崩溃或 ASan/UBSan 报错（`build/logs/t32-fuzz-1h.log`）。
+- **未完成事项**：主链 stream/gap/close 与检测注册装配待接口评审。
+- **接口变更申请**：[T32-DNS解析器接入](interface-change/T32-DNS解析器接入.md)；冻结的 `dp/include/`、`schema/` 未改。
+- **下一步**：**T33 第 1 部分**（`feature/T33-part1`）；提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「提示词（第 1 个会话）」。
 
 ### 2026-11-28｜T31 第 1 部分交接
 

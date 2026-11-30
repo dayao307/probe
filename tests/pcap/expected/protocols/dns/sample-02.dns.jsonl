@@ -1,0 +1,1 @@
+{"record_type":"dns","schema_version":"1.0.0","txn_seq":1,"session_id":"0000000000000001","txn_state":"incomplete","ts":1700000000000000000,"dns_trans_id":2,"dns_qname":"sample2.test","dns_qtype":"A","dns_qclass":"IN","dns_rcode":"","dns_flags":["rd"],"dns_answers":[],"dns_answer_ips":[],"dns_transport":"udp","dns_retrans":0,"dns_unanswered":false}
