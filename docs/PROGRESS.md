@@ -71,6 +71,8 @@
   - `http.*` 检测缓冲区 16 个（method/uri/uri.raw/uri_path/host/host.raw/user_agent/cookie/referer/content_type/header/request_body/stat_code/server/location/response_body），推送 `http_config.detect` + 拉取 `http_session_buffers()`/`http_parser_ops.buffers`，描述表 `http_buffer_descs[]`；归一化缓冲区带 `DETECT_BUF_F_NORMALIZED`，超限带 `DETECT_BUF_F_TRUNCATED`。
   - 文件还原钩子 `http_config.file`（BEGIN/DATA/END）：Content-Type/Length/Range、Content-Disposition `filename*`/`filename`、uri_path/host、解压后数据、缺口/限制/截断/错误标志；文件 ID 输出到 `http_file_ids`。
   - 测试：新增 `test-proto-http-norm`（10 组）；PCAP 新增 `t31-uri-evasion`、`t31-file-download`，回归工具输出 `http_detect`/`http_file` 记录，14 个样本字段准确率 100%；`fuzz-http` 接入检测/文件钩子与快照，新增 `fuzz-http-uri`（不变量检查），均接入 `tools/ci_local.sh` 1000 次冒烟。
+  - 评审修复：`http.uri.raw` 保留原始字节（xDR 输出时再整理 UTF-8）；归一化路径与原始 URI 相同时共用字段区；无法解码的消息体不建文件；压缩流未到结尾时文件 END 带 `TRUNCATED`；消息体检测截断只上报一次；`filename*` 支持 ISO-8859-1。
+- **长时模糊测试**（x86，`4e51a8e`）：`fuzz-http` 3600 秒执行 39,319,376 次，`fuzz-http-uri` 3600 秒执行 160,405,163 次，均无崩溃或 ASan/UBSan 报错。长跑中发现并修复 1 个 URI 查询长度下溢（`3b8f939`）。
 - **门禁**：x86 与鲲鹏 `tools/ci_local.sh` 汇总见 PR 描述。
 - **未完成事项**：解析阶段装配仍依赖 T30 注册表；文件落盘/哈希由 T44 消费 `http_config.file`；检测阶段（T40）尚未消费 `http.*` 缓冲区；Zlib 许可证登记仍待评审。
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md) 新增“第 2 部分补充”：`buffers` 带方向签名与缓冲区描述表、检测推送出口、`DETECT_BUF_F_EVASION`、通用文件还原 ops；均以模块内 `http_parser_ops`/`http_config` 过渡，未修改 `dp/include/`、`schema/`。
