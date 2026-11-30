@@ -209,8 +209,8 @@ static void test_g5sbi_util_multipart_preamble_boundary(void **state)
 
 struct h2_capture {
     unsigned count;
-    struct g5sbi_h2_message messages[2];
-    uint8_t bodies[2][512];
+    struct g5sbi_h2_message messages[3];
+    uint8_t bodies[3][512];
 };
 
 /**
@@ -225,7 +225,7 @@ static void test_g5sbi_util_capture_h2(void *user, const struct g5sbi_h2_message
     struct h2_capture *capture = user;
     struct g5sbi_h2_message *dst;
 
-    if (capture->count >= 2U || message->body_len > sizeof(capture->bodies[0])) {
+    if (capture->count >= 3U || message->body_len > sizeof(capture->bodies[0])) {
         return;
     }
     dst = &capture->messages[capture->count];
@@ -314,6 +314,19 @@ static void test_g5sbi_util_http2_message_extraction(void **state)
     assert_int_equal(capture.messages[1].status, 200);
     assert_string_equal(capture.messages[1].path, "");
     assert_int_equal(capture.messages[1].body_len, strlen(rsp));
+
+    pos = 0U;
+    len = test_g5sbi_util_put_frame(stream, 0x1, 0x1, 3U, (const uint8_t *)"\x88", 1U);
+    pos += len;
+    len =
+        test_g5sbi_util_put_frame(stream + pos, 0x9, 0x4, 3U, (const uint8_t *)"\x0f\x1f\x01x", 4U);
+    pos += len;
+    assert_int_equal(g5sbi_h2_util_parser_feed(parser, stream, pos, G5SBI_H2_SERVER_TO_CLIENT,
+                                               test_g5sbi_util_capture_h2, &capture),
+                     0);
+    assert_int_equal(capture.count, 3);
+    assert_int_equal(capture.messages[2].status, 200);
+    assert_int_equal(capture.messages[2].body_len, 0U);
     g5sbi_h2_util_parser_free(parser);
 }
 

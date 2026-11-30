@@ -779,6 +779,9 @@ static int g5sbi_h2_util_process_headers(struct g5sbi_h2_parser *parser, uint8_t
     }
     memcpy(stream->header_block + stream->header_block_len, payload + offset, block_len);
     stream->header_block_len += block_len;
+    if ((flags & H2_FLAG_END_STREAM) != 0U) {
+        stream->end_stream = true;
+    }
     if ((flags & H2_FLAG_END_HEADERS) == 0U) {
         stream->continuation = true;
         return 0;
@@ -792,9 +795,6 @@ static int g5sbi_h2_util_process_headers(struct g5sbi_h2_parser *parser, uint8_t
     g5sbi_h2_util_apply_headers(stream, direction, &capture);
     stream->header_block_len = 0U;
     stream->continuation = false;
-    if ((flags & H2_FLAG_END_STREAM) != 0U) {
-        stream->end_stream = true;
-    }
     if (stream->end_stream) {
         g5sbi_h2_util_emit_message(parser, stream, direction, callback, user);
     }
