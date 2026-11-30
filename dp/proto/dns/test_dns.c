@@ -267,11 +267,19 @@ static void update_delete(void **state)
     (void)state;
     struct dns_session *s = entry->session_init(worker, &flow, DNS_UDP);
     uint8_t request[] = {
-        0, 42, 0x28, 0, 0, 1, 0, 0, 0, 2, 0,   0, 1, 'z', 0, 0,   6, 0, 1, 1, 'z', 0, 0,
-        1, 0,  255,  0, 0, 0, 0, 0, 0, 1, 'z', 0, 0, 28,  0, 255, 0, 0, 0, 0, 0,   0,
+        0, 42, 0x28, 0, 0, 1, 0, 1, 0, 1, 0,   0, 1, 'z', 0, 0,   6, 0, 1, 1, 'z', 0, 0,
+        1, 0,  254,  0, 0, 0, 0, 0, 0, 1, 'z', 0, 0, 28,  0, 255, 0, 0, 0, 0, 0,   0,
     };
     const uint8_t reply[DNS_HEADER_SIZE] = {0, 42, 0xa8, 0};
+    const uint8_t invalid_reply[] = {
+        0, 42, 0xa8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 'z', 0, 0, 1, 0, 255, 0, 0, 0, 0, 0, 0,
+    };
+    request[25] = 1U;
+    assert_int_equal(udp(s, request, sizeof(request), 0U, 5U), PROTO_PARSE_REJECT);
+    request[25] = 254U;
     assert_int_equal(udp(s, request, sizeof(request), 0U, 10U), PROTO_PARSE_OK);
+    assert_int_equal(udp(s, invalid_reply, sizeof(invalid_reply), 1U, 15U), PROTO_PARSE_REJECT);
+    assert_int_equal(count, 0U);
     assert_int_equal(udp(s, reply, sizeof(reply), 1U, 20U), PROTO_PARSE_OK);
     assert_int_equal(count, 1U);
     assert_int_equal(records[0].state, DNS_COMPLETE);

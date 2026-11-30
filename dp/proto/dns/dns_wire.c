@@ -387,7 +387,8 @@ bool dns_message_read(const uint8_t *data, uint32_t length, const struct dns_con
     msg->rcode = msg->flags & 15U;
     uint16_t qd = dns_u16(data + 4U), an = dns_u16(data + 6U), ns = dns_u16(data + 8U);
     uint16_t ar = dns_u16(data + 10U);
-    uint32_t total = (uint32_t)an + ns + ar;
+    uint32_t additional_start = (uint32_t)an + ns;
+    uint32_t total = additional_start + ar;
     if ((uint32_t)qd + total > DNS_ELEMENT_LIMIT || (msg->flags & 0x0040U) != 0U) {
         return false;
     }
@@ -414,6 +415,7 @@ bool dns_message_read(const uint8_t *data, uint32_t length, const struct dns_con
             return false;
         }
         uint16_t type = dns_u16(data + pos);
+        uint16_t rrclass = dns_u16(data + pos + 2U);
         uint32_t ttl = u32(data + pos + 4U);
         uint16_t rdlength = dns_u16(data + pos + 8U);
         pos += 10U;
@@ -422,7 +424,7 @@ bool dns_message_read(const uint8_t *data, uint32_t length, const struct dns_con
         }
         uint32_t end = pos + rdlength;
         if (type == 41U) {
-            if (edns || i < (uint32_t)an + ns || owner.length != 1U) {
+            if (edns || i < additional_start || owner.length != 1U) {
                 return false;
             }
             edns = true;
@@ -446,7 +448,9 @@ bool dns_message_read(const uint8_t *data, uint32_t length, const struct dns_con
             struct text text = {.out = keep ? answer->data : &ignored,
                                 .limit = keep ? config->rdata_limit : 0U};
             *text.out = '\0';
-            if (!(update && rdlength == 0U) && !record_data(&text, data, pos, end, type, ip)) {
+            bool empty_update = update && i < additional_start && rdlength == 0U &&
+                                (rrclass == 254U || rrclass == 255U);
+            if (!empty_update && !record_data(&text, data, pos, end, type, ip)) {
                 return false;
             }
             if (keep) {
