@@ -346,6 +346,36 @@ samples:
   sha256: cb752f49f71ce0630ed8e7ccb5878388e39ddddbd1a33e20ccb5fb3748d84dcb
   size_bytes: 123
   expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/tls-ssl/t33-alert.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目合成样本
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/tls_fixture.py
+  license: 项目自有
+  sha256: eb519d6764cd3341ccbffb421de71bd7931e8dc862de29b9a9d54b4ef36b0e19
+  size_bytes: 314
+  expected_points: ClientHello 指纹、SNI、ALPN 和明文 Alert 话单
+- file: tests/pcap/protocols/tls-ssl/t33-certificate.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目合成样本和临时 Ed25519 自签名证书
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/tls_fixture.py
+  license: 项目自有
+  sha256: 14e87a2dc7174a55f474403a89610b646c47655069e404bb4f8c51d24f9f988a
+  size_bytes: 1085
+  expected_points: 跨包和跨 record 握手、TLS 1.2 证书字段和有效期
+- file: tests/pcap/protocols/tls-ssl/t33-retry.pcap
+  kind: protocol
+  category: tls-ssl
+  name: TLS/SSL
+  source: 本项目合成样本
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/tls_fixture.py
+  license: 项目自有
+  sha256: 41e152c52806a6423dc6a9fd4eb01c9dab41d1999bbc08b76e3c1e7267d52f2f
+  size_bytes: 908
+  expected_points: TLS 1.3 HelloRetryRequest、PSK 恢复及单事务话单
 - file: tests/pcap/protocols/smtp/sample-01.pcap
   kind: protocol
   category: smtp

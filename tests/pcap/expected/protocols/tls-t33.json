@@ -1,0 +1,124 @@
+{
+  "sample-01.pcap": [
+    {"record_type": "tls", "txn_seq": 1, "txn_state": "incomplete",
+     "tls_handshake_result": "incomplete", "ts": 1000000000, "resp_time_ms": 0,
+     "ingress_port": 0, "proto": 6, "src_port": 40000, "dst_port": 443,
+     "src_ip": "192.0.2.10", "dst_ip": "198.51.100.20"}
+  ],
+  "sample-02.pcap": [
+    {"record_type": "tls", "txn_seq": 1, "txn_state": "incomplete",
+     "tls_handshake_result": "incomplete", "ts": 1000000000, "resp_time_ms": 0,
+     "ingress_port": 0, "proto": 6, "src_port": 40001, "dst_port": 443,
+     "src_ip": "192.0.2.11", "dst_ip": "198.51.100.21"}
+  ],
+  "sample-03.pcap": [
+    {"record_type": "tls", "txn_seq": 1, "txn_state": "incomplete",
+     "tls_handshake_result": "incomplete", "ts": 1000000000, "resp_time_ms": 0,
+     "ingress_port": 0, "proto": 6, "src_port": 40002, "dst_port": 443,
+     "src_ip": "192.0.2.12", "dst_ip": "198.51.100.22"}
+  ],
+  "sample-04.pcap": [
+    {"record_type": "tls", "txn_seq": 1, "txn_state": "incomplete",
+     "tls_handshake_result": "incomplete", "ts": 1000000000, "resp_time_ms": 0,
+     "ingress_port": 0, "proto": 6, "src_port": 40003, "dst_port": 443,
+     "src_ip": "192.0.2.13", "dst_ip": "198.51.100.23"}
+  ],
+  "sample-05.pcap": [
+    {"record_type": "tls", "txn_seq": 1, "txn_state": "incomplete",
+     "tls_handshake_result": "incomplete", "ts": 1000000000, "resp_time_ms": 0,
+     "ingress_port": 0, "proto": 6, "src_port": 40004, "dst_port": 443,
+     "src_ip": "2001:db8::14", "dst_ip": "2001:db8:1::24"}
+  ],
+  "t33-alert.pcap": [
+    {
+      "dst_ip": "198.51.100.20",
+      "dst_port": 443,
+      "ingress_port": 0,
+      "proto": 6,
+      "record_type": "tls",
+      "resp_time_ms": 1,
+      "src_ip": "192.0.2.10",
+      "src_port": 40400,
+      "tls_alert_code": 40,
+      "tls_alpn": [
+        "h2",
+        "http/1.1"
+      ],
+      "tls_handshake_result": "alert",
+      "tls_ja3": "2e69d70ae69ab605ef8e8b948b0dbd5f",
+      "tls_ja4": "t13d0306h2_5559582ccdc4_99e550b9fda4",
+      "tls_sni": "probe.fixture",
+      "ts": 1795932919000000000,
+      "txn_seq": 1,
+      "txn_state": "complete"
+    }
+  ],
+  "t33-certificate.pcap": [
+    {
+      "dst_ip": "198.51.100.20",
+      "dst_port": 443,
+      "ingress_port": 0,
+      "proto": 6,
+      "record_type": "tls",
+      "resp_time_ms": 5,
+      "src_ip": "192.0.2.10",
+      "src_port": 40400,
+      "tls_alpn": [
+        "h2"
+      ],
+      "tls_cert_chain_len": 1,
+      "tls_cert_expired": true,
+      "tls_cert_issuer": "CN=probe.fixture",
+      "tls_cert_not_after": 1795932918000000000,
+      "tls_cert_not_before": 1795846518000000000,
+      "tls_cert_san": [
+        "probe.fixture",
+        "alt.fixture",
+        "192.0.2.44"
+      ],
+      "tls_cert_self_signed": true,
+      "tls_cert_serial": "8081",
+      "tls_cert_sha1": "084f01263cc1fb5649879a851841816a966888fa",
+      "tls_cert_sha256": "4305b08f7202eeeca54fa59627a9b40ace3f6623b4649d567063caf99aee6249",
+      "tls_cert_subject": "CN=probe.fixture",
+      "tls_cipher": "0xc02b",
+      "tls_handshake_result": "ok",
+      "tls_ja3": "2e69d70ae69ab605ef8e8b948b0dbd5f",
+      "tls_ja3s": "73c5401bc2544038f608637524b63c6a",
+      "tls_ja4": "t13d0306h2_5559582ccdc4_99e550b9fda4",
+      "tls_resumed": false,
+      "tls_sni": "probe.fixture",
+      "tls_version": "TLS 1.2",
+      "ts": 1795932919000000000,
+      "txn_seq": 1,
+      "txn_state": "complete"
+    }
+  ],
+  "t33-retry.pcap": [
+    {
+      "dst_ip": "198.51.100.20",
+      "dst_port": 443,
+      "ingress_port": 0,
+      "proto": 6,
+      "record_type": "tls",
+      "resp_time_ms": 5,
+      "src_ip": "192.0.2.10",
+      "src_port": 40400,
+      "tls_alpn": [
+        "h2",
+        "http/1.1"
+      ],
+      "tls_cipher": "0x1301",
+      "tls_handshake_result": "ok",
+      "tls_ja3": "2e69d70ae69ab605ef8e8b948b0dbd5f",
+      "tls_ja3s": "f31448014cc4a99ad281f0296574d70c",
+      "tls_ja4": "t13d0306h2_5559582ccdc4_99e550b9fda4",
+      "tls_resumed": true,
+      "tls_sni": "probe.fixture",
+      "tls_version": "TLS 1.3",
+      "ts": 1795932919000000000,
+      "txn_seq": 1,
+      "txn_state": "complete"
+    }
+  ]
+}
