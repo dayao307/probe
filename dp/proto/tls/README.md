@@ -76,6 +76,36 @@
 | DP-XDR-02/03/05 | 单事务有界表、结束冲刷、`txn_seq`/`txn_state`；输出层补充全局记录 ID |
 
 - **已完成**：TLS 解析、检测缓冲区、TLV 适配、单测、PCAP 回归、fuzz harness、微基准和双架构原生门禁。
-- **未完成**：生产接线、QUIC。
-- **下一步**：第 1 部分合入 main 后，`feature/T33-part2` 实现 QUIC Initial 和 SNI/ALPN；
-见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
+- **未完成**：生产接线。
+
+## T33 第 2 部分：QUIC v1 Initial
+
+- 按 RFC 9001 §5 从首个可验证的客户端 Initial 的 DCID、v1 salt 和
+  HKDF-SHA256 派生两方向的密钥、IV 和首部保护密钥。AES 首部解掩码后依
+  RFC 9000 附录 A.3 恢复包号，AES-128-GCM 验证成功后才读取帧或更新会话。
+  Initial 密钥来自公开信息，GCM 校验不等于对端身份认证。
+- 逐个完整 UDP 载荷处理；按长首部 Length 遍历合包。客户端 CRYPTO 以
+  offset/位图重组，接受乱序与一致的重传，冲突或超限安全终止。按已有 TLS
+  ClientHello 解析器读取 SNI 和客户端 ALPN 提议列表，套用字段截断配置。
+- 每会话固定 32 KiB ClientHello 正文上限，无热路径分配、加锁或扩容。每
+  Worker 冷路径预分配一份固定 UDP 工作区与 OpenSSL GCM 上下文；AES/SHA
+  使用仓库已有 OpenSSL 3.x 依赖。解析器模块内注册并通过固定会话池适配。
+- 单槽话单的 `complete` 仅表示已提取 ClientHello，不表示 QUIC 握手成功；
+  未能重组时在关闭、超时或缺口输出相应状态。未得到可验证 Initial 不建事务。
+  `quic.sni` 检测缓冲区与 QUIC 话单 TLV 分别衔接 T11 和 T12。
+- **限制**：仅支持 QUIC v1 Initial；不解密 0-RTT、Handshake 或 1-RTT。
+  需要调用方正确标记客户端方向。若从 Retry 后开始捕获，可用该客户端 Initial
+  建立密钥；已建立 Initial 状态的会话不跟踪 Retry 换钥或跨五元组连接迁移。
+  ECH 仅可见外层 ClientHello；不报告协商 ALPN。
+- **需求对照**：DP-META-01/03 和附录 A.4（版本/SNI/ALPN 与截断）；
+  §3.9/T11（有界解析/生命周期适配）；DP-XDR-02/03/05（事务状态与话单编码）。
+- **验证方法**：`meson test -C build/native quic-unit quic-pcap-rtc-pipeline3 --print-errorlogs`。
+  cmocka 用 RFC 9001 附录 A.1–A.3 校验两方向密钥和保护包；合成 PCAP 对
+  RTC/pipeline3 逐字段检查。微基准 `build/native/dp/proto/tls/bench-quic-parser`
+  包含会话初始化、派生密钥、解密及解析；不含 DPDK 收包或话单序列化。
+  x86_64 VM（Meson `debugoptimized`）每会话 **41,472 B**，
+  1,200 B Client Initial **19,146.80 ns/包**（100,000 次），PCAP **36/36** 字段一致。
+- **进度**：第 2 部分完成 Initial 解密、元数据和回归；生产接线待
+  [接口评审](../../../docs/interface-change/T33-QUIC解析器接线.md)。
+- **下一步**：T34 邮件协议第 1 部分，见 `docs/AI开发提示词.md`「T34 邮件协议」
+  →「提示词（第 1 个会话）」。

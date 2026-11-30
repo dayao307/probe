@@ -60,6 +60,11 @@ void tls_sha1_hex(const uint8_t *data, size_t len, char out[41]);
 void tls_sha256_hex(const uint8_t *data, size_t len, char out[65]);
 enum proto_parse_status tls_hello(struct tls_session *s, struct tls_bytes msg, bool client,
                                   bool *retry);
+enum proto_parse_status tls_client_hello_metadata(struct tls_bytes msg,
+                                                  const struct tls_limits *limits,
+                                                  struct tls_text *sni, bool *sni_cut,
+                                                  struct tls_text *alpn, uint8_t *alpn_count,
+                                                  bool *alpn_cut);
 bool tls_certificate(struct tls_session *s, struct tls_bytes msg);
 
 #endif

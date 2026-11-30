@@ -7,13 +7,13 @@ import sys
 
 
 def main():
-    binary, directory, expected = sys.argv[1:]
+    binary, directory, expected, *flags = sys.argv[1:]
     samples = sorted(Path(directory).glob("*.pcap"))
     fixtures = json.loads(Path(expected).read_text())
     assertions = 0
     assert {path.name for path in samples} == fixtures.keys()
     modes = ("rtc", "pipeline3")
-    text = subprocess.check_output([binary, *map(str, samples)], text=True)
+    text = subprocess.check_output([binary, *flags, *map(str, samples)], text=True)
     groups = [json.loads(line) for line in text.splitlines()]
     assert len(groups) == len(samples) * len(modes), len(groups)
     replays = iter(groups)
@@ -31,7 +31,8 @@ def main():
                 assertions += len(wanted) + 2
             mode_rows.append(actual)
         assert mode_rows[0] == mode_rows[1], sample.name
-    print(f"TLS PCAP: {len(samples)} 个样本 × 2 种调度，{assertions}/{assertions} 字段一致")
+    protocol = "QUIC" if "--quic" in flags else "TLS"
+    print(f"{protocol} PCAP: {len(samples)} 个样本 × 2 种调度，{assertions}/{assertions} 字段一致")
 
 
 if __name__ == "__main__":

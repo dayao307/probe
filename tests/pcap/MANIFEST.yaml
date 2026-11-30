@@ -376,6 +376,26 @@ samples:
   sha256: 41e152c52806a6423dc6a9fd4eb01c9dab41d1999bbc08b76e3c1e7267d52f2f
   size_bytes: 908
   expected_points: TLS 1.3 HelloRetryRequest、PSK 恢复及单事务话单
+- file: tests/pcap/protocols/quic/t33-incomplete-initial.pcap
+  kind: protocol
+  category: quic
+  name: QUIC
+  source: 本项目合成样本
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/quic_fixture.py
+  license: 项目自有
+  sha256: 3648cc0b7b883f651c54a127ede4504383d35cb997deca3c84b84cc6351be4ea
+  size_bytes: 1282
+  expected_points: 仅收到 CRYPTO 尾段，关闭时输出未完成话单，不报告 SNI/ALPN
+- file: tests/pcap/protocols/quic/t33-reordered-initial.pcap
+  kind: protocol
+  category: quic
+  name: QUIC
+  source: 本项目合成样本
+  source_url: https://github.com/dayao307/probe/blob/main/tests/pcap/gen/quic_fixture.py
+  license: 项目自有
+  sha256: 36c210052e5b7a047daf3a21e046a4f46b8cd14323355c66cc34f5d354ef71fe
+  size_bytes: 5092
+  expected_points: 合包、篡改、重传、包号回绕和乱序 CRYPTO；成功输出 SNI/ALPN
 - file: tests/pcap/protocols/smtp/sample-01.pcap
   kind: protocol
   category: smtp
