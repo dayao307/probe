@@ -16,4 +16,8 @@ static const uint8_t client_hello[] =
 
 #define CLIENT_LENGTH (sizeof(client_hello) - 1U)
 
+static const uint8_t server_hello_12[] = "\x16\x03\x03\x00\x2a\x02\x00\x00\x26\x03\x03"
+                                         "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+                                         "\x00\xc0\x2b\x00";
+
 #endif

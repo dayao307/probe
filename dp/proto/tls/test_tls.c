@@ -97,6 +97,30 @@ static void test_gap_limits_and_eviction(void **state)
     assert_int_equal(out.count, 3);
 }
 
+static void test_warning_alert_keeps_handshake(void **state)
+{
+    (void)state;
+    struct tls_session session;
+    struct expected out = {0};
+    const uint8_t warning[] = {21, 3, 3, 0, 2, 1, 112};
+    const uint8_t ccs_finished[] = {20, 3, 3, 0, 1, 1, 22, 3, 3, 0, 1, 0};
+    tls_session_init(&session, NULL, NULL, collect, &out);
+    assert_int_equal(feed(&session, client_hello, CLIENT_LENGTH, 0), PROTO_PARSE_OK);
+    assert_int_equal(feed(&session, warning, sizeof(warning) - 1, 1), PROTO_PARSE_NEED_MORE);
+    assert_int_equal(feed(&session, warning + sizeof(warning) - 1, 1, 1), PROTO_PARSE_OK);
+    assert_int_equal(out.count, 0);
+    assert_int_equal(feed(&session, server_hello_12, sizeof(server_hello_12) - 1, 1),
+                     PROTO_PARSE_OK);
+    assert_int_equal(feed(&session, ccs_finished, sizeof(ccs_finished), 0), PROTO_PARSE_OK);
+    assert_int_equal(feed(&session, ccs_finished, sizeof(ccs_finished), 1), PROTO_PARSE_OK);
+    assert_int_equal(out.count, 1);
+    assert_int_equal(out.record.txn_seq, 1);
+    assert_int_equal(out.record.result, TLS_OK);
+    assert_int_equal(out.record.sni.len, 13);
+    assert_memory_equal(out.record.sni.data, "probe.fixture", 13);
+    assert_true(out.record.ja3[0] && out.record.ja4[0] && out.record.ja3s[0]);
+}
+
 static void test_event_and_malformed(void **state)
 {
     (void)state;
@@ -169,9 +193,12 @@ static void test_opaque_alpn_output(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_split_and_buffers),   cmocka_unit_test(test_gap_limits_and_eviction),
-        cmocka_unit_test(test_event_and_malformed), cmocka_unit_test(test_session_reuse),
+        cmocka_unit_test(test_split_and_buffers),
+        cmocka_unit_test(test_gap_limits_and_eviction),
+        cmocka_unit_test(test_event_and_malformed),
+        cmocka_unit_test(test_session_reuse),
         cmocka_unit_test(test_opaque_alpn_output),
+        cmocka_unit_test(test_warning_alert_keeps_handshake),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

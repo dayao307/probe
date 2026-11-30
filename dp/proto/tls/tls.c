@@ -6,6 +6,7 @@
 #define TLS_RECORD_CIPHER_MAX (TLS_RECORD_PLAIN_MAX + 2048U)
 
 enum content { CHANGE_CIPHER = 20, ALERT = 21, HANDSHAKE = 22, APPLICATION = 23, HEARTBEAT = 24 };
+enum alert_level { ALERT_WARNING = 1, ALERT_FATAL = 2 };
 
 static uint16_t capped(uint16_t n, uint16_t max) { return !n || n > max ? max : n; }
 
@@ -237,7 +238,7 @@ static enum proto_parse_status on_payload(struct tls_session *s, struct tls_stre
         }
         memcpy(r->alert + r->alert_used, in.p, in.n);
         r->alert_used += in.n;
-        if (r->alert[0] != 1 && r->alert[0] != 2) {
+        if (r->alert[0] != ALERT_WARNING && r->alert[0] != ALERT_FATAL) {
             return PROTO_PARSE_REJECT;
         }
     }
@@ -247,7 +248,7 @@ static enum proto_parse_status on_payload(struct tls_session *s, struct tls_stre
 static void on_record_end(struct tls_session *s, struct tls_stream *r)
 {
     if (r->content == ALERT && !r->ccs) {
-        if (s->active) {
+        if (s->active && r->alert[0] == ALERT_FATAL) {
             s->record.alert = r->alert[1];
             output(s, TLS_COMPLETE, TLS_ALERT);
         }
