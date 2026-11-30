@@ -1231,9 +1231,15 @@ bool app_sig_match_custom(const struct app_sig_snapshot *snap, const struct pkt_
             continue;
         }
         if (rule->has_domain && !match_custom_domain(rule, domain, domain_len)) {
+            if ((domain == NULL || domain_len == 0U) && (payload == NULL || payload_len == 0U)) {
+                return false;
+            }
             continue;
         }
         if (rule->has_payload && !match_custom_payload(rule, payload, payload_len)) {
+            if (payload == NULL || payload_len == 0U) {
+                return false;
+            }
             continue;
         }
         if (out != NULL) {
