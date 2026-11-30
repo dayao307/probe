@@ -388,11 +388,11 @@ bool dns_message_read(const uint8_t *data, uint32_t length, const struct dns_con
     uint16_t qd = dns_u16(data + 4U), an = dns_u16(data + 6U), ns = dns_u16(data + 8U);
     uint16_t ar = dns_u16(data + 10U);
     uint32_t total = (uint32_t)an + ns + ar;
-    if ((uint32_t)qd + total > DNS_ELEMENT_LIMIT || (msg->flags & 0x0040U) != 0U ||
-        (qd == 0U && (msg->flags & 0x8000U) == 0U)) {
+    if ((uint32_t)qd + total > DNS_ELEMENT_LIMIT || (msg->flags & 0x0040U) != 0U) {
         return false;
     }
     msg->question.length = 0U;
+    msg->question.type = msg->question.class = 0U;
     msg->answer_count = msg->ip_count = 0U;
     msg->answers_truncated = msg->ips_truncated = false;
     uint32_t pos = DNS_HEADER_SIZE;

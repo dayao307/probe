@@ -308,7 +308,7 @@ static enum proto_parse_status message(struct dns_session *s, const uint8_t *dat
     }
     w->stats.messages++;
     bool response = (msg->flags & 0x8000U) != 0U;
-    if (!response && w->cfg.inspect != NULL) {
+    if (!response && msg->question.length != 0U && w->cfg.inspect != NULL) {
         char name[254];
         struct detect_buf buffer;
         bool trunc = dns_name_text(&msg->question, name, w->cfg.qname_limit);
@@ -317,20 +317,27 @@ static enum proto_parse_status message(struct dns_session *s, const uint8_t *dat
             w->cfg.inspect(w->cfg.arg, s->flow, &buffer);
         }
     }
-    unsigned match = DNS_TXN_MAX;
+    unsigned match = DNS_TXN_MAX, fallback = DNS_TXN_MAX, fallback_count = 0U;
     for (unsigned i = 0U; i < s->count; i++) {
         struct dns_transaction *txn = &s->txn[i];
         if (txn->id == msg->id && (txn->direction != dir) == response &&
-            ((txn->flags ^ msg->flags) & 0x7800U) == 0U &&
-            (msg->question.length == 0U || same_question(&txn->question, &msg->question))) {
-            if (match != DNS_TXN_MAX) {
-                w->stats.unpaired++;
-                return PROTO_PARSE_OK;
+            ((txn->flags ^ msg->flags) & 0x7800U) == 0U) {
+            if (same_question(&txn->question, &msg->question)) {
+                if (match != DNS_TXN_MAX) {
+                    w->stats.unpaired++;
+                    return PROTO_PARSE_OK;
+                }
+                match = i;
+            } else if (response && msg->question.length == 0U) {
+                fallback = i;
+                fallback_count++;
             }
-            match = i;
         }
     }
     if (response) {
+        if (match == DNS_TXN_MAX && fallback_count == 1U) {
+            match = fallback;
+        }
         if (match == DNS_TXN_MAX) {
             w->stats.unpaired++;
         } else {
@@ -432,9 +439,16 @@ static bool probe(enum dns_transport transport, const uint8_t *data, uint32_t le
         length = framed;
         data += 2U;
     }
-    return length >= DNS_HEADER_SIZE && length <= DNS_MESSAGE_MAX && dns_u16(data + 4U) != 0U &&
-           dns_u16(data + 4U) <= (length - DNS_HEADER_SIZE) / 5U &&
-           (dns_u16(data + 2U) & 0x0040U) == 0U;
+    if (length < DNS_HEADER_SIZE || length > DNS_MESSAGE_MAX ||
+        (dns_u16(data + 2U) & 0x0040U) != 0U) {
+        return false;
+    }
+    uint16_t qd = dns_u16(data + 4U);
+    if (qd != 0U) {
+        return qd <= (length - DNS_HEADER_SIZE) / 5U;
+    }
+    uint32_t records = (uint32_t)dns_u16(data + 6U) + dns_u16(data + 8U) + dns_u16(data + 10U);
+    return records != 0U && records <= (length - DNS_HEADER_SIZE) / 11U;
 }
 
 static const struct proto_parser parser = {

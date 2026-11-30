@@ -8,6 +8,9 @@
 
 #include <cmocka.h>
 
+#include "event.h"
+#include "gen/xdr_fields.h"
+
 static const struct dns_parser_entry *entry;
 static struct dns_worker *worker;
 static struct dp_flow flow;
@@ -112,6 +115,57 @@ static void colliding_id(void **state)
     assert_int_equal(records[0].txn_seq, 2U);
     assert_int_equal(records[1].txn_seq, 1U);
     assert_int_equal(records[1].rcode, 2U);
+}
+
+static void cookie_only(void **state)
+{
+    (void)state;
+    struct dns_session *s = entry->session_init(worker, &flow, DNS_UDP);
+    const uint8_t request[] = {
+        0, 23, 1, 0, 0,  0, 0,  0, 0, 0, 0, 1, 0, 0, 41, 4, 208, 0,
+        0, 0,  0, 0, 12, 0, 10, 0, 8, 1, 2, 3, 4, 5, 6,  7, 8,
+    };
+    uint8_t reply[sizeof(request) + 8U] = {0};
+    memcpy(reply, request, sizeof(request));
+    reply[2] = 0x81U;
+    reply[3] = 0x80U;
+    reply[22] = 20U;
+    reply[26] = 16U;
+    assert_true(entry->probe(DNS_UDP, request, sizeof(request)));
+    assert_int_equal(udp(s, dns_test_query, sizeof(dns_test_query), 0U, 10U), PROTO_PARSE_OK);
+    assert_int_equal(udp(s, request, sizeof(request), 0U, 20U), PROTO_PARSE_OK);
+    assert_int_equal(udp(s, request, sizeof(request), 0U, 30U), PROTO_PARSE_OK);
+    assert_int_equal(udp(s, reply, sizeof(reply), 1U, 40U), PROTO_PARSE_OK);
+    assert_int_equal(count, 1U);
+    assert_int_equal(records[0].state, DNS_COMPLETE);
+    assert_int_equal(records[0].txn_seq, 2U);
+    assert_int_equal(records[0].dns_retrans, 1U);
+    assert_string_equal(records[0].dns_qname, "");
+    assert_int_equal(records[0].qtype, 0U);
+    assert_int_equal(records[0].qclass, 0U);
+    uint8_t event[512], scratch[512];
+    size_t size =
+        dns_record_event(&records[0], 40U, 0U, event, sizeof(event), scratch, sizeof(scratch));
+    assert_true(size > DP_EVENT_HEADER_SIZE);
+    struct dp_event_tlv tlvs[21];
+    size_t n;
+    assert_int_equal(dp_event_tlvs_decode(event + DP_EVENT_HEADER_SIZE, size - DP_EVENT_HEADER_SIZE,
+                                          tlvs, RTE_DIM(tlvs), &n),
+                     DP_EVENT_OK);
+    unsigned empty_question_fields = 0U;
+    for (size_t i = 0U; i < n; i++) {
+        if (tlvs[i].field_id == DP_XDR_DNS_FIELD_DNS_QNAME ||
+            tlvs[i].field_id == DP_XDR_DNS_FIELD_DNS_QTYPE ||
+            tlvs[i].field_id == DP_XDR_DNS_FIELD_DNS_QCLASS) {
+            assert_int_equal(tlvs[i].length, 0U);
+            empty_question_fields++;
+        }
+    }
+    assert_int_equal(empty_question_fields, 3U);
+    assert_int_equal(udp(s, dns_test_response, sizeof(dns_test_response), 1U, 50U), PROTO_PARSE_OK);
+    assert_int_equal(count, 2U);
+    assert_string_equal(records[1].dns_qname, "a.test");
+    assert_int_equal(queries, 1U);
 }
 
 static void limits(void **state)
@@ -259,6 +313,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(udp_pair, setup, teardown),
         cmocka_unit_test_setup_teardown(colliding_id, setup, teardown),
+        cmocka_unit_test_setup_teardown(cookie_only, setup, teardown),
         cmocka_unit_test_setup_teardown(limits, setup, teardown),
         cmocka_unit_test_setup_teardown(tcp_split, setup, teardown),
         cmocka_unit_test_setup_teardown(wire_errors, setup, teardown),

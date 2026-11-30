@@ -124,9 +124,14 @@ size_t dns_record_event(const struct dns_record *r, uint64_t ts_ns, uint16_t lco
         le(&w, 1U, 1U);
         FIELD(DNS_QNAME_TRUNCATED);
     }
-    enum_text(&w, dns_type_text(r->qtype), "TYPE", r->qtype);
+    bool has_question = r->dns_qname[0] != '\0' || r->qname_truncated;
+    if (has_question) {
+        enum_text(&w, dns_type_text(r->qtype), "TYPE", r->qtype);
+    }
     FIELD(DNS_QTYPE);
-    enum_text(&w, dns_class_text(r->qclass), "CLASS", r->qclass);
+    if (has_question) {
+        enum_text(&w, dns_class_text(r->qclass), "CLASS", r->qclass);
+    }
     FIELD(DNS_QCLASS);
     static const struct {
         uint16_t mask;
