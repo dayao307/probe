@@ -889,6 +889,9 @@ struct g5sbi_observer {
     enum g5sbi_interface interface_type;
     struct g5sbi_user_table users;
     struct observer_stream_corr *streams;
+    size_t *stream_hash;
+    size_t hash_capacity;
+    size_t empty_hint;
     size_t max_streams;
 };
 
@@ -898,6 +901,144 @@ struct observer_callback_ctx {
     g5sbi_tlv_log_cb callback;
     void *user;
 };
+
+/**
+ * 函数名称：g5sbi_h2_util_hash_position
+ * 函数功能：计算 stream 标识在开放寻址哈希表中的起始槽位。
+ * 参数说明：
+ *   [输入] stream_id：HTTP/2 stream 标识。
+ *   [输入] capacity：哈希表容量。
+ */
+static size_t g5sbi_h2_util_hash_position(uint32_t stream_id, size_t capacity)
+{
+    return ((size_t)stream_id * UINT32_C(2654435761)) & (capacity - 1U);
+}
+
+/**
+ * 函数名称：g5sbi_h2_util_hash_put
+ * 函数功能：向开放寻址哈希表写入 stream 到关联槽位的映射。
+ * 参数说明：
+ *   [输出] hash：stream 哈希表。
+ *   [输入] capacity：哈希表容量。
+ *   [输入] stream_id：HTTP/2 stream 标识。
+ *   [输入] index：关联表索引。
+ */
+static bool g5sbi_h2_util_hash_put(size_t *hash, size_t capacity, uint32_t stream_id, size_t index)
+{
+    size_t step;
+
+    for (step = 0U; step < capacity; step++) {
+        size_t pos = (g5sbi_h2_util_hash_position(stream_id, capacity) + step) & (capacity - 1U);
+        if (hash[pos] == 0U || hash[pos] == SIZE_MAX || hash[pos] == index + 1U) {
+            hash[pos] = index + 1U;
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * 函数名称：g5sbi_h2_util_observer_hash_rebuild
+ * 函数功能：按关联表容量重建 stream 哈希索引。
+ * 参数说明：
+ *   [输入/输出] observer：信令观察器。
+ */
+static int g5sbi_h2_util_observer_hash_rebuild(struct g5sbi_observer *observer)
+{
+    size_t capacity = 16U;
+    size_t *hash;
+    size_t i;
+
+    while (capacity < observer->max_streams * 2U) {
+        if (capacity > SIZE_MAX / 2U) {
+            return -1;
+        }
+        capacity *= 2U;
+    }
+    hash = calloc(capacity, sizeof(*hash));
+    if (hash == NULL) {
+        return -1;
+    }
+    for (i = 0U; i < observer->max_streams; i++) {
+        if (observer->streams[i].used) {
+            g5sbi_h2_util_hash_put(hash, capacity, observer->streams[i].stream_id, i);
+        }
+    }
+    free(observer->stream_hash);
+    observer->stream_hash = hash;
+    observer->hash_capacity = capacity;
+    return 0;
+}
+
+/**
+ * 函数名称：g5sbi_h2_util_observer_hash_delete
+ * 函数功能：删除已完成的 stream 映射并保留开放寻址探测链。
+ * 参数说明：
+ *   [输入/输出] observer：信令观察器。
+ *   [输入] stream_id：HTTP/2 stream 标识。
+ */
+static void g5sbi_h2_util_observer_hash_delete(struct g5sbi_observer *observer, uint32_t stream_id)
+{
+    size_t step;
+
+    if (observer->stream_hash == NULL || observer->hash_capacity == 0U) {
+        return;
+    }
+    for (step = 0U; step < observer->hash_capacity; step++) {
+        size_t pos = (g5sbi_h2_util_hash_position(stream_id, observer->hash_capacity) + step) &
+                     (observer->hash_capacity - 1U);
+        size_t value = observer->stream_hash[pos];
+        size_t i;
+        if (value == 0U) {
+            return;
+        }
+        if (value == SIZE_MAX) {
+            continue;
+        }
+        i = value - 1U;
+        if (i < observer->max_streams && observer->streams[i].stream_id == stream_id) {
+            observer->stream_hash[pos] = SIZE_MAX;
+            return;
+        }
+    }
+}
+
+/**
+ * 函数名称：g5sbi_h2_util_observer_hash_find
+ * 函数功能：按 stream 标识快速查找请求关联槽位。
+ * 参数说明：
+ *   [输入] observer：信令观察器。
+ *   [输入] stream_id：HTTP/2 stream 标识。
+ *   [输出] index：关联表索引。
+ */
+static bool g5sbi_h2_util_observer_hash_find(const struct g5sbi_observer *observer,
+                                             uint32_t stream_id, size_t *index)
+{
+    size_t step;
+
+    if (observer->stream_hash == NULL || observer->hash_capacity == 0U) {
+        return false;
+    }
+    for (step = 0U; step < observer->hash_capacity; step++) {
+        size_t pos = (g5sbi_h2_util_hash_position(stream_id, observer->hash_capacity) + step) &
+                     (observer->hash_capacity - 1U);
+        size_t value = observer->stream_hash[pos];
+        size_t i;
+        if (value == 0U) {
+            return false;
+        }
+        if (value == SIZE_MAX) {
+            continue;
+        }
+        i = value - 1U;
+        if (i < observer->max_streams && observer->streams[i].used &&
+            observer->streams[i].stream_id == stream_id) {
+            *index = i;
+            return true;
+        }
+    }
+    return false;
+}
 
 /**
  * 函数名称：g5sbi_h2_util_copy_missing_text
@@ -1074,7 +1215,7 @@ static int g5sbi_h2_util_observer_streams_grow(struct g5sbi_observer *observer)
     memset(entries + old_capacity, 0, (new_capacity - old_capacity) * sizeof(*entries));
     observer->streams = entries;
     observer->max_streams = new_capacity;
-    return 0;
+    return g5sbi_h2_util_observer_hash_rebuild(observer);
 }
 
 /**
@@ -1093,10 +1234,9 @@ static void g5sbi_h2_util_observer_message(void *user, const struct g5sbi_h2_mes
     struct g5sbi_signal signal;
     const struct g5sbi_signal *request = NULL;
     struct observer_stream_corr *corr = NULL;
-    struct observer_stream_corr *empty = NULL;
     uint8_t frame[DP_EVENT_MAX_BYTES];
+    size_t corr_index = SIZE_MAX;
     size_t frame_len = 0U;
-    size_t i;
 
     {
         static const uint8_t empty_json[] = "{}";
@@ -1112,20 +1252,18 @@ static void g5sbi_h2_util_observer_message(void *user, const struct g5sbi_h2_mes
     g5sbi_h2_util_extract_ref_from_location(message->location, signal.sm_context_ref,
                                             sizeof(signal.sm_context_ref));
 
-    for (i = 0U; i < observer->max_streams; i++) {
-        if (observer->streams[i].used && observer->streams[i].stream_id == message->stream_id) {
-            corr = &observer->streams[i];
-            request = &corr->request;
-            break;
-        }
-        if (!observer->streams[i].used && empty == NULL) {
-            empty = &observer->streams[i];
-        }
+    if (g5sbi_h2_util_observer_hash_find(observer, message->stream_id, &corr_index)) {
+        corr = &observer->streams[corr_index];
+        request = &corr->request;
     }
     if (type == G5SBI_MSG_RESPONSE) {
         g5sbi_h2_util_observer_merge_request(&signal, request);
         if (corr != NULL) {
             corr->used = false;
+            g5sbi_h2_util_observer_hash_delete(observer, message->stream_id);
+            if (corr_index < observer->empty_hint) {
+                observer->empty_hint = corr_index;
+            }
         }
     }
     if (signal.sm_context_ref[0] != '\0') {
@@ -1133,20 +1271,35 @@ static void g5sbi_h2_util_observer_message(void *user, const struct g5sbi_h2_mes
             &signal, g5sbi_util_user_table_find_context(&observer->users, signal.sm_context_ref));
     }
     if (type == G5SBI_MSG_REQUEST) {
-        if (corr == NULL && empty == NULL) {
-            size_t old_capacity = observer->max_streams;
+        while (observer->empty_hint < observer->max_streams &&
+               observer->streams[observer->empty_hint].used) {
+            observer->empty_hint++;
+        }
+        if (corr == NULL && observer->empty_hint == observer->max_streams) {
             if (g5sbi_h2_util_observer_streams_grow(observer) != 0) {
                 return;
             }
-            empty = &observer->streams[old_capacity];
         }
-        if (corr == NULL) {
-            corr = empty;
+        if (corr == NULL && observer->empty_hint < observer->max_streams) {
+            corr = &observer->streams[observer->empty_hint];
         }
         if (corr != NULL) {
+            corr_index = (size_t)(corr - observer->streams);
             corr->used = true;
             corr->stream_id = message->stream_id;
             corr->request = signal;
+            if (!g5sbi_h2_util_hash_put(observer->stream_hash, observer->hash_capacity,
+                                        message->stream_id, corr_index) &&
+                (g5sbi_h2_util_observer_hash_rebuild(observer) != 0 ||
+                 !g5sbi_h2_util_hash_put(observer->stream_hash, observer->hash_capacity,
+                                         message->stream_id, corr_index))) {
+                corr->used = false;
+                return;
+            }
+            while (observer->empty_hint < observer->max_streams &&
+                   observer->streams[observer->empty_hint].used) {
+                observer->empty_hint++;
+            }
         }
     }
     if (signal.user_key[0] == '\0') {
@@ -1177,9 +1330,11 @@ struct g5sbi_observer *g5sbi_h2_util_observer_new(const struct g5sbi_config *con
     if (observer == NULL) {
         return NULL;
     }
+    observer->max_streams = max_streams;
     observer->parser = g5sbi_h2_util_parser_new(max_streams, max_body);
     observer->streams = calloc(max_streams, sizeof(*observer->streams));
-    if (observer->parser == NULL || observer->streams == NULL) {
+    if (observer->parser == NULL || observer->streams == NULL ||
+        g5sbi_h2_util_observer_hash_rebuild(observer) != 0) {
         g5sbi_h2_util_observer_free(observer);
         return NULL;
     }
@@ -1189,7 +1344,6 @@ struct g5sbi_observer *g5sbi_h2_util_observer_new(const struct g5sbi_config *con
         g5sbi_util_config_init(&observer->config, NULL);
     }
     observer->interface_type = interface_type;
-    observer->max_streams = max_streams;
     g5sbi_util_user_table_init(&observer->users);
     return observer;
 }
@@ -1206,6 +1360,7 @@ void g5sbi_h2_util_observer_free(struct g5sbi_observer *observer)
         return;
     }
     g5sbi_h2_util_parser_free(observer->parser);
+    free(observer->stream_hash);
     free(observer->streams);
     free(observer);
 }
