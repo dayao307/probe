@@ -525,7 +525,7 @@ static bool g5sbi_util_multipart_boundary_repeats(const uint8_t *candidate, cons
         return false;
     }
     for (search = line_end + 2U; search + line_len <= end; search++) {
-        if (memcmp(search, candidate, line_len) == 0) {
+        if (search[-2] == '\r' && search[-1] == '\n' && memcmp(search, candidate, line_len) == 0) {
             return true;
         }
     }
