@@ -1567,8 +1567,8 @@ enum app_sig_load_status app_sig_snapshot_from_json(const char *json, size_t jso
             }
             const char *name = yyjson_get_str(yyjson_obj_get(item, "name"));
             const char *cat = NULL;
-            if (name == NULL || !read_opt_str_field(item, "category", &cat) ||
-                strlen(name) == 0U || strlen(name) >= APP_SIG_MAX_NAME ||
+            if (name == NULL || !read_opt_str_field(item, "category", &cat) || strlen(name) == 0U ||
+                strlen(name) >= APP_SIG_MAX_NAME ||
                 (cat != NULL && strlen(cat) >= APP_SIG_MAX_CATEGORY)) {
                 set_err(err, err_cap, "apps[%zu] name/category invalid", idx);
                 st = APP_SIG_ERR_FORMAT;

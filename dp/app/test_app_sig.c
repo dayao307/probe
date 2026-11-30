@@ -642,6 +642,92 @@ static void stage_integration_and_hot_swap(void **state)
     app_sig_manager_destroy(&mgr);
 }
 
+static void review_edge_cases_regression(void **state)
+{
+    (void)state;
+    char err[APP_SIG_ERR_MAX] = {0};
+
+    /* 1. 截断的 HTTP Host（无换行结束符）不得提取。 */
+    const uint8_t trunc_http[] = "GET / HTTP/1.1\r\nHost: weixin.qq";
+    char dom[APP_SIG_MAX_DOMAIN_LEN + 1U] = {0};
+    size_t dom_len = 0U;
+    assert_int_equal(app_sig_extract_domain(IPPROTO_TCP, trunc_http, sizeof(trunc_http) - 1U, dom,
+                                            sizeof(dom), &dom_len),
+                     APP_DOMAIN_NONE);
+
+    /* 2. 与 nDPI 冲突的低位 app_id 必须拒绝。 */
+    struct app_sig_snapshot *bad = NULL;
+    const char collide_json[] =
+        "{\"apps\":[{\"id\":7,\"name\":\"FakeHTTP\",\"category\":\"Web\"}]}";
+    assert_int_equal(
+        app_sig_snapshot_from_json(collide_json, sizeof(collide_json) - 1U, &bad, err, sizeof(err)),
+        APP_SIG_ERR_FORMAT);
+    assert_null(bad);
+
+    /* 3. 非字符串 proto / side 字段必须拒绝，不得静默回退。 */
+    const char bad_proto_json[] =
+        "{\"custom_apps\":[{\"rule_id\":1,\"app_id\":49152,\"proto\":6,\"port\":8080}]}";
+    assert_int_equal(app_sig_snapshot_from_json(bad_proto_json, sizeof(bad_proto_json) - 1U, &bad,
+                                                err, sizeof(err)),
+                     APP_SIG_ERR_FORMAT);
+    assert_null(bad);
+
+    const char bad_side_json[] =
+        "{\"custom_apps\":[{\"rule_id\":1,\"app_id\":49152,\"ip_side\":true,\"port\":8080}]}";
+    assert_int_equal(app_sig_snapshot_from_json(bad_side_json, sizeof(bad_side_json) - 1U, &bad,
+                                                err, sizeof(err)),
+                     APP_SIG_ERR_FORMAT);
+    assert_null(bad);
+
+    /* 4. payload_offset + payload_len 超过扫描窗口上限必须拒绝。 */
+    const char oob_pay_json[] = "{\"custom_apps\":[{\"rule_id\":1,\"app_id\":49152,\"port\":8080,"
+                                "\"payload\":\"ABCD\",\"payload_offset\":2046}]}";
+    assert_int_equal(
+        app_sig_snapshot_from_json(oob_pay_json, sizeof(oob_pay_json) - 1U, &bad, err, sizeof(err)),
+        APP_SIG_ERR_FORMAT);
+    assert_null(bad);
+
+    /* 5. JSON payload 含 \u0000 保留完整长度，不被 NUL 截断。 */
+    struct app_sig_snapshot *nul_snap = NULL;
+    const char nul_json[] =
+        "{\"custom_apps\":[{\"rule_id\":10,\"app_id\":49160,\"proto\":\"tcp\",\"port\":9000,"
+        "\"payload\":\"A\\u0000B\"}]}";
+    assert_int_equal(
+        app_sig_snapshot_from_json(nul_json, sizeof(nul_json) - 1U, &nul_snap, err, sizeof(err)),
+        APP_SIG_OK);
+    struct pkt_flow_key k_nul = make_v4_key("192.0.2.1", "10.0.0.1", 50000U, 9000U, IPPROTO_TCP);
+    struct app_sig_match hit = {0};
+    const uint8_t only_a[] = {'A', 'X', 'B'};
+    const uint8_t with_nul[] = {'A', '\0', 'B'};
+    assert_false(app_sig_match_custom(nul_snap, &k_nul, NULL, 0U, only_a, sizeof(only_a), &hit));
+    assert_true(app_sig_match_custom(nul_snap, &k_nul, NULL, 0U, with_nul, sizeof(with_nul), &hit));
+    assert_int_equal(hit.app_id, 49160U);
+    app_sig_snapshot_destroy(nul_snap);
+
+    /* 6. 高优先级载荷规则存在时，无载荷包不被低优先级宽泛规则提前定型。 */
+    struct app_sig_snapshot *prio_snap = NULL;
+    const char prio_json[] =
+        "{\"custom_apps\":["
+        "{\"rule_id\":1,\"app_id\":49200,\"priority\":10,\"proto\":\"tcp\",\"port\":8443,"
+        "\"payload\":\"VIP\"},"
+        "{\"rule_id\":2,\"app_id\":49201,\"priority\":100,\"proto\":\"tcp\",\"port\":8443}"
+        "]}";
+    assert_int_equal(
+        app_sig_snapshot_from_json(prio_json, sizeof(prio_json) - 1U, &prio_snap, err, sizeof(err)),
+        APP_SIG_OK);
+    struct pkt_flow_key k_prio = make_v4_key("192.0.2.2", "10.0.0.2", 50001U, 8443U, IPPROTO_TCP);
+    assert_false(app_sig_match_custom(prio_snap, &k_prio, NULL, 0U, NULL, 0U, &hit));
+    const uint8_t vip_pay[] = "VIP-HELLO";
+    assert_true(
+        app_sig_match_custom(prio_snap, &k_prio, NULL, 0U, vip_pay, sizeof(vip_pay) - 1U, &hit));
+    assert_int_equal(hit.app_id, 49200U);
+    const uint8_t other_pay[] = "NORMAL";
+    assert_true(app_sig_match_custom(prio_snap, &k_prio, NULL, 0U, other_pay,
+                                     sizeof(other_pay) - 1U, &hit));
+    assert_int_equal(hit.app_id, 49201U);
+    app_sig_snapshot_destroy(prio_snap);
+}
+
 int main(void)
 {
     if (reasm_test_eal_init("test-app-sig") < 0 || !app_ndpi_init()) {
@@ -655,6 +741,7 @@ int main(void)
         cmocka_unit_test(json_validation_and_atomic_reject),
         cmocka_unit_test(rcu_hot_reload_multithread_stress),
         cmocka_unit_test(stage_integration_and_hot_swap),
+        cmocka_unit_test(review_edge_cases_regression),
     };
     int result = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
