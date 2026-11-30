@@ -22,7 +22,7 @@
 | 11 | T28 | 已合并 | 第 1 部分：#22；第 2 部分：#24 | 2 | 话单输出框架、文件 sink（JSONL/CSV、切分、.ok 清单、压缩线程、目录上限）与 `probe-xdr-up`（SFTP/FTP/Redis）已完成；鲲鹏原生门禁已随 T30 第 1 部分（#25）补测通过 |
 | 12 | T26 | 已合并（#20） | 第 1 部分：#18；第 2 部分：#20 | 2 | ClickHouse 索引、热区覆盖与温区迁移已实现；告警回填及主链装配待接入 |
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
-| 14 | T30 | 待评审（第 1 部分） | `feature/T30-part1` | 1 | nDPI 有界封装；第 2 部分待本分片合并 |
+| 14 | T30 | 待评审（第 2 部分） | 第 1 部分：#25；第 2 部分：`feature/T30-part2` | 2 | nDPI 6.0 有界封装（#25 已合入）+ 自研域名/SNI/IP 前缀特征库、RCU 热更新与自定义应用；x86 与鲲鹏均 0 FAIL |
 | 15 | T31 | 未开始 | — | 0 | |
 | 16 | T32 | 未开始 | — | 0 | |
 | 17 | T33 | 未开始 | — | 0 | |
@@ -62,6 +62,20 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-11-30｜T30 第 2 部分交接
+
+- **任务/分片**：T30 第 2 部分（`feature/T30-part2`，基于 `origin/main` `9cc6f63`，含 T30 第 1 部分 `#25`）。
+- **完成内容**：
+  - 新增 `dp/app/app_sig.h` 与 `dp/app/app_sig.c`：实现自研域名/SNI 特征库（精确匹配优先于最长后缀匹配，热路径无分配提取 TLS ClientHello SNI、HTTP/1.x Host、DNS QNAME）、IPv4/IPv6 CIDR 最长前缀匹配（LPM）、用户自定义应用（IPv4/IPv6 CIDR、L4 协议、端口范围、域名/SNI、有界载荷字面量/十六进制多条件 AND 与优先级排序）、yyjson JSON 加载与严格边界校验、以及基于冻结 `dp_rcu_domain` 的不可变快照原子发布与宽限期延迟回收。
+  - 将自研特征库与 RCU 快照集成进 `app_ndpi_stage`（每批一次 RCU 读锁，优先级：自定义应用 → 域名/SNI → nDPI 6.0 → IP 前缀兜底），提供 `app_ndpi_worker_attach_sig()` 与 `app_ndpi_resolve_app()`。
+  - 补齐 `test-app-sig`（含多线程 RCU 热更新压测）、`t30-sig-custom.pcap` 与 `app-sig-pcap-rtc`/`app-sig-pcap-pipeline` 回归、`fuzz-app-sig` libFuzzer 冒烟与 `sig-bench` 微基准，均已接入 `tools/ci_local.sh`；更新 `dp/app/README.md` 并新增 [T30 第 2 部分测试报告](reports/T30-part2-sig.md)。
+- **未完成事项**：生产主链装配、控制面特征库热更新下发通道及最终话单名称/分类/识别依据接线待接口评审；商业 2,000+ 应用规模与真实流量 ≥ 95% 准确率依赖运营特征库数据与标准测试集。
+- **验证**：
+  - x86_64 `tools/ci_local.sh`：**27 通过、5 跳过、0 失败**（`app_sig sni+rcu 98.79 ns/pkt`、`custom+rcu 80.57 ns/pkt`、`ip_lpm+rcu 21.78 ns/pkt`；`app_ndpi classify 1915.92 ns/pkt`、`complete 4.60 ns/pkt`）。
+  - 鲲鹏 920 原生 `tools/ci_local.sh`（`/home/probe-t30-part2`）：**26 通过、4 跳过、0 失败**（`app_sig sni+rcu 166.58 ns/pkt`、`custom+rcu 124.88 ns/pkt`、`ip_lpm+rcu 37.08 ns/pkt`；`app_ndpi classify 3649.99 ns/pkt`、`complete 5.55 ns/pkt`）。
+- **接口变更申请**：延续并补充 [T30 应用识别阶段接入](interface-change/T30-应用识别阶段接入.md)（补充自研/自定义应用 ID 命名空间与 RCU 热更新/名称解析过渡说明）；未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：T30 全部完成。待本 PR 合入 `main` 后，按主序列启动 **T31 第 1 部分**（`feature/T31-part1`，HTTP/1.x 协议解析）；提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「提示词（第 1 个会话）」。
 
 ### 2026-11-28｜T30 第 1 部分交接
 
