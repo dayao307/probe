@@ -714,7 +714,7 @@ enum app_sig_load_status app_sig_snapshot_build(const struct app_sig_bundle *bun
         }
         if (c->has_payload) {
             if (c->payload_len == 0U || c->payload_len > APP_SIG_MAX_PAYLOAD_LEN ||
-                c->payload_offset >= APP_SIG_MAX_PAYLOAD_SCAN) {
+                c->payload_offset > APP_SIG_MAX_PAYLOAD_SCAN - c->payload_len) {
                 set_err(err, err_cap, "invalid custom rule payload at index %zu", i);
                 return APP_SIG_ERR_FORMAT;
             }
