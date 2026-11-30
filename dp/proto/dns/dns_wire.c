@@ -407,6 +407,7 @@ bool dns_message_read(const uint8_t *data, uint32_t length, const struct dns_con
         pos += 4U;
     }
     bool edns = false;
+    bool update = (msg->flags & 0x7800U) == 0x2800U;
     for (uint32_t i = 0U; i < total; i++) {
         struct dns_question owner;
         if (!read_name(data, &pos, length, &owner, true) || length - pos < 10U) {
@@ -445,7 +446,7 @@ bool dns_message_read(const uint8_t *data, uint32_t length, const struct dns_con
             struct text text = {.out = keep ? answer->data : &ignored,
                                 .limit = keep ? config->rdata_limit : 0U};
             *text.out = '\0';
-            if (!record_data(&text, data, pos, end, type, ip)) {
+            if (!(update && rdlength == 0U) && !record_data(&text, data, pos, end, type, ip)) {
                 return false;
             }
             if (keep) {

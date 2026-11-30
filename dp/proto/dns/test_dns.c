@@ -208,6 +208,25 @@ static void wire_errors(void **state)
     assert_int_equal(count, 0U);
 }
 
+static void update_delete(void **state)
+{
+    (void)state;
+    struct dns_session *s = entry->session_init(worker, &flow, DNS_UDP);
+    uint8_t request[] = {
+        0, 42, 0x28, 0, 0, 1, 0, 0, 0, 2, 0,   0, 1, 'z', 0, 0,   6, 0, 1, 1, 'z', 0, 0,
+        1, 0,  255,  0, 0, 0, 0, 0, 0, 1, 'z', 0, 0, 28,  0, 255, 0, 0, 0, 0, 0,   0,
+    };
+    const uint8_t reply[DNS_HEADER_SIZE] = {0, 42, 0xa8, 0};
+    assert_int_equal(udp(s, request, sizeof(request), 0U, 10U), PROTO_PARSE_OK);
+    assert_int_equal(udp(s, reply, sizeof(reply), 1U, 20U), PROTO_PARSE_OK);
+    assert_int_equal(count, 1U);
+    assert_int_equal(records[0].state, DNS_COMPLETE);
+    assert_int_equal(records[0].dns_trans_id, 42U);
+    assert_int_equal(records[0].ip_count, 0U);
+    request[2] = 0U;
+    assert_int_equal(udp(s, request, sizeof(request), 0U, 30U), PROTO_PARSE_REJECT);
+}
+
 static void truncation(void **state)
 {
     (void)state;
@@ -243,6 +262,7 @@ int main(void)
         cmocka_unit_test_setup_teardown(limits, setup, teardown),
         cmocka_unit_test_setup_teardown(tcp_split, setup, teardown),
         cmocka_unit_test_setup_teardown(wire_errors, setup, teardown),
+        cmocka_unit_test_setup_teardown(update_delete, setup, teardown),
         cmocka_unit_test_setup_teardown(truncation, setup, teardown),
     };
     int rc = cmocka_run_group_tests(tests, NULL, NULL);
