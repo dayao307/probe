@@ -41,5 +41,30 @@ kunpeng:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_MERGE_REQUEST_TARGET_PROJECT_ID'
       when: never
     - when: on_success
+  before_script:
+    - mkdir -p build/logs
+    - |
+      export PATH="/usr/local/go/bin:/usr/local/bin:$PATH"
+      set -o pipefail
+      (
+        go_version="$(go version)" || exit 1
+        printf '%s\n' "$go_version"
+        if [[ ! "$go_version" =~ ^go[[:space:]]version[[:space:]]go1\.22\.[0-9]+([[:space:]]|$) ]]; then
+          printf '预检失败：需要 Go 1.22.x。\n' >&2
+          exit 1
+        fi
+
+        lint_version="$(golangci-lint --version)" || exit 1
+        printf '%s\n' "$lint_version"
+        if [[ ! "$lint_version" =~ (^|[^[:alnum:].])1\.64\.8([^[:alnum:].]|$) ]]; then
+          printf '预检失败：需要 golangci-lint 1.64.8。\n' >&2
+          exit 1
+        fi
+
+        for package in libdpdk libndpi libhs yyjson yara rdkafka; do
+          printf '%s: ' "$package"
+          pkg-config --print-errors --modversion "$package" || exit 1
+        done
+      ) 2>&1 | tee build/logs/precheck.log || exit 1
   script:
     - ./tools/ci_local.sh
