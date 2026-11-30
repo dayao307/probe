@@ -1596,3 +1596,13 @@ samples:
   sha256: caca86de700589c376dad16206da2318b0a8a104d66ac17d161d6bb8abd2a1f2
   size_bytes: 527
   expected_points: TCP 握手不占载荷额度、非标准端口双向载荷分类、识别后释放状态、RTC/pipeline3 一致性
+- file: tests/pcap/protocols/http-1x/t30-sig-custom.pcap
+  kind: support
+  category: t30-app
+  name: T30 自研特征库（SNI/IP 前缀）与自定义应用回归
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T30-part2/tests/pcap/gen/generate_app.py
+  license: 项目自有
+  sha256: 7f4310735fdedc7d870ae91215112a05a26e778b77847b09589f5f63985e6431
+  size_bytes: 1034
+  expected_points: TLS SNI 命中自研应用、自定义端口载荷应用优先、IP 前缀 LPM 兜底、RTC/pipeline3 一致性

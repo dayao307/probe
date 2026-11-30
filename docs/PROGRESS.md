@@ -22,10 +22,10 @@
 | 11 | T28 | 已合并 | 第 1 部分：#22；第 2 部分：#24 | 2 | 话单输出框架、文件 sink（JSONL/CSV、切分、.ok 清单、压缩线程、目录上限）与 `probe-xdr-up`（SFTP/FTP/Redis）已完成；鲲鹏原生门禁已随 T30 第 1 部分（#25）补测通过 |
 | 12 | T26 | 已合并（#20） | 第 1 部分：#18；第 2 部分：#20 | 2 | ClickHouse 索引、热区覆盖与温区迁移已实现；告警回填及主链装配待接入 |
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
-| 14 | T30 | 待评审（第 1 部分） | `feature/T30-part1` | 1 | nDPI 有界封装；第 2 部分待本分片合并 |
-| 15 | T31 | 待评审（第 2 部分） | 第 1 部分：#26；第 2 部分：`feature/T31-part2` | 2 | 第 2 部分 URL 多重解码与路径归一化、`http.*` 检测缓冲区、文件还原钩子、fuzz 与回归已完成，待评审合并 |
-| 16 | T32 | 已完成 | `feature/T32-dns` | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
-| 17 | T33 | 进行中 | — | 1 | 第 1 部分：TLS 解析与回归已实现；`88a6fd0` x86 26 通过/5 跳过/0 失败，鲲鹏 72 原生 25 通过/4 跳过/0 失败；生产接线和第 2 部分 QUIC 待完成 |
+| 14 | T30 | 待评审（第 2 部分） | 第 1 部分：#25；第 2 部分：#31 | 2 | nDPI 6.0 有界封装（#25 已合入）+ 自研域名/SNI/IP 前缀特征库、RCU 热更新与自定义应用；x86 与鲲鹏均 0 FAIL |
+| 15 | T31 | 已合并 | 第 1 部分：#26；第 2 部分：#28 | 2 | HTTP/1.x 解析、URL 多重解码与路径归一化、`http.*` 检测缓冲区、文件还原钩子、fuzz 与回归均已合入 |
+| 16 | T32 | 已完成 | #30 | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
+| 17 | T33 | 进行中 | 第 1 部分：#29 | 1 | 第 1 部分：TLS 解析与回归已实现；`88a6fd0` x86 26 通过/5 跳过/0 失败，鲲鹏 72 原生 25 通过/4 跳过/0 失败；生产接线和第 2 部分 QUIC 待完成 |
 | 18 | T34 | 未开始 | — | 0 | |
 | 19 | T35 | 未开始 | — | 0 | |
 | 20 | T36 | 未开始 | — | 0 | |
@@ -63,6 +63,20 @@
 
 ## 交接记录（最新在最上）
 
+### 2026-11-30｜T30 第 2 部分交接
+
+- **任务/分片**：T30 第 2 部分（`feature/T30-part2`，PR #31，基于 `origin/main` `9cc6f63` 并合入含 T31 `#26`/`#28`、T32 `#30`、T33 第 1 部分 `#29` 的最新 `main`）。
+- **完成内容**：
+  - 新增 `dp/app/app_sig.h` 与 `dp/app/app_sig.c`：实现自研域名/SNI 特征库（精确匹配优先于最长后缀匹配，热路径无分配提取 TLS ClientHello SNI、HTTP/1.x Host、DNS QNAME）、IPv4/IPv6 CIDR 最长前缀匹配（LPM）、用户自定义应用（IPv4/IPv6 CIDR、L4 协议、端口范围、域名/SNI、有界载荷字面量/十六进制多条件 AND 与优先级排序）、yyjson JSON 加载与严格边界校验、以及基于冻结 `dp_rcu_domain` 的不可变快照原子发布与宽限期延迟回收。
+  - 将自研特征库与 RCU 快照集成进 `app_ndpi_stage`（每批一次 RCU 读锁，优先级：自定义应用 → 域名/SNI → nDPI 6.0 → IP 前缀兜底），提供 `app_ndpi_worker_attach_sig()` 与 `app_ndpi_resolve_app()`。
+  - 补齐 `test-app-sig`（含多线程 RCU 热更新压测）、`t30-sig-custom.pcap` 与 `app-sig-pcap-rtc`/`app-sig-pcap-pipeline` 回归、`fuzz-app-sig` libFuzzer 冒烟与 `sig-bench` 微基准，均已接入 `tools/ci_local.sh`；更新 `dp/app/README.md` 并新增 [T30 第 2 部分测试报告](reports/T30-part2-sig.md)。
+- **未完成事项**：生产主链装配、控制面特征库热更新下发通道及最终话单名称/分类/识别依据接线待接口评审；商业 2,000+ 应用规模与真实流量 ≥ 95% 准确率依赖运营特征库数据与标准测试集。
+- **验证**：
+  - x86_64 `tools/ci_local.sh`：**27 通过、5 跳过、0 失败**（`app_sig sni+rcu 98.79 ns/pkt`、`custom+rcu 80.57 ns/pkt`、`ip_lpm+rcu 21.78 ns/pkt`；`app_ndpi classify 1915.92 ns/pkt`、`complete 4.60 ns/pkt`）。
+  - 鲲鹏 920 原生 `tools/ci_local.sh`（`/home/probe-t30-part2`）：**26 通过、4 跳过、0 失败**（`app_sig sni+rcu 166.58 ns/pkt`、`custom+rcu 124.88 ns/pkt`、`ip_lpm+rcu 37.08 ns/pkt`；`app_ndpi classify 3649.99 ns/pkt`、`complete 5.55 ns/pkt`）。
+- **接口变更申请**：延续并补充 [T30 应用识别阶段接入](interface-change/T30-应用识别阶段接入.md)（补充自研/自定义应用 ID 命名空间与 RCU 热更新/名称解析过渡说明）；未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：T30 全部完成。当前 `main` 已合入 T31（#26/#28）、T32（#30）与 T33 第 1 部分（#29）；待本 PR 合入后，按主序列继续 **T33 第 2 部分**（`feature/T33-part2`，QUIC Initial 解密与 SNI/ALPN），提示词位于 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
+
 ### 2026-11-28｜T31 第 2 部分交接
 
 - **任务/分片**：T31 第 2 部分（`feature/T31-part2`，基于 `origin/main` `7cb051a`，含 T31 第 1 部分 #26）。
@@ -77,7 +91,6 @@
 - **未完成事项**：解析阶段装配仍依赖 T30 注册表；文件落盘/哈希由 T44 消费 `http_config.file`；检测阶段（T40）尚未消费 `http.*` 缓冲区；Zlib 许可证登记仍待评审。
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md) 新增“第 2 部分补充”：`buffers` 带方向签名与缓冲区描述表、检测推送出口、`DETECT_BUF_F_EVASION`、通用文件还原 ops；均以模块内 `http_parser_ops`/`http_config` 过渡，未修改 `dp/include/`、`schema/`。
 - **下一步**：T31 完成；T32（#30）与 T33 第 1 部分（#29）已合并，下一任务 **T33 第 2 部分**（`feature/T33-part2`），提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
-
 ### 2026-11-28｜T33 第 1 部分交接
 
 - **任务/分片**：T33 第 1 部分（`feature/T33-part1`，基于 `origin/main` `e722f36`）。
@@ -126,6 +139,7 @@
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md)（probe/session_init/gap/session_free/buffers/session_size、注册表与事件出口）；模块内以 `http_parser_ops` 过渡，未修改 `dp/include/`、`schema/`。
 - **下一步**：**T31 第 2 部分**（`feature/T31-part2`），提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「续接提示词（第 2 个会话）」。
 
+>>>>>>> origin/main
 ### 2026-11-28｜T30 第 1 部分交接
 
 - **任务/分片**：T30 第 1 部分（`feature/T30-part1`，基于 `origin/main` `e722f36`）。

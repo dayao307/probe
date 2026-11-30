@@ -1,0 +1,12 @@
+{"packet":1,"flow_app_id":32768,"packet_app_id":32768,"state":1,"app_name":"WeChat","sni":1,"custom":0,"ip":0,"active":0}
+{"packet":2,"flow_app_id":32768,"packet_app_id":32768,"state":1,"app_name":"WeChat","sni":1,"custom":0,"ip":0,"active":0}
+{"packet":3,"flow_app_id":49152,"packet_app_id":49152,"state":1,"app_name":"CorpERP","sni":1,"custom":1,"ip":0,"active":0}
+{"packet":4,"flow_app_id":49152,"packet_app_id":49152,"state":1,"app_name":"CorpERP","sni":1,"custom":1,"ip":0,"active":0}
+{"packet":5,"flow_app_id":0,"packet_app_id":0,"state":4,"app_name":"Unknown","sni":1,"custom":1,"ip":0,"active":1}
+{"packet":6,"flow_app_id":0,"packet_app_id":0,"state":4,"app_name":"Unknown","sni":1,"custom":1,"ip":0,"active":1}
+{"packet":7,"flow_app_id":0,"packet_app_id":0,"state":4,"app_name":"Unknown","sni":1,"custom":1,"ip":0,"active":1}
+{"packet":8,"flow_app_id":0,"packet_app_id":0,"state":4,"app_name":"Unknown","sni":1,"custom":1,"ip":0,"active":1}
+{"packet":9,"flow_app_id":0,"packet_app_id":0,"state":4,"app_name":"Unknown","sni":1,"custom":1,"ip":0,"active":1}
+{"packet":10,"flow_app_id":0,"packet_app_id":0,"state":4,"app_name":"Unknown","sni":1,"custom":1,"ip":0,"active":1}
+{"packet":11,"flow_app_id":0,"packet_app_id":0,"state":4,"app_name":"Unknown","sni":1,"custom":1,"ip":0,"active":1}
+{"packet":12,"flow_app_id":32768,"packet_app_id":32768,"state":1,"app_name":"WeChat","sni":1,"custom":1,"ip":1,"active":0}

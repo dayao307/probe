@@ -1,6 +1,7 @@
 #include "app_ndpi.h"
 #include "ndpi_pool.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
 
@@ -26,15 +27,19 @@ struct app_slot {
     uint32_t next;
     uint8_t packets;
     uint8_t handshake_packets;
+    bool has_key;
+    struct pkt_flow_key key;
     struct ndpi_flow_struct dpi;
 } __rte_cache_aligned;
 
 struct app_ndpi_worker {
     struct ndpi_detection_module_struct *module;
     struct app_slot *slots;
+    struct app_sig_manager *sig_mgr;
     uint64_t tsc_hz;
     uint32_t capacity;
     uint32_t free_slot;
+    uint16_t rcu_slot;
     struct app_ndpi_stats stats;
     struct app_ndpi_pool pool;
     uint8_t scratch[UINT16_MAX];
@@ -97,6 +102,26 @@ struct app_ndpi_worker *app_ndpi_worker_create(uint32_t capacity, uint64_t tsc_h
     return worker;
 }
 
+bool app_ndpi_worker_attach_sig(struct app_ndpi_worker *worker, struct app_sig_manager *mgr,
+                                uint16_t rcu_slot)
+{
+    if (worker == NULL || mgr == NULL || rcu_slot >= mgr->rcu.reader_count) {
+        return false;
+    }
+    worker->sig_mgr = mgr;
+    worker->rcu_slot = rcu_slot;
+    return true;
+}
+
+void app_ndpi_worker_detach_sig(struct app_ndpi_worker *worker)
+{
+    if (worker == NULL) {
+        return;
+    }
+    worker->sig_mgr = NULL;
+    worker->rcu_slot = 0U;
+}
+
 bool app_ndpi_worker_destroy(struct app_ndpi_worker *worker)
 {
     if (worker == NULL || worker->stats.active != 0U) {
@@ -122,6 +147,53 @@ enum app_ndpi_status app_ndpi_flow_status(const struct dp_flow *flow)
     return status >= APP_SLOT_BASE ? APP_NDPI_INSPECTING : (enum app_ndpi_status)status;
 }
 
+bool app_ndpi_resolve_app(const struct app_ndpi_worker *worker, uint16_t app_id, char *name,
+                          size_t name_cap, char *category, size_t cat_cap)
+{
+    if (worker == NULL || app_id == APP_ID_UNKNOWN) {
+        return false;
+    }
+    if (worker->sig_mgr != NULL) {
+        struct dp_rcu_reader reader;
+        dp_rcu_reader_init(&reader);
+        const struct app_sig_snapshot *snap =
+            app_sig_manager_acquire(worker->sig_mgr, &reader, worker->rcu_slot);
+        const char *sig_name = NULL;
+        const char *sig_cat = NULL;
+        bool found = app_sig_lookup_app(snap, app_id, &sig_name, &sig_cat);
+        if (found) {
+            if (name != NULL && name_cap > 0U) {
+                (void)snprintf(name, name_cap, "%s", sig_name);
+            }
+            if (category != NULL && cat_cap > 0U) {
+                (void)snprintf(category, cat_cap, "%s", sig_cat);
+            }
+        }
+        app_sig_manager_release(worker->sig_mgr, &reader);
+        if (found) {
+            return true;
+        }
+    }
+    if (worker->module == NULL || app_id >= APP_ID_SIG_BASE) {
+        return false;
+    }
+    const char *proto_name = ndpi_get_proto_name(worker->module, app_id);
+    if (proto_name == NULL || proto_name[0] == '\0') {
+        return false;
+    }
+    if (name != NULL && name_cap > 0U) {
+        (void)snprintf(name, name_cap, "%s", proto_name);
+    }
+    if (category != NULL && cat_cap > 0U) {
+        ndpi_protocol_category_t cat_id = ndpi_get_proto_category(
+            worker->module,
+            (ndpi_protocol){.proto = {.master_protocol = app_id, .app_protocol = app_id}});
+        const char *cat_name = ndpi_category_get_name(worker->module, cat_id);
+        (void)snprintf(category, cat_cap, "%s", cat_name != NULL ? cat_name : "Unspecified");
+    }
+    return true;
+}
+
 static struct app_slot *find_slot(struct app_ndpi_worker *worker, const struct dp_flow *flow)
 {
     uint32_t handle = flow->cl2.recognition_state;
@@ -132,7 +204,8 @@ static struct app_slot *find_slot(struct app_ndpi_worker *worker, const struct d
     return slot->flow == flow ? slot : NULL;
 }
 
-static struct app_slot *take_slot(struct app_ndpi_worker *worker, struct dp_flow *flow)
+static struct app_slot *take_slot(struct app_ndpi_worker *worker, struct dp_flow *flow,
+                                  const struct pkt_flow_key *key)
 {
     uint32_t index = worker->free_slot;
     if (index == APP_SLOT_NONE) {
@@ -146,13 +219,52 @@ static struct app_slot *take_slot(struct app_ndpi_worker *worker, struct dp_flow
     slot->flow = flow;
     slot->packets = 0U;
     slot->handshake_packets = 0U;
+    if (key != NULL) {
+        slot->key = *key;
+        slot->has_key = true;
+    } else {
+        slot->has_key = false;
+    }
     memset(&slot->dpi, 0, sizeof(slot->dpi));
     flow->cl2.recognition_state = APP_SLOT_BASE + index;
     worker->stats.active++;
     return slot;
 }
 
-static void finish(struct app_ndpi_worker *worker, struct app_slot *slot, ndpi_protocol result)
+static void release_slot(struct app_ndpi_worker *worker, struct app_slot *slot)
+{
+    ndpi_free_flow_data(&slot->dpi);
+    slot->flow = NULL;
+    slot->has_key = false;
+    slot->next = worker->free_slot;
+    worker->free_slot = (uint32_t)(slot - worker->slots);
+    worker->stats.active--;
+}
+
+static void finish_direct(struct app_ndpi_worker *worker, struct dp_flow *flow,
+                          struct app_slot *slot, const struct app_sig_match *hit)
+{
+    if (slot != NULL) {
+        app_ndpi_pool_enter(&worker->pool);
+        release_slot(worker, slot);
+        app_ndpi_pool_leave();
+    }
+    flow->cl2.app_id = hit->app_id;
+    flow->cl2.recognition_state = APP_NDPI_CLASSIFIED;
+    worker->stats.classified++;
+    if (hit->basis == APP_BASIS_CUSTOM) {
+        worker->stats.custom_matched++;
+    } else if (hit->basis == APP_BASIS_SIG_SNI) {
+        worker->stats.sni_matched++;
+    } else if (hit->basis == APP_BASIS_SIG_DOMAIN) {
+        worker->stats.domain_matched++;
+    } else if (hit->basis == APP_BASIS_SIG_IP) {
+        worker->stats.ip_matched++;
+    }
+}
+
+static void finish(struct app_ndpi_worker *worker, const struct app_sig_snapshot *snap,
+                   struct app_slot *slot, ndpi_protocol result)
 {
     struct dp_flow *flow = slot->flow;
     uint16_t id = result.proto.app_protocol != NDPI_PROTOCOL_UNKNOWN ? result.proto.app_protocol
@@ -162,18 +274,23 @@ static void finish(struct app_ndpi_worker *worker, struct app_slot *slot, ndpi_p
         id = NDPI_PROTOCOL_UNKNOWN;
         flow->cl2.recognition_state = APP_NDPI_DEGRADED;
     } else if (id == NDPI_PROTOCOL_UNKNOWN) {
-        worker->stats.unknown++;
-        flow->cl2.recognition_state = APP_NDPI_UNKNOWN;
+        struct app_sig_match ip_hit = {0};
+        if (snap != NULL && slot->has_key && app_sig_match_ip(snap, &slot->key, &ip_hit)) {
+            id = ip_hit.app_id;
+            worker->stats.classified++;
+            worker->stats.ip_matched++;
+            flow->cl2.recognition_state = APP_NDPI_CLASSIFIED;
+        } else {
+            worker->stats.unknown++;
+            flow->cl2.recognition_state = APP_NDPI_UNKNOWN;
+        }
     } else {
         worker->stats.classified++;
+        worker->stats.ndpi_matched++;
         flow->cl2.recognition_state = APP_NDPI_CLASSIFIED;
     }
     flow->cl2.app_id = id;
-    ndpi_free_flow_data(&slot->dpi);
-    slot->flow = NULL;
-    slot->next = worker->free_slot;
-    worker->free_slot = (uint32_t)(slot - worker->slots);
-    worker->stats.active--;
+    release_slot(worker, slot);
 }
 
 bool app_ndpi_flow_close(struct app_ndpi_worker *worker, struct dp_flow *flow)
@@ -187,9 +304,18 @@ bool app_ndpi_flow_close(struct app_ndpi_worker *worker, struct dp_flow *flow)
         if (slot == NULL) {
             return false;
         }
+        struct dp_rcu_reader reader;
+        dp_rcu_reader_init(&reader);
+        const struct app_sig_snapshot *snap =
+            worker->sig_mgr != NULL
+                ? app_sig_manager_acquire(worker->sig_mgr, &reader, worker->rcu_slot)
+                : NULL;
         app_ndpi_pool_enter(&worker->pool);
-        finish(worker, slot, ndpi_detection_giveup(worker->module, &slot->dpi));
+        finish(worker, snap, slot, ndpi_detection_giveup(worker->module, &slot->dpi));
         app_ndpi_pool_leave();
+        if (worker->sig_mgr != NULL) {
+            app_sig_manager_release(worker->sig_mgr, &reader);
+        }
     } else if (status == APP_NDPI_NEW) {
         flow->cl2.app_id = NDPI_PROTOCOL_UNKNOWN;
         flow->cl2.recognition_state = APP_NDPI_UNKNOWN;
@@ -347,7 +473,62 @@ static bool tcp_handshake_packet(const struct pkt_meta *meta, const uint8_t *ip,
            l4 + header_length == meta->payload_offset && (tcp[13] & control) == flags[index];
 }
 
-static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf)
+static const uint8_t *read_payload_slice(struct app_ndpi_worker *worker,
+                                         const struct rte_mbuf *mbuf, const struct pkt_meta *meta,
+                                         uint32_t *out_len)
+{
+    *out_len = 0U;
+    if (meta->payload_length == 0U || !readable_mbuf(mbuf) ||
+        meta->payload_offset > mbuf->pkt_len ||
+        meta->payload_length > mbuf->pkt_len - meta->payload_offset) {
+        return NULL;
+    }
+    uint32_t scan_len = meta->payload_length < APP_SIG_MAX_PAYLOAD_SCAN ? meta->payload_length
+                                                                        : APP_SIG_MAX_PAYLOAD_SCAN;
+    const uint8_t *data = rte_pktmbuf_read(mbuf, meta->payload_offset, scan_len, worker->scratch);
+    if (data != NULL) {
+        *out_len = scan_len;
+    }
+    return data;
+}
+
+static bool try_sig_classify(struct app_ndpi_worker *worker, const struct app_sig_snapshot *snap,
+                             const struct rte_mbuf *mbuf, struct pkt_meta *meta,
+                             struct dp_flow *flow, struct app_slot *slot)
+{
+    const bool has_custom = app_sig_snapshot_has_custom(snap);
+    const bool has_domains = app_sig_snapshot_has_domains(snap);
+    if (!has_custom && !has_domains) {
+        return false;
+    }
+    uint32_t scan_len = 0U;
+    const uint8_t *payload =
+        meta->payload_length != 0U ? read_payload_slice(worker, mbuf, meta, &scan_len) : NULL;
+    char domain[APP_SIG_MAX_DOMAIN_LEN + 1U];
+    size_t domain_len = 0U;
+    enum app_domain_source domain_src = APP_DOMAIN_NONE;
+    if (payload != NULL && scan_len != 0U) {
+        domain_src = app_sig_extract_domain(meta->key.l4_proto, payload, scan_len, domain,
+                                            sizeof(domain), &domain_len);
+    }
+    struct app_sig_match hit = {0};
+    if (has_custom && app_sig_match_custom(snap, &meta->key, domain_len != 0U ? domain : NULL,
+                                           domain_len, payload, scan_len, &hit)) {
+        finish_direct(worker, flow, slot, &hit);
+        meta->app_proto_id = (uint16_t)flow->cl2.app_id;
+        return true;
+    }
+    if (has_domains && domain_src != APP_DOMAIN_NONE &&
+        app_sig_match_domain(snap, domain, domain_len, domain_src, &hit)) {
+        finish_direct(worker, flow, slot, &hit);
+        meta->app_proto_id = (uint16_t)flow->cl2.app_id;
+        return true;
+    }
+    return false;
+}
+
+static void process_packet(struct app_ndpi_worker *worker, const struct app_sig_snapshot *snap,
+                           struct rte_mbuf *mbuf)
 {
     struct pkt_meta *meta = pkt_meta_from_mbuf(mbuf);
     struct dp_flow *flow = meta->flow;
@@ -356,14 +537,19 @@ static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf
     }
     meta->app_proto_id = (uint16_t)flow->cl2.app_id;
     enum app_ndpi_status status = app_ndpi_flow_status(flow);
-    const bool has_payload = meta->payload_length != 0U;
     if ((status != APP_NDPI_NEW && status != APP_NDPI_INSPECTING) ||
-        (!has_payload && meta->key.l4_proto != IPPROTO_TCP) ||
         (meta->flags & (PKT_META_F_FRAGMENT | PKT_META_F_TRUNCATED)) != 0U) {
         return;
     }
     struct app_slot *slot = status == APP_NDPI_INSPECTING ? find_slot(worker, flow) : NULL;
-    if ((status == APP_NDPI_INSPECTING && slot == NULL) ||
+    if (status == APP_NDPI_INSPECTING && slot == NULL) {
+        return;
+    }
+    if (snap != NULL && try_sig_classify(worker, snap, mbuf, meta, flow, slot)) {
+        return;
+    }
+    const bool has_payload = meta->payload_length != 0U;
+    if ((!has_payload && meta->key.l4_proto != IPPROTO_TCP) ||
         (!has_payload && slot != NULL && (slot->packets != 0U || slot->handshake_packets >= 3U))) {
         return;
     }
@@ -378,7 +564,7 @@ static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf
         return;
     }
     if (slot == NULL) {
-        slot = take_slot(worker, flow);
+        slot = take_slot(worker, flow, &meta->key);
     }
     if (slot == NULL) {
         return;
@@ -406,7 +592,7 @@ static void process_packet(struct app_ndpi_worker *worker, struct rte_mbuf *mbuf
         done = true;
     }
     if (done || worker->pool.exhausted) {
-        finish(worker, slot, result);
+        finish(worker, snap, slot, result);
         meta->app_proto_id = (uint16_t)flow->cl2.app_id;
     }
     app_ndpi_pool_leave();
@@ -420,11 +606,20 @@ static uint16_t process_batch(struct dp_stage_ctx *ctx, struct rte_mbuf **packet
         return 0U;
     }
     struct app_ndpi_worker *worker = ctx->user_data;
+    struct dp_rcu_reader reader;
+    dp_rcu_reader_init(&reader);
+    const struct app_sig_snapshot *snap =
+        worker->sig_mgr != NULL
+            ? app_sig_manager_acquire(worker->sig_mgr, &reader, worker->rcu_slot)
+            : NULL;
     for (uint16_t i = 0U; i < count; i++) {
         next[i] = DP_NEXT_CONTINUE;
         if (packets[i] != NULL) {
-            process_packet(worker, packets[i]);
+            process_packet(worker, snap, packets[i]);
         }
+    }
+    if (worker->sig_mgr != NULL) {
+        app_sig_manager_release(worker->sig_mgr, &reader);
     }
     return count;
 }

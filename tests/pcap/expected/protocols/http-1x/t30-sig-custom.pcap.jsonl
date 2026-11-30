@@ -1,0 +1,3 @@
+{"src_ip":"10.20.1.50","src_port":9443,"dst_ip":"192.0.2.11","dst_port":52001,"protocol":"TCP","packets":2}
+{"src_ip":"192.0.2.10","src_port":52000,"dst_ip":"198.51.100.10","dst_port":443,"protocol":"TCP","packets":2}
+{"src_ip":"101.226.129.88","src_port":55000,"dst_ip":"192.0.2.12","dst_port":53000,"protocol":"UDP","packets":8}
