@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/download_deps.sh"
+
 ARCH="$(uname -m)"
 PROBE_DEPS_PREFIX="${PROBE_DEPS_PREFIX:-/opt/probe-deps}"
 PROBE_VECTORSCAN_PREFIX="${PROBE_VECTORSCAN_PREFIX:-$PROBE_DEPS_PREFIX/vectorscan}"
@@ -115,7 +117,7 @@ fetch_archive() {
         gh release download --repo "${BASH_REMATCH[1]}" --pattern "$filename" \
             --dir "${destination%/*}" -- "${BASH_REMATCH[2]}"
     elif [ -n "$PROBE_DEPS_MIRROR" ]; then
-        curl -fL "$PROBE_DEPS_MIRROR/$filename" -o "$destination"
+        download_deps_mirror "$PROBE_DEPS_MIRROR/$filename" "$destination"
     else
         curl -fL "$url" -o "$destination"
     fi

@@ -1,21 +1,45 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
 stages:
   - verify
 
 default:
   interruptible: true
+  before_script:
+    - mkdir -p build/logs
+    - bash -o pipefail -c './tools/setup_env.sh 2>&1 | tee build/logs/setup-env.log'
+  artifacts:
+    when: always
+    paths:
+      - build/logs/
+
+variables:
+  GOPROXY: "https://goproxy.cn,direct"
+  PROBE_DEPS_MIRROR: "https://192.168.1.70/api/v4/projects/devin_zengbiao%2Fprobe/packages/generic/probe-deps/2026.11"
 
 x86_64:
   stage: verify
   tags:
     - x86_64
+  variables:
+    PROBE_REQUIRE_CROSS: "1"
   script:
-    - ./tools/setup_env.sh
     - ./tools/ci_local.sh
 
 kunpeng:
   stage: verify
   tags:
     - kunpeng
+  rules:
+    - if: '$KUNPENG_RUNNER != "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_MERGE_REQUEST_TARGET_PROJECT_ID'
+      when: never
+    - when: on_success
   script:
-    - ./tools/setup_env.sh
     - ./tools/ci_local.sh
