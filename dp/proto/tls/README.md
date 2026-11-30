@@ -105,6 +105,8 @@
   包含会话初始化、派生密钥、解密及解析；不含 DPDK 收包或话单序列化。
   x86_64 VM（Meson `debugoptimized`）每会话 **41,472 B**，
   1,200 B Client Initial **19,146.80 ns/包**（100,000 次），PCAP **36/36** 字段一致。
+  仅重生成合成 PCAP 需要 Python `cryptography`（已验证 3.4.8，Apache-2.0 或
+  BSD-3-Clause）；运行回归和生成 fuzzer 种子不需要该依赖。
 - **进度**：第 2 部分完成 Initial 解密、元数据和回归；生产接线待
   [接口评审](../../../docs/interface-change/T33-QUIC解析器接线.md)。
 - **下一步**：T34 邮件协议第 1 部分，见 `docs/AI开发提示词.md`「T34 邮件协议」
