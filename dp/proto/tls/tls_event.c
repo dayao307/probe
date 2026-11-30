@@ -10,6 +10,8 @@ static void le(uint8_t *out, uint64_t value, size_t width)
     }
 }
 
+static uint64_t cert_ts_ns(uint64_t ns) { return ns > INT64_MAX ? INT64_MAX : ns; }
+
 static size_t encode_list(uint8_t *out, const struct tls_text *list, size_t n, bool opaque)
 {
     uint8_t *p = out;
@@ -166,8 +168,8 @@ bool tls_event_encode(const struct tls_record *r, uint64_t session_id, const str
         CUT(TLS_CERT_ISSUER, r->cert.issuer_cut);
         CUT(TLS_CERT_SERIAL, r->cert.serial_cut);
         CUT(TLS_CERT_SAN, r->cert.san_cut);
-        NUM(TLS_CERT_NOT_BEFORE, r->cert.not_before, 8);
-        NUM(TLS_CERT_NOT_AFTER, r->cert.not_after, 8);
+        NUM(TLS_CERT_NOT_BEFORE, cert_ts_ns(r->cert.not_before), 8);
+        NUM(TLS_CERT_NOT_AFTER, cert_ts_ns(r->cert.not_after), 8);
         NUM(TLS_CERT_CHAIN_LEN, r->cert.chain_len, 1);
         if (r->cert.self_signed_known) {
             NUM(TLS_CERT_SELF_SIGNED, r->cert.self_signed, 1);

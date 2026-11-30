@@ -190,6 +190,50 @@ static void test_opaque_alpn_output(void **state)
     assert_true(found);
 }
 
+static void test_certificate_validity_output(void **state)
+{
+    (void)state;
+    const uint8_t certificate[] = "\x16\x03\x03\x00\x41\x0b\x00\x00\x3d\x00\x00\x3a\x00\x00\x37"
+                                  "\x30\x35\x30\x2d\x02\x01\x01\x30\x00\x30\x00\x30\x20"
+                                  "\x17\x0d"
+                                  "700101000001Z"
+                                  "\x18\x0f"
+                                  "99991231235959Z"
+                                  "\x30\x00\x30\x00\x30\x00\x03\x02\x00\x00";
+    struct tls_session session;
+    tls_session_init(&session, NULL, NULL, NULL, NULL);
+    assert_int_equal(feed(&session, client_hello, CLIENT_LENGTH, 0), PROTO_PARSE_OK);
+    assert_int_equal(feed(&session, server_hello_12, sizeof(server_hello_12) - 1, 1),
+                     PROTO_PARSE_OK);
+    tls_session_time(&session, UINT64_MAX - 1);
+    assert_int_equal(feed(&session, certificate, sizeof(certificate) - 1, 1), PROTO_PARSE_OK);
+    assert_true(session.record.cert.present);
+    assert_true(session.record.cert.expiry_known);
+    assert_false(session.record.cert.expired);
+
+    uint8_t bytes[1024];
+    size_t written, count;
+    struct dp_event_tlv tlvs[DP_EVENT_MAX_TLVS];
+    assert_true(tls_event_encode(&session.record, 1, NULL, 0, bytes, sizeof(bytes), &written));
+    assert_int_equal(dp_event_tlvs_decode(bytes + DP_EVENT_HEADER_SIZE,
+                                          written - DP_EVENT_HEADER_SIZE, tlvs, DP_EVENT_MAX_TLVS,
+                                          &count),
+                     DP_EVENT_OK);
+    bool before = false, after = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (tlvs[i].field_id == DP_XDR_TLS_FIELD_TLS_CERT_NOT_BEFORE) {
+            assert_int_equal(tlvs[i].length, 8);
+            assert_memory_equal(tlvs[i].value, "\x00\xca\x9a\x3b\x00\x00\x00\x00", 8);
+            before = true;
+        } else if (tlvs[i].field_id == DP_XDR_TLS_FIELD_TLS_CERT_NOT_AFTER) {
+            assert_int_equal(tlvs[i].length, 8);
+            assert_memory_equal(tlvs[i].value, "\xff\xff\xff\xff\xff\xff\xff\x7f", 8);
+            after = true;
+        }
+    }
+    assert_true(before && after);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -199,6 +243,7 @@ int main(void)
         cmocka_unit_test(test_session_reuse),
         cmocka_unit_test(test_opaque_alpn_output),
         cmocka_unit_test(test_warning_alert_keeps_handshake),
+        cmocka_unit_test(test_certificate_validity_output),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
