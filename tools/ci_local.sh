@@ -401,6 +401,10 @@ fuzzer_check() {
     python3 dp/proto/http/fuzz_seed.py "$http_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-http-libfuzzer" \
         build/fuzz/dp/proto/http/fuzz-http -runs=1000 "$http_corpus_dir" || fuzz_status=1
+    local http_uri_corpus_dir="build/fuzz/corpus-http-uri-ci-$(date +%s)"
+    python3 dp/proto/http/fuzz_seed.py "$http_uri_corpus_dir" --uri || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-http-uri-libfuzzer" \
+        build/fuzz/dp/proto/http/fuzz-http-uri -runs=1000 "$http_uri_corpus_dir" || fuzz_status=1
     local app_ndpi_corpus_dir="build/fuzz/corpus-app-ndpi-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_app.py --fuzz-corpus "$app_ndpi_corpus_dir" || return 1
     build/fuzz/dp/app/fuzz-app-ndpi -runs=1000 "$app_ndpi_corpus_dir" || fuzz_status=1

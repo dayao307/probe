@@ -11,6 +11,8 @@ static const uint16_t field_ids[HTTP_F_COUNT][2] = {
     [HTTP_F_METHOD] = {DP_XDR_HTTP_FIELD_HTTP_METHOD, DP_XDR_HTTP_FIELD_HTTP_METHOD_TRUNCATED},
     [HTTP_F_HOST] = {DP_XDR_HTTP_FIELD_HTTP_HOST, DP_XDR_HTTP_FIELD_HTTP_HOST_TRUNCATED},
     [HTTP_F_URI] = {DP_XDR_HTTP_FIELD_HTTP_URI, DP_XDR_HTTP_FIELD_HTTP_URI_TRUNCATED},
+    [HTTP_F_URI_PATH] = {DP_XDR_HTTP_FIELD_HTTP_URI_PATH,
+                         DP_XDR_HTTP_FIELD_HTTP_URI_PATH_TRUNCATED},
     [HTTP_F_VERSION] = {DP_XDR_HTTP_FIELD_HTTP_VERSION, DP_XDR_HTTP_FIELD_HTTP_VERSION_TRUNCATED},
     [HTTP_F_USER_AGENT] = {DP_XDR_HTTP_FIELD_HTTP_USER_AGENT,
                            DP_XDR_HTTP_FIELD_HTTP_USER_AGENT_TRUNCATED},
@@ -35,6 +37,9 @@ static const char *const state_names[] = {
     [HTTP_TXN_TIMEOUT] = "timeout",
 };
 
+/* http_file_ids：list_string，每个元素为 2 字节小端长度 + 16 位十六进制文件 ID。 */
+#define HTTP_FILE_ID_HEX 16U
+
 static void put_le(uint8_t *out, uint64_t v, uint32_t width)
 {
     for (uint32_t i = 0; i < width; i++) {
@@ -57,6 +62,7 @@ bool http_txn_encode(const struct http_txn_view *txn, uint64_t ts_ns, uint8_t *o
     uint8_t status[2];
     uint8_t req_len[8];
     uint8_t resp_len[8];
+    uint8_t file_ids[HTTP_FILE_IDS_MAX * (2U + HTTP_FILE_ID_HEX)];
     size_t n = 0;
     const char *state = state_names[txn->state];
     tlvs[n++] = (struct dp_event_tlv){DP_XDR_HTTP_FIELD_RECORD_TYPE, 4U, (const uint8_t *)"http"};
@@ -88,6 +94,19 @@ bool http_txn_encode(const struct http_txn_view *txn, uint64_t ts_ns, uint8_t *o
         if (s->truncated) {
             tlvs[n++] = (struct dp_event_tlv){field_ids[f][1], 1U, &yes};
         }
+    }
+    uint32_t ids_len = 0;
+    for (uint32_t i = 0; i < txn->file_count && i < HTTP_FILE_IDS_MAX; i++) {
+        static const char hex[] = "0123456789abcdef";
+        put_le(file_ids + ids_len, HTTP_FILE_ID_HEX, 2U);
+        ids_len += 2U;
+        for (uint32_t k = 0; k < HTTP_FILE_ID_HEX; k++) {
+            file_ids[ids_len++] = (uint8_t)hex[(txn->file_id[i] >> ((15U - k) * 4U)) & 0xFU];
+        }
+    }
+    if (ids_len != 0U) {
+        tlvs[n++] =
+            (struct dp_event_tlv){DP_XDR_HTTP_FIELD_HTTP_FILE_IDS, (uint16_t)ids_len, file_ids};
     }
     size_t body = 0;
     if (dp_event_tlvs_encode(out + DP_EVENT_HEADER_SIZE, capacity - DP_EVENT_HEADER_SIZE, tlvs, n,

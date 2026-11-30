@@ -23,7 +23,7 @@
 | 12 | T26 | 已合并（#20） | 第 1 部分：#18；第 2 部分：#20 | 2 | ClickHouse 索引、热区覆盖与温区迁移已实现；告警回填及主链装配待接入 |
 | 13 | T27 | 已合并 | 第 1 部分：#21；第 2 部分：#23 | 2 | 分钟统计、Space-Saving TopN、HLL/CMS 摘要已实现；生产者与输出接线待接口评审；直接后继 T30 |
 | 14 | T30 | 待评审（第 1 部分） | `feature/T30-part1` | 1 | nDPI 有界封装；第 2 部分待本分片合并 |
-| 15 | T31 | 进行中 | 第 1 部分：#26 | 1 | HTTP/1.x 行/头/字段、chunked、gzip/deflate（限解压比与输出）已完成；第 2 部分待做 |
+| 15 | T31 | 待评审（第 2 部分） | 第 1 部分：#26；第 2 部分：`feature/T31-part2` | 2 | 第 2 部分 URL 多重解码与路径归一化、`http.*` 检测缓冲区、文件还原钩子、fuzz 与回归已完成，待评审合并 |
 | 16 | T32 | 已完成 | `feature/T32-dns` | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
 | 17 | T33 | 进行中 | — | 1 | 第 1 部分：TLS 解析与回归已实现；`88a6fd0` x86 26 通过/5 跳过/0 失败，鲲鹏 72 原生 25 通过/4 跳过/0 失败；生产接线和第 2 部分 QUIC 待完成 |
 | 18 | T34 | 未开始 | — | 0 | |
@@ -62,6 +62,21 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-11-28｜T31 第 2 部分交接
+
+- **任务/分片**：T31 第 2 部分（`feature/T31-part2`，基于 `origin/main` `7cb051a`，含 T31 第 1 部分 #26）。
+- **完成内容**：
+  - `dp/proto/http/http_uri.c`：URL 多重解码（`%XX` 大小写不敏感、`%uXXXX`、过长 UTF-8、全角 ASCII，最多 3 轮）与路径归一化（`\`→`/`、合并 `/`、RFC 3986 去点段、越根丢弃），固定工作区、单遍线性；逃逸标志 `uri_flags` 与统计 `uri_normalized/uri_evasion/uri_traversal`；结果写入 `http_uri_path`。
+  - `http.*` 检测缓冲区 16 个（method/uri/uri.raw/uri_path/host/host.raw/user_agent/cookie/referer/content_type/header/request_body/stat_code/server/location/response_body），推送 `http_config.detect` + 拉取 `http_session_buffers()`/`http_parser_ops.buffers`，描述表 `http_buffer_descs[]`；归一化缓冲区带 `DETECT_BUF_F_NORMALIZED`，超限带 `DETECT_BUF_F_TRUNCATED`。
+  - 文件还原钩子 `http_config.file`（BEGIN/DATA/END）：Content-Type/Length/Range、Content-Disposition `filename*`/`filename`、uri_path/host、解压后数据、缺口/限制/截断/错误标志；文件 ID 输出到 `http_file_ids`。
+  - 测试：新增 `test-proto-http-norm`（10 组）；PCAP 新增 `t31-uri-evasion`、`t31-file-download`，回归工具输出 `http_detect`/`http_file` 记录，14 个样本字段准确率 100%；`fuzz-http` 接入检测/文件钩子与快照，新增 `fuzz-http-uri`（不变量检查），均接入 `tools/ci_local.sh` 1000 次冒烟。
+  - 评审修复：`http.uri.raw` 保留原始字节（xDR 输出时再整理 UTF-8）；归一化路径与原始 URI 相同时共用字段区；无法解码的消息体不建文件；压缩流未到结尾时文件 END 带 `TRUNCATED`；消息体检测截断只上报一次；`filename*` 支持 ISO-8859-1。
+- **长时模糊测试**（x86，`4e51a8e`）：`fuzz-http` 3600 秒执行 39,319,376 次，`fuzz-http-uri` 3600 秒执行 160,405,163 次，均无崩溃或 ASan/UBSan 报错。长跑中发现并修复 1 个 URI 查询长度下溢（`3b8f939`）。
+- **门禁**（合并 main 后 `45011ec`）：x86 `tools/ci_local.sh` 为 27 通过、5 跳过、0 失败（退出码 0，`ci-local-20261130-035226.log`）；鲲鹏 920 原生（openEuler 24.03 SP1，GCC 12.3.1）为 26 通过、4 跳过、0 失败（退出码 0，`ci-local-20261130-115247.log`），RTC 调度开销最大 2.70%。
+- **未完成事项**：解析阶段装配仍依赖 T30 注册表；文件落盘/哈希由 T44 消费 `http_config.file`；检测阶段（T40）尚未消费 `http.*` 缓冲区；Zlib 许可证登记仍待评审。
+- **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md) 新增“第 2 部分补充”：`buffers` 带方向签名与缓冲区描述表、检测推送出口、`DETECT_BUF_F_EVASION`、通用文件还原 ops；均以模块内 `http_parser_ops`/`http_config` 过渡，未修改 `dp/include/`、`schema/`。
+- **下一步**：T31 完成；T32（#30）与 T33 第 1 部分（#29）已合并，下一任务 **T33 第 2 部分**（`feature/T33-part2`），提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「续接提示词（第 2 个会话）」。
 
 ### 2026-11-28｜T33 第 1 部分交接
 

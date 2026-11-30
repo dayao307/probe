@@ -1,1 +1,2 @@
-{"http_host": "example.test", "http_method": "GET", "http_req_body_len": 0, "http_uri": "/sample-1", "http_version": "HTTP/1.1", "record_type": "http", "schema_version": "1.0.0", "session_id": "0000000000000001", "ts": 1000000000, "txn_seq": 1, "txn_state": "incomplete"}
+{"buffers": 7, "host": "example.test", "record_type": "http_detect", "session_id": "0000000000000001", "txn_seq": 1, "uri": "/sample-1", "uri_flags": "0000", "uri_path": "/sample-1"}
+{"http_host": "example.test", "http_method": "GET", "http_req_body_len": 0, "http_uri": "/sample-1", "http_uri_path": "/sample-1", "http_version": "HTTP/1.1", "record_type": "http", "schema_version": "1.0.0", "session_id": "0000000000000001", "ts": 1000000000, "txn_seq": 1, "txn_state": "incomplete"}
