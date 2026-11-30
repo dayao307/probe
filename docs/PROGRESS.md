@@ -73,7 +73,7 @@
   - 测试：新增 `test-proto-http-norm`（10 组）；PCAP 新增 `t31-uri-evasion`、`t31-file-download`，回归工具输出 `http_detect`/`http_file` 记录，14 个样本字段准确率 100%；`fuzz-http` 接入检测/文件钩子与快照，新增 `fuzz-http-uri`（不变量检查），均接入 `tools/ci_local.sh` 1000 次冒烟。
   - 评审修复：`http.uri.raw` 保留原始字节（xDR 输出时再整理 UTF-8）；归一化路径与原始 URI 相同时共用字段区；无法解码的消息体不建文件；压缩流未到结尾时文件 END 带 `TRUNCATED`；消息体检测截断只上报一次；`filename*` 支持 ISO-8859-1。
 - **长时模糊测试**（x86，`4e51a8e`）：`fuzz-http` 3600 秒执行 39,319,376 次，`fuzz-http-uri` 3600 秒执行 160,405,163 次，均无崩溃或 ASan/UBSan 报错。长跑中发现并修复 1 个 URI 查询长度下溢（`3b8f939`）。
-- **门禁**：x86 与鲲鹏 `tools/ci_local.sh` 汇总见 PR 描述。
+- **门禁**：x86 `tools/ci_local.sh`（合并 main 后 `866f0c0`）为 27 通过、5 跳过、0 失败（退出码 0，`ci-local-20261130-024401.log`）；鲲鹏 920 原生（openEuler 24.03 SP1，GCC 12.3.1，`2db6268`）为 26 通过、4 跳过、0 失败（退出码 0，`ci-local-20261130-112138.log`），RTC 调度开销最大 2.87%。
 - **未完成事项**：解析阶段装配仍依赖 T30 注册表；文件落盘/哈希由 T44 消费 `http_config.file`；检测阶段（T40）尚未消费 `http.*` 缓冲区；Zlib 许可证登记仍待评审。
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md) 新增“第 2 部分补充”：`buffers` 带方向签名与缓冲区描述表、检测推送出口、`DETECT_BUF_F_EVASION`、通用文件还原 ops；均以模块内 `http_parser_ops`/`http_config` 过渡，未修改 `dp/include/`、`schema/`。
 - **下一步**：T31 完成；T32 已合并（#30），下一任务 **T33 第 1 部分**（`feature/T33-part1`），提示词见 `docs/AI开发提示词.md`「T33 TLS 与 QUIC」→「提示词（第 1 个会话）」。
