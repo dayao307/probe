@@ -1,0 +1,1 @@
+{"record_type":"mail","schema_version":"1.0.0","session_id":"0000000000000001","txn_seq":1,"txn_state":"incomplete","ts":1700000000004000000,"mail_proto":"pop3","mail_to":[],"mail_cc":[],"mail_starttls":true,"mail_size":0,"mail_attachments":[],"mail_status":"+OK Begin TLS"}

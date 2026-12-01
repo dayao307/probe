@@ -1,0 +1,2 @@
+{"record_type":"auth","schema_version":"1.0.0","session_id":"0000000000000001","txn_seq":1,"txn_state":"complete","ts":1700000000004000000,"auth_proto":"imap","auth_user":"bob","auth_result":"failed","resp_time_ms":3,"auth_fail_reason":"NO [AUTHENTICATIONFAILED] Invalid credentials"}
+{"record_type":"mail","schema_version":"1.0.0","session_id":"0000000000000001","txn_seq":2,"txn_state":"incomplete","ts":1700000000006000000,"mail_proto":"imap","mail_to":[],"mail_cc":[],"mail_starttls":true,"mail_size":0,"mail_attachments":[],"mail_status":"OK Begin TLS negotiation now"}

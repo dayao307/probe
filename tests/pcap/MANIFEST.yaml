@@ -296,6 +296,66 @@ samples:
   sha256: 54396f65f1a10ee53ae4578ec877e6934b8a2170322cc805ab364cc3a1721919
   size_bytes: 1030
   expected_points: UDP 重传、压缩资源记录、TCP 长度前缀跨段及乱序重组、两种调度话单逐字段一致
+- file: tests/pcap/protocols/smtp/session.pcap
+  kind: protocol
+  category: smtp
+  name: SMTP AUTH PLAIN/信封/DATA
+  source: 本项目 Python 合成样本（使用文档保留地址与 example.test 域名）
+  source_url: https://github.com/dayao307/probe/blob/feature/T34-part1/tests/pcap/gen/generate_mail.py
+  license: 项目自有
+  sha256: c9e88ec64d99279b6327020489576129569ff7c90ecc7de5a830417137abc0ba
+  size_bytes: 2160
+  expected_points: EHLO、AUTH PLAIN 用户名、MAIL/RCPT 信封、DATA 信头（RFC 2047 主题、Cc、Message-ID、Date、X-Mailer）、透明点、DATA 跨段乱序；两种调度话单逐字段一致
+- file: tests/pcap/protocols/smtp/starttls.pcap
+  kind: protocol
+  category: smtp
+  name: SMTP STARTTLS
+  source: 本项目 Python 合成样本（使用文档保留地址与 example.test 域名）
+  source_url: https://github.com/dayao307/probe/blob/feature/T34-part1/tests/pcap/gen/generate_mail.py
+  license: 项目自有
+  sha256: 0ccece64e9f1bbd85fbae31204944d03b0445e9307f416aa9b4017e70d1db8b6
+  size_bytes: 676
+  expected_points: STARTTLS 220 成功后标记 mail_starttls 并停止解析后续密文
+- file: tests/pcap/protocols/pop3/session.pcap
+  kind: protocol
+  category: pop3
+  name: POP3 USER/PASS/RETR
+  source: 本项目 Python 合成样本（使用文档保留地址与 example.test 域名）
+  source_url: https://github.com/dayao307/probe/blob/feature/T34-part1/tests/pcap/gen/generate_mail.py
+  license: 项目自有
+  sha256: 359e20e4b2b9ca77cc55c7244a67700f2c4b5cbc66fd1cb13a152e9a10e37c08
+  size_bytes: 1221
+  expected_points: USER/PASS 认证、LIST 多行跳过、RETR 多行邮件信头与 ISO-8859-1 编码字主题、跨段乱序
+- file: tests/pcap/protocols/pop3/stls.pcap
+  kind: protocol
+  category: pop3
+  name: POP3 STLS
+  source: 本项目 Python 合成样本（使用文档保留地址与 example.test 域名）
+  source_url: https://github.com/dayao307/probe/blob/feature/T34-part1/tests/pcap/gen/generate_mail.py
+  license: 项目自有
+  sha256: 2ea260354dd2cbce8bc7f4e48cf9a9f1c43af761040f607bb3d7a664efdf8a2c
+  size_bytes: 516
+  expected_points: CAPA 多行跳过、STLS +OK 后标记升级并停止解析
+- file: tests/pcap/protocols/imap/session.pcap
+  kind: protocol
+  category: imap
+  name: IMAP LOGIN/FETCH
+  source: 本项目 Python 合成样本（使用文档保留地址与 example.test 域名）
+  source_url: https://github.com/dayao307/probe/blob/feature/T34-part1/tests/pcap/gen/generate_mail.py
+  license: 项目自有
+  sha256: 510945fdde253665e5af3ff4d439e3e2dd0f04ba39385cf46a16fd6e5599fd19
+  size_bytes: 1318
+  expected_points: LOGIN 用户名、tag 配对、FETCH BODY[] 字面量跨段乱序、RFC822.SIZE、tagged 完成输出
+- file: tests/pcap/protocols/imap/starttls.pcap
+  kind: protocol
+  category: imap
+  name: IMAP AUTHENTICATE/STARTTLS
+  source: 本项目 Python 合成样本（使用文档保留地址与 example.test 域名）
+  source_url: https://github.com/dayao307/probe/blob/feature/T34-part1/tests/pcap/gen/generate_mail.py
+  license: 项目自有
+  sha256: 6509e21c4f2c83d3d40a83e11eafbd431ca83c9240ae4248550883de9818069c
+  size_bytes: 757
+  expected_points: AUTHENTICATE PLAIN 续行与失败原因、STARTTLS OK 后标记升级并停止解析
 - file: tests/pcap/protocols/tls-ssl/sample-01.pcap
   kind: protocol
   category: tls-ssl

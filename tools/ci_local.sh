@@ -408,6 +408,10 @@ fuzzer_check() {
     python3 dp/proto/http/fuzz_seed.py "$http_uri_corpus_dir" --uri || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-http-uri-libfuzzer" \
         build/fuzz/dp/proto/http/fuzz-http-uri -runs=1000 "$http_uri_corpus_dir" || fuzz_status=1
+    local mail_corpus_dir="build/fuzz/corpus-mail-ci-$(date +%s)"
+    python3 tests/pcap/gen/generate_mail.py --fuzz-corpus "$mail_corpus_dir" || return 1
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-mail-libfuzzer" \
+        build/fuzz/dp/proto/smtp/fuzz-mail -runs=1000 "$mail_corpus_dir" || fuzz_status=1
     local app_ndpi_corpus_dir="build/fuzz/corpus-app-ndpi-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_app.py --fuzz-corpus "$app_ndpi_corpus_dir" || return 1
     build/fuzz/dp/app/fuzz-app-ndpi -runs=1000 "$app_ndpi_corpus_dir" || fuzz_status=1
@@ -459,6 +463,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "TCP 重组按序与乱序微基准" \
         build/native/dp/flow/bench-reasm tests/pcap/reasm/part1.pcap
     run_gate "DNS 解析微基准" build/native/dp/proto/dns/bench-dns
+    run_gate "邮件协议解析微基准" build/native/dp/proto/smtp/bench-mail
     run_gate "单输出线程微基准（≥ 5 万条/秒）" \
         build/native/dp/output/bench-output tests/pcap/decode/part1.pcap
     run_gate "单输出线程话单文件写入微基准（≥ 10 万条/秒）" \
