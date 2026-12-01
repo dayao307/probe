@@ -291,6 +291,25 @@ static void bdat_header_across_chunks(void **state)
     assert_string_equal(mails[0].to[0], "t@x.test");
 }
 
+static void bdat_empty_last(void **state)
+{
+    (void)state;
+    static const char hdr[] = "From: a@x.test\r\nSubject: only";
+    char line[128];
+    feed_step(S, 1U, "220 mx\r\n", 0U);
+    feed_step(S, 0U, "MAIL FROM:<>\r\n", 0U);
+    feed_step(S, 1U, "250 ok\r\n", 0U);
+    (void)snprintf(line, sizeof(line), "BDAT %zu\r\n%s", strlen(hdr), hdr);
+    feed_step(S, 0U, line, 0U);
+    feed_step(S, 1U, "250 chunk\r\n", 0U);
+    feed_step(S, 0U, "BDAT 0 LAST\r\n", 0U);
+    feed_step(S, 1U, "250 done\r\n", 0U);
+    finish();
+    assert_int_equal(mail_count, 1U);
+    assert_string_equal(mails[0].field[MAIL_F_FROM], "a@x.test");
+    assert_string_equal(mails[0].field[MAIL_F_SUBJECT], "only");
+}
+
 int main(void)
 {
     if (mail_test_eal() < 0) {
@@ -310,6 +329,7 @@ int main(void)
         cmocka_unit_test_setup_teardown(pipelined_reject_and_many_rcpt, fixture_setup,
                                         fixture_teardown),
         cmocka_unit_test_setup_teardown(bdat_header_across_chunks, fixture_setup, fixture_teardown),
+        cmocka_unit_test_setup_teardown(bdat_empty_last, fixture_setup, fixture_teardown),
     };
     const int failed = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

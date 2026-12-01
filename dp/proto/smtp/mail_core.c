@@ -314,6 +314,12 @@ void mail_txn_emit(struct mail_session *s, int idx, enum mail_txn_state state, c
             mail_hdr_finish(s, idx);
         }
     }
+    if (t->hdr_open) {
+        /* BDAT 末块为空（BDAT 0 LAST）时，未结束的信头在输出前完成。 */
+        t->hdr_open = false;
+        s->hdr.partial = false;
+        mail_hdr_finish(s, idx);
+    }
     if (status != NULL) {
         mail_txn_set(s, idx, MAIL_F_STATUS, status, status_len);
     }
