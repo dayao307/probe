@@ -30,7 +30,7 @@ IMAP 状态机源码位于本目录，与 SMTP、IMAP/POP3 共用 `../smtp` 下�
 ## 验证与进度
 
 - 单测 `test-imap` 与 `test-mime`（含 IMAP FETCH 完整邮件附件及 `BODY[HEADER]` 不误建附件）；PCAP 回归覆盖 `tests/pcap/protocols/imap` 全部 8 个样本（含 `mime.pcap`，RTC 与 pipeline3 逐字段一致）。
-- 单会话上下文与单包耗时同 SMTP 共用核心：x86_64 40192 B、139 ns/包；鲲鹏 920 40192 B（待更新）。
+- 单会话上下文与单包耗时同 SMTP 共用核心：x86_64 40192 B、139 ns/包；鲲鹏 920 40192 B、281 ns/包（SMTP 事务基准）。
 - 已完成：第 1 部分（命令与应答、字段提取、认证用户名、STARTTLS）与第 2 部分（MIME 与附件还原钩子）。
 - 未完成：T30/T37/T40 接线（属后续集成任务）。
-- 下一步：T35（SMB2/3）。
+- 下一步：T35（FTP/TFTP）。

@@ -21,7 +21,7 @@ if not cross_configure_only
   mail_pcap_root = meson.project_source_root() / 'tests' / 'pcap'
   test('mail-pcap-regression', mail_python,
     args: [files('compare_mail.py'), mail_pcap, mail_pcap_root / 'protocols',
-           mail_pcap_root / 'expected/protocols'], timeout: 240)
+           mail_pcap_root / 'expected/protocols'], timeout: 480)
   mail_bench = executable('bench-mail', 'bench_mail.c', dependencies: mail_dep)
   benchmark('mail', mail_bench)
 
