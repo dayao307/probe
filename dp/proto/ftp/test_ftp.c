@@ -230,6 +230,28 @@ static void test_flush_and_overflow(void **state)
     cleanup(&f);
 }
 
+static void test_pasv_without_parentheses(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct dp_flow root, child;
+    struct ftp_session *s = control(f.root, &root);
+    assert_int_equal(TEXT(s, "PASV\r\nRETR x\r\n", 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "227 Entering Passive Mode 192,0,2,1,156,65.\r\n", 1U, 2U),
+                     PROTO_PARSE_OK);
+    struct pkt_meta meta;
+    dp_flow_init(&child, 0U, 2U);
+    ftp_test_key(&meta, 6U, 0U, 40000U, 40001U);
+    meta.timestamp_tsc = 3U;
+    struct ftp_session *d = ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U);
+    assert_non_null(d);
+    assert_int_equal(f.parent, 1U);
+    ftp_session_free(d, FTP_COMPLETE, 4U);
+    ftp_session_free(s, FTP_COMPLETE, 5U);
+    cleanup(&f);
+}
+
 static void test_timeout(void **state)
 {
     (void)state;
@@ -341,6 +363,7 @@ int main(void)
         cmocka_unit_test(test_pipelined_rest),
         cmocka_unit_test(test_flush_login_once),
         cmocka_unit_test(test_flush_and_overflow),
+        cmocka_unit_test(test_pasv_without_parentheses),
         cmocka_unit_test(test_timeout),
         cmocka_unit_test(test_tftp_same_port),
     };

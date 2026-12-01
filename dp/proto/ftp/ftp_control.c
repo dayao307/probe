@@ -89,7 +89,18 @@ static uint16_t passive_port(const uint8_t *text, uint32_t n, bool extended)
 {
     const uint8_t *a = memchr(text, '(', n);
     if (a == NULL) {
-        return 0U;
+        if (extended) {
+            return 0U;
+        }
+        uint32_t first = 3U;
+        while (first < n && (text[first] < '0' || text[first] > '9')) {
+            ++first;
+        }
+        uint32_t end = first;
+        while (end < n && ((text[end] >= '0' && text[end] <= '9') || text[end] == ',')) {
+            ++end;
+        }
+        return first < end ? tuple_port(text + first, end - first) : 0U;
     }
     ++a;
     const size_t remaining = (size_t)(text + n - a);
