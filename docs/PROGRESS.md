@@ -66,7 +66,7 @@
 ### 2026-12-01｜T34 第 1 部分交接
 
 - **任务/分片**：T34 第 1 部分（`feature/T34-part1`，基于 `origin/main` `e513d66`；T33 第 2 部分 #32 已合入）。
-- **完成内容**：新增 `dp/proto/smtp`（SMTP 状态机与三协议共用核心）、`dp/proto/pop3`、`dp/proto/imap`，编译为 `probe-dp-mail`。固定会话池（每会话 33088 B）、任意字节切分的行/点结尾/字面量计数组装、每会话 4 事务上限与最旧提前输出、gap 重同步或放弃、结束冲刷；提取发件人/收件人/抄送/主题（RFC 2047）/Message-ID/Date/X-Mailer、认证用户名（USER/LOGIN/SASL PLAIN、LOGIN、CRAM-MD5、XOAUTH2、OAUTHBEARER，不输出口令）与 STARTTLS/STLS 升级；独立 mail/auth 话单 TLV、模块内检测缓冲区适配。补齐 cmocka 单测、6 个自有合成 PCAP 与 21 个样本的期望 JSONL（RTC/pipeline3 逐字段 100%）、`fuzz-mail`、`bench-mail`，并接入 `tools/ci_local.sh`。
+- **完成内容**：新增 `dp/proto/smtp`（SMTP 状态机与三协议共用核心）、`dp/proto/pop3`、`dp/proto/imap`，编译为 `probe-dp-mail`。固定会话池（每会话 33152 B）、任意字节切分的行/点结尾/字面量计数组装、每会话 4 事务上限与最旧提前输出、gap 重同步或放弃、结束冲刷；提取发件人/收件人/抄送/主题（RFC 2047）/Message-ID/Date/X-Mailer、认证用户名（USER/LOGIN/SASL PLAIN、LOGIN、CRAM-MD5、XOAUTH2、OAUTHBEARER，不输出口令）与 STARTTLS/STLS 升级；独立 mail/auth 话单 TLV、模块内检测缓冲区适配。补齐 cmocka 单测、6 个自有合成 PCAP 与 21 个样本的期望 JSONL（RTC/pipeline3 逐字段 100%）、`fuzz-mail`、`bench-mail`，并接入 `tools/ci_local.sh`。
 - **未完成事项**：第 2 部分 MIME 多层 multipart、Base64/QP 正文解码、附件还原钩子；T30 注册表、T40/T41 全局 buffer ID 与生产话单装配接线；`auth_proto` 枚举待 schema 增加 `smtp/pop3/imap`。
 - **验证**：见 PR 描述中的 x86_64 与鲲鹏 920 `tools/ci_local.sh` 汇总（两边 0 失败）。
 - **接口变更申请**：[T34-邮件解析器接线](interface-change/T34-邮件解析器接线.md)；未修改冻结的 `dp/include/`、`schema/`。
