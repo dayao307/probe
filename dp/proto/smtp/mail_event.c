@@ -2,6 +2,8 @@
 
 #include "mail_int.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "event.h"
@@ -40,6 +42,86 @@ static void item(struct writer *w, const struct mail_str *s)
 {
     le(w, s->length, 2U);
     put(w, s->data, s->length);
+}
+
+static size_t json_escape(char *dst, size_t cap, const struct mail_str *s)
+{
+    static const char hex[] = "0123456789abcdef";
+    size_t o = 0U;
+    for (uint16_t i = 0U; i < s->length; i++) {
+        const uint8_t c = (uint8_t)s->data[i];
+        if (c == '"' || c == '\\') {
+            if (o + 2U > cap) {
+                break;
+            }
+            dst[o++] = '\\';
+            dst[o++] = (char)c;
+        } else if (c < 0x20U) {
+            if (o + 6U > cap) {
+                break;
+            }
+            dst[o++] = '\\';
+            dst[o++] = 'u';
+            dst[o++] = '0';
+            dst[o++] = '0';
+            dst[o++] = hex[c >> 4U];
+            dst[o++] = hex[c & 0x0fU];
+        } else {
+            if (o + 1U > cap) {
+                break;
+            }
+            dst[o++] = (char)c;
+        }
+    }
+    return o;
+}
+
+/* 按 schema/fields.yaml 格式化单个附件 JSON 文本。 */
+static void attach_item(struct writer *w, const struct mail_attachment *a)
+{
+    char buf[1536];
+    size_t o = 0U;
+    const size_t cap = sizeof(buf);
+    int n = snprintf(buf, cap, "{\"name\":\"");
+    if (n < 0 || (size_t)n >= cap) {
+        w->failed = true;
+        return;
+    }
+    o = (size_t)n;
+    o += json_escape(buf + o, cap - o, &a->name);
+    n = snprintf(buf + o, cap - o, "\",\"size\":%" PRIu64 ",\"mime\":\"", a->size);
+    if (n < 0 || (size_t)n >= cap - o) {
+        w->failed = true;
+        return;
+    }
+    o += (size_t)n;
+    o += json_escape(buf + o, cap - o, &a->mime);
+    n = snprintf(buf + o, cap - o, "\",\"md5\":\"");
+    if (n < 0 || (size_t)n >= cap - o) {
+        w->failed = true;
+        return;
+    }
+    o += (size_t)n;
+    o += json_escape(buf + o, cap - o, &a->md5);
+    n = snprintf(buf + o, cap - o, "\",\"sha256\":\"");
+    if (n < 0 || (size_t)n >= cap - o) {
+        w->failed = true;
+        return;
+    }
+    o += (size_t)n;
+    o += json_escape(buf + o, cap - o, &a->sha256);
+    if (a->file_id != 0U) {
+        n = snprintf(buf + o, cap - o, "\",\"file_id\":\"%016" PRIx64 "\"}", a->file_id);
+    } else {
+        n = snprintf(buf + o, cap - o, "\",\"file_id\":\"\"}");
+    }
+    if (n < 0 || (size_t)n >= cap - o) {
+        w->failed = true;
+        return;
+    }
+    o += (size_t)n;
+    const struct mail_str s = {.data = buf, .length = (uint16_t)o};
+    item(w, &s);
 }
 
 static const char *const states[] = {"complete", "incomplete", "gap", "timeout"};
@@ -87,7 +169,7 @@ size_t mail_record_event(const struct mail_record *r, uint64_t ts_ns, uint16_t l
     if (r == NULL || (unsigned)r->state >= RTE_DIM(states) ||
         (unsigned)r->proto >= RTE_DIM(protos) || event == NULL ||
         event_capacity < DP_EVENT_HEADER_SIZE || scratch == NULL || r->to_count > MAIL_ADDR_MAX ||
-        r->cc_count > MAIL_ADDR_MAX) {
+        r->cc_count > MAIL_ADDR_MAX || r->attachment_count > MAIL_ATTACH_MAX) {
         return 0U;
     }
     struct writer w = {.data = scratch, .size = scratch_capacity};
@@ -147,8 +229,11 @@ size_t mail_record_event(const struct mail_record *r, uint64_t ts_ns, uint16_t l
     FIELD(DP_XDR_MAIL_FIELD_, MAIL_STARTTLS);
     le(&w, r->size, 8U);
     FIELD(DP_XDR_MAIL_FIELD_, MAIL_SIZE);
-    /* 附件列表由第 2 分片的 MIME 解析填充。 */
+    for (unsigned i = 0U; i < r->attachment_count; i++) {
+        attach_item(&w, &r->attachments[i]);
+    }
     FIELD(DP_XDR_MAIL_FIELD_, MAIL_ATTACHMENTS);
+    FLAG(DP_XDR_MAIL_FIELD_, MAIL_ATTACHMENTS_TRUNCATED, r->attachments_truncated);
     return finish(&w, tlvs, count, r->tsc, r->session_id, lcore_id, event, event_capacity);
 }
 

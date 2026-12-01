@@ -10,6 +10,8 @@
 
 static struct mail_worker *worker;
 static uint8_t event[DP_EVENT_MAX_BYTES], scratch[DP_EVENT_MAX_BYTES];
+static uint64_t fuzz_file_id, fuzz_file_off;
+static unsigned fuzz_open_files;
 
 static bool emit(void *arg, const struct mail_record *r)
 {
@@ -29,6 +31,49 @@ static bool emit_auth(void *arg, const struct mail_auth_record *r)
     return true;
 }
 
+static void on_inspect(void *arg, const struct dp_flow *flow, uint8_t dir,
+                       const struct detect_buf *buf)
+{
+    (void)arg;
+    (void)flow;
+    (void)dir;
+    if (!detect_buf_valid(buf)) {
+        abort();
+    }
+}
+
+static uint64_t on_file(void *arg, const struct mail_file_event *ev)
+{
+    (void)arg;
+    if (ev->type == MAIL_FILE_BEGIN) {
+        if (fuzz_open_files != 0U) {
+            abort();
+        }
+        fuzz_open_files++;
+        fuzz_file_id++;
+        if (fuzz_file_id == 0U) {
+            fuzz_file_id = 1U;
+        }
+        fuzz_file_off = 0U;
+        return fuzz_file_id;
+    }
+    if (fuzz_open_files == 0U || ev->file_id != fuzz_file_id) {
+        abort();
+    }
+    if (ev->type == MAIL_FILE_DATA) {
+        if (ev->offset != fuzz_file_off) {
+            abort();
+        }
+        fuzz_file_off += ev->length;
+    } else if (ev->type == MAIL_FILE_END) {
+        if (ev->size != fuzz_file_off) {
+            abort();
+        }
+        fuzz_open_files--;
+    }
+    return 0U;
+}
+
 int LLVMFuzzerInitialize(int *argc, char ***argv);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
@@ -44,6 +89,8 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     config.sessions = 1U;
     config.emit = emit;
     config.emit_auth = emit_auth;
+    config.inspect = on_inspect;
+    config.file = on_file;
     worker = mail_worker_create(&config);
     if (worker == NULL) {
         abort();
@@ -83,5 +130,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
     }
     mail_flow_close(worker, &flow, size + 2U);
+    if (fuzz_open_files != 0U) {
+        abort();
+    }
     return 0;
 }

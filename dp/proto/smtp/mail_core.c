@@ -14,7 +14,9 @@ void mail_config_default(struct mail_config *config, uint64_t tsc_hz)
 {
     *config = (struct mail_config){
         .tsc_hz = tsc_hz,
+        .attach_max_bytes = MAIL_DEFAULT_ATTACH_MAX,
         .sessions = 256U,
+        .body_detect_max = MAIL_DEFAULT_BODY_DETECT,
         .from_limit = 320U,
         .addr_limit = 320U,
         .subject_limit = 2048U,
@@ -24,8 +26,10 @@ void mail_config_default(struct mail_config *config, uint64_t tsc_hz)
         .status_limit = 64U,
         .user_limit = MAIL_USER_MAX,
         .reason_limit = MAIL_REASON_MAX,
+        .filename_limit = MAIL_FILENAME_MAX,
         .to_limit = MAIL_ADDR_MAX,
         .cc_limit = MAIL_ADDR_MAX,
+        .attach_limit = MAIL_ATTACH_MAX,
         .socket_id = SOCKET_ID_ANY,
     };
 }
@@ -37,8 +41,9 @@ struct mail_worker *mail_worker_create(const struct mail_config *cfg)
         cfg->addr_limit == 0U || cfg->subject_limit > 2048U || cfg->message_id_limit > 512U ||
         cfg->date_limit > 128U || cfg->x_mailer_limit > 512U ||
         cfg->status_limit > MAIL_STATUS_RESERVE || cfg->user_limit > MAIL_USER_MAX ||
-        cfg->reason_limit > MAIL_REASON_MAX || cfg->to_limit > MAIL_ADDR_MAX ||
-        cfg->cc_limit > MAIL_ADDR_MAX) {
+        cfg->reason_limit > MAIL_REASON_MAX || cfg->filename_limit > MAIL_FILENAME_MAX ||
+        cfg->to_limit > MAIL_ADDR_MAX || cfg->cc_limit > MAIL_ADDR_MAX ||
+        cfg->attach_limit > MAIL_ATTACH_MAX) {
         return NULL;
     }
     struct mail_worker *w =
@@ -55,6 +60,9 @@ struct mail_worker *mail_worker_create(const struct mail_config *cfg)
         }
     }
     w->cfg = *cfg;
+    if (w->cfg.attach_max_bytes == 0U) {
+        w->cfg.attach_max_bytes = MAIL_DEFAULT_ATTACH_MAX;
+    }
     for (uint32_t i = cfg->sessions; i > 0U; i--) {
         w->pool[i - 1U].next_free = w->free;
         w->free = &w->pool[i - 1U];
@@ -94,11 +102,13 @@ static void session_reset(struct mail_session *s)
     s->auth.active = s->auth.awaiting = false;
     s->hdr.id = 0U;
     s->hdr.len = 0U;
+    mail_mime_reset(s);
     for (unsigned d = 0U; d < 2U; d++) {
         s->dir[d].mode = MAIL_MODE_CMD;
         s->dir[d].len = s->dir[d].raw = 0U;
         s->dir[d].txn = MAIL_NO_TXN;
         s->dir[d].resync = s->dir[d].headers = false;
+        s->dir[d].mime_enabled = s->dir[d].line_stuffed = false;
         s->dir[d].remaining = s->dir[d].content = 0U;
     }
     for (unsigned i = 0U; i < MAIL_TXN_MAX; i++) {
@@ -139,7 +149,7 @@ static uint32_t next_seq(struct mail_session *s)
 }
 
 /* 截取合法 UTF-8 前缀，非法字节替换为 '?'。返回写入字节数。 */
-static uint32_t utf8_copy(char *dst, uint32_t cap, const char *src, uint32_t length, bool *trunc)
+uint32_t mail_utf8_copy(char *dst, uint32_t cap, const char *src, uint32_t length, bool *trunc)
 {
     const uint8_t *in = (const uint8_t *)src;
     uint32_t i = 0U, o = 0U;
@@ -223,7 +233,7 @@ void mail_txn_set(struct mail_session *s, int idx, enum mail_field field, const 
     if (cap > room) {
         cap = room;
     }
-    const uint32_t n = utf8_copy(t->arena + t->used, cap, data, length, &trunc);
+    const uint32_t n = mail_utf8_copy(t->arena + t->used, cap, data, length, &trunc);
     t->off[field] = t->used;
     t->len[field] = (uint16_t)n;
     t->trunc[field] = trunc;
@@ -257,7 +267,7 @@ void mail_txn_addr(struct mail_session *s, int idx, bool cc, const char *data, u
     if (cap > room) {
         cap = room;
     }
-    const uint32_t n = utf8_copy(t->arena + t->used, cap, data, length, &cut);
+    const uint32_t n = mail_utf8_copy(t->arena + t->used, cap, data, length, &cut);
     if (n == 0U) {
         *trunc = true;
         return;
@@ -270,8 +280,92 @@ void mail_txn_addr(struct mail_session *s, int idx, bool cc, const char *data, u
     t->used = (uint16_t)(t->used + n);
 }
 
+int mail_txn_attach_open(struct mail_session *s, int idx, const char *name, uint16_t name_len,
+                         bool name_trunc, const char *mime, uint16_t mime_len, bool mime_trunc,
+                         uint64_t file_id)
+{
+    struct mail_txn *t = txn_at(s, idx);
+    if (t == NULL) {
+        return -1;
+    }
+    const uint8_t limit = s->worker->cfg.attach_limit;
+    if (t->attach_count >= limit || t->attach_count >= MAIL_ATTACH_MAX) {
+        t->attach_trunc = true;
+        return -1;
+    }
+    struct mail_attach_slot *a = &t->attach[t->attach_count];
+    memset(a, 0, sizeof(*a));
+    a->file_id = file_id;
+    a->name_trunc = name_trunc;
+    a->mime_trunc = mime_trunc;
+    uint32_t room = arena_room(t, false);
+    if (name_len != 0U) {
+        bool cut = false;
+        const uint32_t cap = name_len < room ? name_len : room;
+        const uint32_t n = mail_utf8_copy(t->arena + t->used, cap, name, name_len, &cut);
+        a->name_off = t->used;
+        a->name_len = (uint16_t)n;
+        a->name_trunc |= cut;
+        t->used = (uint16_t)(t->used + n);
+        room = arena_room(t, false);
+    }
+    if (mime_len != 0U) {
+        bool cut = false;
+        const uint32_t cap = mime_len < room ? mime_len : room;
+        const uint32_t n = mail_utf8_copy(t->arena + t->used, cap, mime, mime_len, &cut);
+        a->mime_off = t->used;
+        a->mime_len = (uint16_t)n;
+        a->mime_trunc |= cut;
+        t->used = (uint16_t)(t->used + n);
+    }
+    return (int)(t->attach_count++);
+}
+
+static size_t bounded_len(const char *s, size_t limit)
+{
+    const char *z = memchr(s, '\0', limit);
+    return z == NULL ? limit : (size_t)(z - s);
+}
+
+void mail_txn_attach_finish(struct mail_session *s, int idx, int attach_idx, uint64_t size,
+                            const struct mail_file_hashes *hashes)
+{
+    struct mail_txn *t = txn_at(s, idx);
+    if (t == NULL || attach_idx < 0 || (unsigned)attach_idx >= t->attach_count) {
+        return;
+    }
+    struct mail_attach_slot *a = &t->attach[attach_idx];
+    a->size = size;
+    if (hashes == NULL) {
+        return;
+    }
+    const size_t md5_len = bounded_len(hashes->md5, 32U);
+    if (md5_len != 0U) {
+        const uint32_t room = arena_room(t, false);
+        if (room >= md5_len) {
+            a->md5_off = t->used;
+            a->md5_len = (uint16_t)md5_len;
+            memcpy(t->arena + t->used, hashes->md5, md5_len);
+            t->used = (uint16_t)(t->used + md5_len);
+        }
+    }
+    const size_t sha_len = bounded_len(hashes->sha256, 64U);
+    if (sha_len != 0U) {
+        const uint32_t room = arena_room(t, false);
+        if (room >= sha_len) {
+            a->sha_off = t->used;
+            a->sha_len = (uint16_t)sha_len;
+            memcpy(t->arena + t->used, hashes->sha256, sha_len);
+            t->used = (uint16_t)(t->used + sha_len);
+        }
+    }
+}
+
 static void release(struct mail_session *s, int idx)
 {
+    if (s->mime.active && s->mime.txn == idx) {
+        mail_mime_finish(s, idx, true);
+    }
     s->txn[idx].active = false;
     if (s->cur == idx) {
         s->cur = MAIL_NO_TXN;
@@ -320,6 +414,9 @@ void mail_txn_emit(struct mail_session *s, int idx, enum mail_txn_state state, c
         s->hdr.partial = false;
         mail_hdr_finish(s, idx);
     }
+    if (s->mime.active && s->mime.txn == idx) {
+        mail_mime_finish(s, idx, state != MAIL_COMPLETE);
+    }
     if (status != NULL) {
         mail_txn_set(s, idx, MAIL_F_STATUS, status, status_len);
     }
@@ -349,6 +446,19 @@ void mail_txn_emit(struct mail_session *s, int idx, enum mail_txn_state state, c
     }
     for (unsigned i = 0U; i < t->cc_count && i < MAIL_ADDR_MAX; i++) {
         r->cc[i] = view(t, t->cc_off[i], t->cc_len[i], false);
+    }
+    r->attachment_count = t->attach_count;
+    r->attachments_truncated = t->attach_trunc;
+    for (unsigned i = 0U; i < t->attach_count && i < MAIL_ATTACH_MAX; i++) {
+        const struct mail_attach_slot *a = &t->attach[i];
+        r->attachments[i] = (struct mail_attachment){
+            .name = view(t, a->name_off, a->name_len, a->name_trunc),
+            .mime = view(t, a->mime_off, a->mime_len, a->mime_trunc),
+            .md5 = view(t, a->md5_off, a->md5_len, false),
+            .sha256 = view(t, a->sha_off, a->sha_len, false),
+            .size = a->size,
+            .file_id = a->file_id,
+        };
     }
     w->stats.mails++;
     if (w->cfg.emit != NULL && !w->cfg.emit(w->cfg.arg, r)) {
@@ -391,8 +501,8 @@ int mail_txn_new(struct mail_session *s, uint64_t tsc)
     t->used = 0U;
     t->active = true;
     t->gap = t->starttls = t->to_env = t->body_done = t->started = t->hdr_open = false;
-    t->to_count = t->cc_count = 0U;
-    t->to_trunc = t->cc_trunc = false;
+    t->to_count = t->cc_count = t->attach_count = 0U;
+    t->to_trunc = t->cc_trunc = t->attach_trunc = false;
     for (unsigned f = 0U; f < MAIL_F_COUNT; f++) {
         t->set[f] = t->trunc[f] = false;
         t->off[f] = t->len[f] = 0U;
@@ -409,7 +519,7 @@ static void auth_emit(struct mail_session *s, enum mail_txn_state state, bool su
     bool reason_trunc = false;
     uint32_t n = 0U;
     if (reason != NULL) {
-        n = utf8_copy(text, w->cfg.reason_limit, reason, length, &reason_trunc);
+        n = mail_utf8_copy(text, w->cfg.reason_limit, reason, length, &reason_trunc);
     }
     if (a->gap && state != MAIL_TIMEOUT) {
         state = MAIL_GAP;
@@ -457,7 +567,7 @@ void mail_auth_user(struct mail_session *s, const char *data, uint32_t length)
     }
     bool trunc = false;
     s->auth.user_len =
-        (uint16_t)utf8_copy(s->auth.user, s->worker->cfg.user_limit, data, length, &trunc);
+        (uint16_t)mail_utf8_copy(s->auth.user, s->worker->cfg.user_limit, data, length, &trunc);
     s->auth.user_trunc = trunc;
     mail_inspect(s, 0U, MAIL_BUF_AUTH_USER, s->auth.user, s->auth.user_len);
 }
@@ -701,6 +811,8 @@ void mail_content_begin(struct mail_session *s, uint8_t dir, int idx, enum mail_
     d->mode = (uint8_t)mode;
     d->remaining = count;
     d->txn = t == NULL ? MAIL_NO_TXN : (int8_t)idx;
+    d->line_stuffed = false;
+    d->mime_enabled = t != NULL;
     if (t == NULL) {
         d->headers = false;
         d->content = 0U;
@@ -718,6 +830,7 @@ void mail_content_begin(struct mail_session *s, uint8_t dir, int idx, enum mail_
         s->hdr.id = 0U;
         s->hdr.len = 0U;
         s->hdr.partial = false;
+        mail_mime_begin(s, dir, idx);
     } else if (t->hdr_open) {
         /* BDAT 后续块：继续上一块未结束的信头。 */
         t->hdr_open = false;
@@ -731,15 +844,20 @@ void mail_content_begin(struct mail_session *s, uint8_t dir, int idx, enum mail_
     }
 }
 
-void mail_inspect(struct mail_session *s, uint8_t dir, uint16_t id, const char *data,
-                  uint32_t length)
+void mail_inspect_flags(struct mail_session *s, uint8_t dir, uint16_t id, const uint8_t *data,
+                        uint32_t length, uint16_t flags)
 {
     const struct mail_config *c = &s->worker->cfg;
     struct detect_buf buf;
-    if (c->inspect != NULL &&
-        detect_buf_init(&buf, id, (const uint8_t *)data, length, DETECT_BUF_F_NORMALIZED)) {
+    if (c->inspect != NULL && detect_buf_init(&buf, id, data, length, flags)) {
         c->inspect(c->arg, s->flow, dir, &buf);
     }
+}
+
+void mail_inspect(struct mail_session *s, uint8_t dir, uint16_t id, const char *data,
+                  uint32_t length)
+{
+    mail_inspect_flags(s, dir, id, (const uint8_t *)data, length, DETECT_BUF_F_NORMALIZED);
 }
 
 static const struct mail_proto_ops *ops(const struct mail_session *s)
@@ -749,26 +867,89 @@ static const struct mail_proto_ops *ops(const struct mail_session *s)
                                    : &mail_imap_ops;
 }
 
-static void content_line(struct mail_session *s, struct mail_dir *d, const char *line,
-                         uint32_t length)
+static void content_line(struct mail_session *s, uint8_t dir, struct mail_dir *d, const char *line,
+                         uint32_t length, bool had_cr, bool has_lf)
 {
-    if (!d->headers || d->txn < 0) {
+    if (d->txn < 0) {
         return;
     }
-    if (s->hdr.partial) {
-        mail_hdr_join(s, line, length);
+    if (d->headers) {
+        if (s->hdr.partial) {
+            mail_hdr_join(s, line, length);
+            return;
+        }
+        if (length == 0U) {
+            mail_hdr_finish(s, d->txn);
+            d->headers = false;
+            if (d->mime_enabled) {
+                mail_mime_headers_end(s, dir, d->txn);
+            }
+        } else {
+            mail_hdr_line(s, d->txn, line, length);
+        }
         return;
     }
-    if (length == 0U) {
-        mail_hdr_finish(s, d->txn);
-        d->headers = false;
-    } else {
-        mail_hdr_line(s, d->txn, line, length);
+    if (!d->mime_enabled) {
+        return;
     }
+    if (s->mime.partial_len != 0U) {
+        const uint16_t plen = s->mime.partial_len;
+        s->mime.partial_len = 0U;
+        if ((uint32_t)plen + length <= MAIL_LINE_MAX) {
+            char merged[MAIL_LINE_MAX];
+            memcpy(merged, s->mime.partial, plen);
+            if (length != 0U) {
+                memcpy(merged + plen, line, length);
+            }
+            mail_mime_line(s, dir, d->txn, merged, (uint32_t)plen + length, had_cr, has_lf);
+            return;
+        }
+        mail_mime_chunk(s, dir, d->txn, s->mime.partial, plen);
+    }
+    mail_mime_line(s, dir, d->txn, line, length, had_cr, has_lf);
 }
 
-static void append(struct mail_session *s, struct mail_dir *d, const uint8_t *data, uint32_t n)
+static void flush_long_body(struct mail_session *s, uint8_t dir, struct mail_dir *d)
 {
+    if (d->len == 0U) {
+        return;
+    }
+    const char *ptr = d->line;
+    uint32_t len = d->len;
+    if (d->mode == MAIL_MODE_DOT && d->raw == d->len && d->line[0] == '.') {
+        d->line_stuffed = true;
+        ptr++;
+        len--;
+    }
+    if (s->mime.partial_len != 0U) {
+        const uint16_t plen = s->mime.partial_len;
+        s->mime.partial_len = 0U;
+        mail_mime_chunk(s, dir, d->txn, s->mime.partial, plen);
+    }
+    mail_mime_chunk(s, dir, d->txn, ptr, len);
+    d->len = 0U;
+}
+
+static void append(struct mail_session *s, uint8_t dir, struct mail_dir *d, const uint8_t *data,
+                   uint32_t n)
+{
+    const bool body_stream =
+        !d->resync && d->mode != MAIL_MODE_CMD && !d->headers && d->txn >= 0 && d->mime_enabled;
+    if (body_stream) {
+        uint32_t pos = 0U;
+        while (pos < n) {
+            const uint32_t room = MAIL_LINE_MAX - d->len;
+            const uint32_t take = n - pos < room ? n - pos : room;
+            memcpy(d->line + d->len, data + pos, take);
+            d->len += take;
+            d->raw = d->raw + take < d->raw ? UINT32_MAX : d->raw + take;
+            pos += take;
+            if (d->len == MAIL_LINE_MAX) {
+                flush_long_body(s, dir, d);
+            }
+        }
+        return;
+    }
     if (!d->resync) {
         const uint32_t room = MAIL_LINE_MAX - d->len;
         const uint32_t take = n < room ? n : room;
@@ -782,13 +963,15 @@ static void append(struct mail_session *s, struct mail_dir *d, const uint8_t *da
 }
 
 /* 结束一行：去掉行尾 CR，返回内容长度。 */
-static uint32_t line_end(struct mail_dir *d)
+static uint32_t line_end(const struct mail_session *s, struct mail_dir *d, bool *had_cr)
 {
     uint32_t n = d->len;
-    if (n != 0U && d->line[n - 1U] == '\r' && d->raw == d->len) {
-        n--;
+    const bool cr =
+        n != 0U && d->line[n - 1U] == '\r' && (d->raw == d->len || s->mime.in_long_line);
+    if (had_cr != NULL) {
+        *had_cr = cr;
     }
-    return n;
+    return cr ? n - 1U : n;
 }
 
 /* SMTP BDAT 非末块：内容在下一块继续。 */
@@ -804,16 +987,23 @@ static void finish_content(struct mail_session *s, uint8_t dir, uint8_t mode, ui
     const int idx = d->txn;
     if (mode == MAIL_MODE_COUNT && bdat_more(s, idx)) {
         s->txn[idx].hdr_open = d->headers;
-    } else if (d->headers && idx >= 0) {
-        mail_hdr_finish(s, idx);
+    } else {
+        if (d->headers && idx >= 0) {
+            mail_hdr_finish(s, idx);
+        }
+        if (idx >= 0 && d->mime_enabled) {
+            mail_mime_finish(s, idx, false);
+        }
     }
     d->headers = false;
+    d->mime_enabled = false;
+    d->line_stuffed = false;
     d->mode = MAIL_MODE_CMD;
     d->txn = MAIL_NO_TXN;
     ops(s)->content_end(s, dir, idx, mode, tsc);
 }
 
-/* 计数内容：按行切分仅用于信头提取。 */
+/* 计数内容：按行切分，支持信头与 MIME 正文流式解析。 */
 static uint32_t count_input(struct mail_session *s, uint8_t dir, const uint8_t *data,
                             uint32_t length, uint64_t tsc)
 {
@@ -823,11 +1013,13 @@ static uint32_t count_input(struct mail_session *s, uint8_t dir, const uint8_t *
     while (pos < n) {
         const uint8_t *lf = memchr(data + pos, '\n', n - pos);
         const uint32_t end = lf == NULL ? n : (uint32_t)(lf - data) + 1U;
-        append(s, d, data + pos, end - pos - (lf != NULL ? 1U : 0U));
+        append(s, dir, d, data + pos, end - pos - (lf != NULL ? 1U : 0U));
         pos = end;
         if (lf != NULL) {
             if (!d->resync) {
-                content_line(s, d, d->line, line_end(d));
+                bool had_cr = false;
+                const uint32_t m = line_end(s, d, &had_cr);
+                content_line(s, dir, d, d->line, m, had_cr, true);
             }
             d->resync = false;
             d->len = d->raw = 0U;
@@ -837,9 +1029,21 @@ static uint32_t count_input(struct mail_session *s, uint8_t dir, const uint8_t *
     d->content += n;
     if (d->remaining == 0U) {
         if (d->len != 0U && !d->resync) {
-            content_line(s, d, d->line, line_end(d));
-            /* 块边界切开的信头行由下一块首行续接。 */
-            s->hdr.partial = d->headers && bdat_more(s, d->txn);
+            if (d->headers) {
+                content_line(s, dir, d, d->line, line_end(s, d, NULL), false, false);
+                /* 块边界切开的信头行由下一块首行续接。 */
+                s->hdr.partial = bdat_more(s, d->txn);
+            } else if (d->mime_enabled && bdat_more(s, d->txn)) {
+                if (!s->mime.in_long_line && s->mime.partial_len == 0U &&
+                    d->len <= MAIL_MIME_PARTIAL_MAX) {
+                    memcpy(s->mime.partial, d->line, d->len);
+                    s->mime.partial_len = (uint16_t)d->len;
+                } else {
+                    flush_long_body(s, dir, d);
+                }
+            } else {
+                content_line(s, dir, d, d->line, d->len, false, false);
+            }
         }
         d->resync = false;
         finish_content(s, dir, MAIL_MODE_COUNT, tsc);
@@ -851,14 +1055,17 @@ static uint32_t count_input(struct mail_session *s, uint8_t dir, const uint8_t *
 static void dot_line(struct mail_session *s, uint8_t dir, uint64_t tsc)
 {
     struct mail_dir *d = &s->dir[dir];
-    const uint32_t n = line_end(d);
-    if (n == 1U && d->line[0] == '.' && d->raw <= 2U) {
+    bool had_cr = false;
+    const uint32_t n = line_end(s, d, &had_cr);
+    if (!s->mime.in_long_line && n == 1U && d->line[0] == '.' && d->raw <= 2U) {
         finish_content(s, dir, MAIL_MODE_DOT, tsc);
         return;
     }
-    const bool stuffed = n != 0U && d->line[0] == '.';
+    const bool stuffed = s->mime.in_long_line ? d->line_stuffed : (n != 0U && d->line[0] == '.');
+    const bool strip = !s->mime.in_long_line && stuffed;
     d->content += (uint64_t)d->raw + 1U - (stuffed ? 1U : 0U);
-    content_line(s, d, d->line + (stuffed ? 1U : 0U), n - (stuffed ? 1U : 0U));
+    d->line_stuffed = false;
+    content_line(s, dir, d, d->line + (strip ? 1U : 0U), n - (strip ? 1U : 0U), had_cr, true);
 }
 
 static void mail_input(struct mail_session *s, uint8_t dir, const uint8_t *data, uint32_t length,
@@ -878,7 +1085,7 @@ static void mail_input(struct mail_session *s, uint8_t dir, const uint8_t *data,
         }
         const uint8_t *lf = memchr(data + pos, '\n', length - pos);
         const uint32_t end = lf == NULL ? length : (uint32_t)(lf - data) + 1U;
-        append(s, d, data + pos, end - pos - (lf != NULL ? 1U : 0U));
+        append(s, dir, d, data + pos, end - pos - (lf != NULL ? 1U : 0U));
         pos = end;
         if (lf == NULL) {
             break;
@@ -889,7 +1096,7 @@ static void mail_input(struct mail_session *s, uint8_t dir, const uint8_t *data,
             dot_line(s, dir, tsc);
         } else {
             s->worker->stats.lines++;
-            ops(s)->line(s, dir, d->line, line_end(d), d->raw > MAIL_LINE_MAX, tsc);
+            ops(s)->line(s, dir, d->line, line_end(s, d, NULL), d->raw > MAIL_LINE_MAX, tsc);
         }
         s->dir[dir].len = s->dir[dir].raw = 0U;
     }
@@ -916,12 +1123,18 @@ static void session_gap(struct mail_session *s, uint8_t dir, uint32_t length, ui
     }
     /* 丢弃半行，从下一个 LF 重新同步；内容中的信头停止解析。 */
     d->resync = true;
+    d->line_stuffed = false;
     d->len = d->raw = 0U;
     if (d->mode != MAIL_MODE_CMD) {
         if (d->headers && d->txn >= 0) {
             mail_hdr_finish(s, d->txn);
+            d->headers = false;
+            if (d->mime_enabled) {
+                mail_mime_headers_end(s, dir, d->txn);
+            }
         }
         d->headers = false;
+        mail_mime_gap(s, dir);
     } else {
         ops(s)->gap(s, dir);
     }
@@ -998,15 +1211,18 @@ static const struct mail_buffer_desc buffers[MAIL_PROTO_COUNT][MAIL_BUF_COUNT] =
     {{"smtp.command", MAIL_BUF_COMMAND},
      {"smtp.response", MAIL_BUF_RESPONSE},
      {"smtp.header", MAIL_BUF_HEADER},
-     {"smtp.auth_user", MAIL_BUF_AUTH_USER}},
+     {"smtp.auth_user", MAIL_BUF_AUTH_USER},
+     {"smtp.body", MAIL_BUF_BODY}},
     {{"pop3.command", MAIL_BUF_COMMAND},
      {"pop3.response", MAIL_BUF_RESPONSE},
      {"pop3.header", MAIL_BUF_HEADER},
-     {"pop3.auth_user", MAIL_BUF_AUTH_USER}},
+     {"pop3.auth_user", MAIL_BUF_AUTH_USER},
+     {"pop3.body", MAIL_BUF_BODY}},
     {{"imap.command", MAIL_BUF_COMMAND},
      {"imap.response", MAIL_BUF_RESPONSE},
      {"imap.header", MAIL_BUF_HEADER},
-     {"imap.auth_user", MAIL_BUF_AUTH_USER}},
+     {"imap.auth_user", MAIL_BUF_AUTH_USER},
+     {"imap.body", MAIL_BUF_BODY}},
 };
 
 static const struct mail_parser_entry entries[MAIL_PROTO_COUNT] = {

@@ -21,6 +21,9 @@ struct replay {
     uint16_t port[FLOWS], app[FLOWS];
     unsigned flows;
     uint64_t tsc;
+    uint64_t next_file_id;
+    uint64_t active_file_id;
+    uint64_t active_file_off;
     bool failed;
     uint8_t event[DP_EVENT_MAX_BYTES], scratch[DP_EVENT_MAX_BYTES];
 };
@@ -50,6 +53,33 @@ static bool emit_auth(void *arg, const struct mail_auth_record *record)
     struct replay *r = arg;
     return print(r, mail_auth_event(record, record->tsc, 0U, r->event, sizeof(r->event), r->scratch,
                                     sizeof(r->scratch)));
+}
+
+static uint64_t on_file(void *arg, const struct mail_file_event *ev)
+{
+    struct replay *r = arg;
+    if (ev->type == MAIL_FILE_BEGIN) {
+        r->active_file_id = ++r->next_file_id;
+        r->active_file_off = 0U;
+        return r->active_file_id;
+    }
+    if (ev->file_id != r->active_file_id) {
+        r->failed = true;
+        return 0U;
+    }
+    if (ev->type == MAIL_FILE_DATA) {
+        if (ev->offset != r->active_file_off) {
+            r->failed = true;
+        }
+        r->active_file_off += ev->length;
+    } else if (ev->type == MAIL_FILE_END) {
+        if (ev->size != r->active_file_off) {
+            r->failed = true;
+        }
+        r->active_file_id = 0U;
+        r->active_file_off = 0U;
+    }
+    return 0U;
 }
 
 static unsigned flow_index(const struct replay *r, const struct dp_flow *flow)
@@ -247,6 +277,7 @@ int main(int argc, char **argv)
     cfg.sessions = FLOWS;
     cfg.emit = emit;
     cfg.emit_auth = emit_auth;
+    cfg.file = on_file;
     cfg.arg = &r;
     r.mail = mail_worker_create(&cfg);
     struct tcp_reasm_config reasm;

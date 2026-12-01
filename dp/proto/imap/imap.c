@@ -123,6 +123,9 @@ static void server_literal(struct mail_session *s, const char *line, uint32_t lb
         s->server_cont = true;
     }
     mail_content_begin(s, 1U, idx, MAIL_MODE_COUNT, n);
+    if (!full) {
+        s->dir[1].mime_enabled = false;
+    }
 }
 
 static void fetch_end(struct mail_session *s)

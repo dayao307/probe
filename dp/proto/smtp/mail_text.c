@@ -12,7 +12,10 @@ enum hdr_id {
     HDR_SUBJECT,
     HDR_MESSAGE_ID,
     HDR_DATE,
-    HDR_X_MAILER
+    HDR_X_MAILER,
+    HDR_CONTENT_TYPE,
+    HDR_CONTENT_TRANSFER_ENCODING,
+    HDR_CONTENT_DISPOSITION
 };
 
 static char upper(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c; }
@@ -279,6 +282,9 @@ static enum hdr_id header_id(const char *name, uint32_t length)
         {"Message-ID", HDR_MESSAGE_ID},
         {"Date", HDR_DATE},
         {"X-Mailer", HDR_X_MAILER},
+        {"Content-Type", HDR_CONTENT_TYPE},
+        {"Content-Transfer-Encoding", HDR_CONTENT_TRANSFER_ENCODING},
+        {"Content-Disposition", HDR_CONTENT_DISPOSITION},
     };
     for (unsigned i = 0U; i < RTE_DIM(names); i++) {
         if (mail_word_eq(name, length, names[i].name)) {
@@ -447,6 +453,15 @@ void mail_hdr_finish(struct mail_session *s, int idx)
         }
         break;
     }
+    case HDR_CONTENT_TYPE:
+        mail_mime_header(s, idx, MAIL_MIME_HDR_CT, v, n);
+        break;
+    case HDR_CONTENT_TRANSFER_ENCODING:
+        mail_mime_header(s, idx, MAIL_MIME_HDR_CTE, v, n);
+        break;
+    case HDR_CONTENT_DISPOSITION:
+        mail_mime_header(s, idx, MAIL_MIME_HDR_CD, v, n);
+        break;
     default:
         mail_txn_set(s, idx, id == HDR_DATE ? MAIL_F_DATE : MAIL_F_MESSAGE_ID, v, n);
         break;
