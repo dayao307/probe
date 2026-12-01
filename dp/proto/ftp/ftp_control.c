@@ -194,6 +194,22 @@ static void publish_transfer(struct ftp_session *s, struct ftp_pending *p, uint6
     }
 }
 
+static void stou_filename(struct ftp_session *s, struct ftp_pending *p, const uint8_t *text,
+                          uint32_t n)
+{
+    if (n <= 9U || !ftp_word(text + 4U, 5U, "FILE:")) {
+        return;
+    }
+    uint32_t start = 9U;
+    while (start < n && (text[start] == ' ' || text[start] == '\t')) {
+        ++start;
+    }
+    if (start != n) {
+        p->arg = ftp_copy(p->text, s->worker->cfg.name_limit, text + start, n - start);
+        ftp_inspect(s, 1U, FTP_BUF_FILENAME, p->text, p->arg.len, p->arg.truncated);
+    }
+}
+
 static void finish_command(struct ftp_session *s, struct ftp_pending *p, enum ftp_state state,
                            uint16_t code, uint64_t tsc, bool flushing)
 {
@@ -304,7 +320,7 @@ static void client(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
     }
     if (transfer_verb(verb)) {
         ftp_inspect(s, 0U, FTP_BUF_FILENAME, p->text, p->arg.len, p->arg.truncated);
-        if (ctl->count == 1U && ctl->skipped == 0U) {
+        if (verb != CMD_STOU && ctl->count == 1U && ctl->skipped == 0U) {
             publish_transfer(s, p, tsc);
         }
     }
@@ -336,7 +352,8 @@ static void server(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
         if (code >= 200U) {
             --ctl->skipped;
             if (ctl->skipped == 0U && ctl->count != 0U &&
-                transfer_verb(ctl->pending[ctl->head].verb)) {
+                transfer_verb(ctl->pending[ctl->head].verb) &&
+                ctl->pending[ctl->head].verb != CMD_STOU) {
                 publish_transfer(s, &ctl->pending[ctl->head], tsc);
             }
         }
@@ -347,7 +364,12 @@ static void server(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
     }
     struct ftp_pending *p = &ctl->pending[ctl->head];
     if (code < 200U) {
-        if (transfer_verb(p->verb)) {
+        if (p->verb == CMD_STOU) {
+            if (!p->attempted && (code == 125U || code == 150U)) {
+                stou_filename(s, p, text, n);
+                publish_transfer(s, p, tsc);
+            }
+        } else if (transfer_verb(p->verb)) {
             publish_transfer(s, p, tsc);
         }
         return;
@@ -373,7 +395,8 @@ static void server(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
     const bool tls = p->verb == CMD_AUTH && (code == 234U || code == 334U);
     finish_command(s, p, FTP_COMPLETE, code, tsc, false);
     pop(ctl);
-    if (ctl->count != 0U && transfer_verb(ctl->pending[ctl->head].verb)) {
+    if (ctl->count != 0U && transfer_verb(ctl->pending[ctl->head].verb) &&
+        ctl->pending[ctl->head].verb != CMD_STOU) {
         publish_transfer(s, &ctl->pending[ctl->head], tsc);
     }
     if (tls) {

@@ -16,6 +16,7 @@ struct fixture {
     uint64_t parent, next;
     unsigned events, begins, chunks, ends;
     enum ftp_state end_state;
+    uint8_t begin_name[4];
 };
 
 static bool save(void *arg, const struct ftp_record *r)
@@ -39,6 +40,7 @@ static void file(void *arg, const struct ftp_file *ev)
     if (ev->action == FTP_FILE_BEGIN) {
         ++f->begins;
         f->next = ev->offset;
+        memcpy(f->begin_name, ev->record->filename, sizeof(f->begin_name));
     } else if (ev->action == FTP_FILE_DATA) {
         assert_int_equal(ev->offset, f->next);
         f->next += ev->length;
@@ -252,6 +254,34 @@ static void test_pasv_without_parentheses(void **state)
     cleanup(&f);
 }
 
+static void test_stou_server_filename(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct dp_flow root, child;
+    struct ftp_session *s = control(f.root, &root);
+    assert_int_equal(TEXT(s, "EPSV\r\nSTOU hint\r\n", 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "229 (|||40001|)\r\n", 1U, 2U), PROTO_PARSE_OK);
+    struct pkt_meta meta;
+    dp_flow_init(&child, 0U, 2U);
+    ftp_test_key(&meta, 6U, 0U, 40000U, 40001U);
+    meta.timestamp_tsc = 3U;
+    assert_null(ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U));
+    assert_int_equal(TEXT(s, "150 FILE: unique.txt\r\n", 1U, 4U), PROTO_PARSE_OK);
+    meta.timestamp_tsc = 5U;
+    struct ftp_session *d = ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U);
+    assert_non_null(d);
+    assert_int_equal(TEXT(d, "x", 0U, 6U), PROTO_PARSE_OK);
+    assert_memory_equal(f.begin_name, "uniq", sizeof(f.begin_name));
+    ftp_session_free(d, FTP_COMPLETE, 7U);
+    assert_int_equal(TEXT(s, "226 Done\r\n", 1U, 8U), PROTO_PARSE_OK);
+    assert_memory_equal(f.last.filename, "uniq", 4U);
+    assert_true(f.last.name.truncated);
+    ftp_session_free(s, FTP_COMPLETE, 9U);
+    cleanup(&f);
+}
+
 static void test_timeout(void **state)
 {
     (void)state;
@@ -364,6 +394,7 @@ int main(void)
         cmocka_unit_test(test_flush_login_once),
         cmocka_unit_test(test_flush_and_overflow),
         cmocka_unit_test(test_pasv_without_parentheses),
+        cmocka_unit_test(test_stou_server_filename),
         cmocka_unit_test(test_timeout),
         cmocka_unit_test(test_tftp_same_port),
     };
