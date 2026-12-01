@@ -705,6 +705,13 @@ void mail_content_begin(struct mail_session *s, uint8_t dir, int idx, enum mail_
         d->headers = false;
         d->content = 0U;
     } else if (!t->started) {
+        for (unsigned i = 0U; i < MAIL_TXN_MAX; i++) {
+            if (s->txn[i].active && s->txn[i].hdr_open) {
+                /* 信头缓冲每会话一份：新邮件开始前完成旧事务未结束的信头。 */
+                s->txn[i].hdr_open = false;
+                mail_hdr_finish(s, (int)i);
+            }
+        }
         t->started = true;
         d->headers = true;
         d->content = 0U;

@@ -291,6 +291,23 @@ static void bdat_header_across_chunks(void **state)
     assert_string_equal(mails[0].to[0], "t@x.test");
 }
 
+static void bdat_unanswered_last(void **state)
+{
+    (void)state;
+    feed_step(S, 1U, "220 mx\r\n", 0U);
+    feed_step(S, 0U, "MAIL FROM:<a@x.test>\r\n", 0U);
+    feed_step(S, 1U, "250 ok\r\n", 0U);
+    feed_step(S, 0U, "BDAT 14\r\nSubject: old\r\n", 0U);
+    feed_step(S, 1U, "250 chunk\r\n", 0U);
+    feed_step(S, 0U, "BDAT 0 LAST\r\nMAIL FROM:<b@x.test>\r\nBDAT 50\r\nSubject: new\r\n", 0U);
+    finish();
+    assert_int_equal(mail_count, 2U);
+    for (unsigned i = 0U; i < 2U; i++) {
+        const bool old = strcmp(mails[i].field[MAIL_F_FROM], "a@x.test") == 0;
+        assert_string_equal(mails[i].field[MAIL_F_SUBJECT], old ? "old" : "new");
+    }
+}
+
 static void bdat_empty_last(void **state)
 {
     (void)state;
@@ -330,6 +347,7 @@ int main(void)
                                         fixture_teardown),
         cmocka_unit_test_setup_teardown(bdat_header_across_chunks, fixture_setup, fixture_teardown),
         cmocka_unit_test_setup_teardown(bdat_empty_last, fixture_setup, fixture_teardown),
+        cmocka_unit_test_setup_teardown(bdat_unanswered_last, fixture_setup, fixture_teardown),
     };
     const int failed = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
