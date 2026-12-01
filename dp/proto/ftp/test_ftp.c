@@ -267,9 +267,8 @@ static void test_pasv_without_parentheses(void **state)
     cleanup(&f);
 }
 
-static void test_stou_server_filename(void **state)
+static void stou_server_filename(bool multiline)
 {
-    (void)state;
     struct fixture f = {0};
     setup(&f);
     struct dp_flow root, child;
@@ -281,7 +280,12 @@ static void test_stou_server_filename(void **state)
     ftp_test_key(&meta, 6U, 0U, 40000U, 40001U);
     meta.timestamp_tsc = 3U;
     assert_null(ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U));
-    assert_int_equal(TEXT(s, "150 FILE: unique.txt\r\n", 1U, 4U), PROTO_PARSE_OK);
+    if (multiline) {
+        assert_int_equal(TEXT(s, "125-FILE: unique.txt\r\n125 Data connection open\r\n", 1U, 4U),
+                         PROTO_PARSE_OK);
+    } else {
+        assert_int_equal(TEXT(s, "150 FILE: unique.txt\r\n", 1U, 4U), PROTO_PARSE_OK);
+    }
     meta.timestamp_tsc = 5U;
     struct ftp_session *d = ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U);
     assert_non_null(d);
@@ -293,6 +297,13 @@ static void test_stou_server_filename(void **state)
     assert_true(f.last.name.truncated);
     ftp_session_free(s, FTP_COMPLETE, 9U);
     cleanup(&f);
+}
+
+static void test_stou_server_filename(void **state)
+{
+    (void)state;
+    stou_server_filename(false);
+    stou_server_filename(true);
 }
 
 static void test_timeout(void **state)

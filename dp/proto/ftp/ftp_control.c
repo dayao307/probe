@@ -341,6 +341,12 @@ static void server(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
         ctl->multiline = 0U;
     } else if (n > 3U && text[3] == '-') {
         ctl->multiline = code;
+        if ((code == 125U || code == 150U) && ctl->skipped == 0U && ctl->count != 0U) {
+            struct ftp_pending *p = &ctl->pending[ctl->head];
+            if (p->verb == CMD_STOU && !p->attempted) {
+                stou_filename(s, p, text, n);
+            }
+        }
         return;
     }
     if (!ctl->greeted && (code == 220U || code == 120U)) {
