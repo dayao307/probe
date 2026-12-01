@@ -1,0 +1,1 @@
+{"ftp_data_session_id":"0000000000000002","ftp_event":"transfer","ftp_file_name":"next.bin","ftp_file_size":9,"ftp_mode":"active","ftp_reply_code":226,"ftp_transfer_dir":"upload","record_type":"ftp","resp_time_ms":4,"schema_version":"1.0.0","session_id":"0000000000000001","ts":1700000000010000000,"txn_seq":3,"txn_state":"complete"}

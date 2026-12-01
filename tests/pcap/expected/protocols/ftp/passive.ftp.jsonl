@@ -1,0 +1,2 @@
+{"ftp_event":"login","ftp_reply_code":230,"ftp_user":"operator","record_type":"ftp","resp_time_ms":3,"schema_version":"1.0.0","session_id":"0000000000000001","ts":1700000000054000000,"txn_seq":1,"txn_state":"complete"}
+{"ftp_data_session_id":"0000000000000002","ftp_event":"transfer","ftp_file_name":"report.bin","ftp_file_size":8,"ftp_mode":"passive","ftp_reply_code":226,"ftp_transfer_dir":"download","ftp_user":"operator","record_type":"ftp","resp_time_ms":5,"schema_version":"1.0.0","session_id":"0000000000000001","ts":1700000000078000000,"txn_seq":4,"txn_state":"complete"}

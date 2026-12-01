@@ -1,0 +1,1 @@
+{"ftp_event":"transfer","ftp_file_name":"missing.bin","ftp_mode":"passive","ftp_reply_code":550,"ftp_transfer_dir":"download","record_type":"ftp","resp_time_ms":1,"schema_version":"1.0.0","session_id":"0000000000000001","ts":1700000000003000000,"txn_seq":2,"txn_state":"complete"}

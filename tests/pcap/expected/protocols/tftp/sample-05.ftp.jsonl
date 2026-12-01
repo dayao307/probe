@@ -1,0 +1,1 @@
+{"ftp_event":"transfer","ftp_file_name":"sample.bin","ftp_mode":"tftp","ftp_transfer_dir":"download","record_type":"ftp","schema_version":"1.0.0","session_id":"0000000000000001","ts":1700000000000000000,"txn_seq":1,"txn_state":"incomplete"}
