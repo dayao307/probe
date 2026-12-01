@@ -250,11 +250,20 @@ bool ftp_packet_direction(const struct ftp_session *s, const struct pkt_flow_key
 enum proto_parse_status ftp_process(struct ftp_session *s, const uint8_t *data, uint32_t len,
                                     uint8_t dir, uint64_t tsc)
 {
-    if (s == NULL || dir > 1U || (data == NULL && len != 0U) || s->stopped) {
+    if (s == NULL || dir > 1U || (data == NULL && len != 0U)) {
         return PROTO_PARSE_REJECT;
     }
     if (len > PROTO_PARSER_MAX_INPUT) {
         return PROTO_PARSE_LIMIT;
+    }
+    if (s->stopped) {
+        if (s->kind != TFTP_DATA || s->server_port != rte_cpu_to_be_16(69U) ||
+            !tftp_probe(data, len, dir)) {
+            return PROTO_PARSE_REJECT;
+        }
+        s->kind = TFTP_REQUEST;
+        s->u.data = (struct ftp_data){0};
+        s->stopped = false;
     }
     switch (s->kind) {
     case FTP_CONTROL:

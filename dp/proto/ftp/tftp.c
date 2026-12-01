@@ -9,7 +9,6 @@
 #define ERROR 5U
 #define OACK 6U
 #define TFTP_OPTIONS 16U
-#define TFTP_REQUEST_MAX 512U
 
 static uint16_t read16(const uint8_t *bytes)
 {
@@ -137,10 +136,13 @@ enum proto_parse_status tftp_request(struct ftp_session *s, const uint8_t *bytes
     if (dir != 0U || !request(bytes, n, &name, &len, &block)) {
         return PROTO_PARSE_REJECT;
     }
-    if (s->u.data.initial_ack) {
+    if (n == s->u.data.request_length && memcmp(bytes, s->u.data.request_bytes, n) == 0 &&
+        ftp_lease_live(s->worker, s->u.data.lease, tsc)) {
         return PROTO_PARSE_OK;
     }
-    s->u.data.initial_ack = true;
+    ftp_control_done(s, s->u.data.lease, FTP_INCOMPLETE, 0U, tsc);
+    s->u.data.request_length = (uint16_t)n;
+    memcpy(s->u.data.request_bytes, bytes, n);
     struct ftp_transfer d = {
         .record = {.session_id = s->flow->cl0.session_id,
                    .tsc = tsc,

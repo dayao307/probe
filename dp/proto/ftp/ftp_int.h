@@ -11,6 +11,7 @@
 #define FTP_EXPECT_WAYS 4U
 #define TFTP_BLOCK_DEFAULT 512U
 #define TFTP_BLOCK_MAX 65464U
+#define TFTP_REQUEST_MAX 512U
 #define FTP_NO_REPLY UINT32_MAX
 
 enum ftp_verb {
@@ -103,7 +104,8 @@ struct ftp_data {
     struct ftp_transfer transfer;
     struct ftp_lease lease;
     uint64_t next_refresh;
-    uint16_t next_block, last_block;
+    uint16_t next_block, last_block, request_length;
+    uint8_t request_bytes[TFTP_REQUEST_MAX];
     bool opened, capped, terminal, negotiated, seen_data, initial_ack;
 };
 
@@ -127,6 +129,7 @@ struct ftp_lease ftp_publish(struct ftp_worker *, const struct ftp_route *,
 struct ftp_lease ftp_claim(struct ftp_worker *, const struct pkt_flow_key *, const uint8_t *,
                            uint32_t, uint64_t, uint64_t, struct ftp_transfer *, uint8_t *);
 void ftp_control_done(struct ftp_session *, struct ftp_lease, enum ftp_state, uint16_t, uint64_t);
+bool ftp_lease_live(struct ftp_worker *, struct ftp_lease, uint64_t);
 void ftp_data_done(struct ftp_session *, enum ftp_state, uint32_t, uint64_t);
 void ftp_data_refresh(struct ftp_session *, uint64_t);
 void ftp_emit(struct ftp_worker *, const struct ftp_record *);

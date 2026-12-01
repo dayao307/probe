@@ -183,6 +183,22 @@ static struct ftp_slot *enter(struct ftp_worker *w, struct ftp_lease lease)
     return NULL;
 }
 
+bool ftp_lease_live(struct ftp_worker *w, struct ftp_lease lease, uint64_t tsc)
+{
+    if (lease.generation == 0U) {
+        return false;
+    }
+    struct ftp_slot *s = enter(w, lease);
+    if (s == NULL) {
+        const uint64_t state =
+            atomic_load_explicit(&w->table->entries[lease.slot].state, memory_order_relaxed);
+        return (state & ~SLOT_MASK) == lease.generation && (state & SLOT_MASK) != SLOT_FREE;
+    }
+    const bool live = tsc < s->deadline;
+    put(s, lease.generation, SLOT_READY);
+    return live;
+}
+
 void ftp_data_refresh(struct ftp_session *session, uint64_t tsc)
 {
     struct ftp_data *d = &session->u.data;

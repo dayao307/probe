@@ -329,7 +329,52 @@ static void test_tftp_same_port(void **state)
     assert_int_equal(f.last.direction, FTP_UPLOAD);
     assert_int_equal(f.chunks, 1U);
     assert_int_equal(f.ends, 1U);
-    ftp_session_free(s, FTP_COMPLETE, 5U);
+    assert_int_equal(ftp_process(s, wrq, sizeof(wrq), 0U, 5U), PROTO_PARSE_OK);
+    assert_int_equal(ftp_process(s, ack, sizeof(ack), 1U, 6U), PROTO_PARSE_OK);
+    assert_int_equal(ftp_process(s, b, sizeof(b), 0U, 7U), PROTO_PARSE_OK);
+    assert_int_equal(ftp_process(s, final, sizeof(final), 1U, 8U), PROTO_PARSE_OK);
+    assert_int_equal(f.events, 2U);
+    assert_int_equal(f.last.txn_seq, 2U);
+    ftp_session_free(s, FTP_COMPLETE, 9U);
+    cleanup(&f);
+}
+
+static void test_tftp_reused_request_port(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct pkt_meta meta;
+    struct dp_flow root, child;
+    dp_flow_init(&root, 0U, 1U);
+    dp_flow_init(&child, 0U, 2U);
+    ftp_test_key(&meta, 17U, 0U, 40000U, 69U);
+    static const uint8_t req[] = "\0\1x\0octet";
+    struct ftp_session *s = ftp_session_init(f.root, &root, TFTP_REQUEST, &meta, req, sizeof(req));
+    assert_non_null(s);
+    assert_int_equal(ftp_process(s, req, sizeof(req), 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(ftp_process(s, req, sizeof(req), 0U, 2U), PROTO_PARSE_OK);
+    assert_int_equal(root.cl2.txn_seq, 1U);
+    static const uint8_t block[] = {0, 3, 0, 1, 'A'}, ack[] = {0, 4, 0, 1};
+    for (uint16_t i = 0U; i < 2U; ++i) {
+        ftp_test_key(&meta, 17U, 1U, 40000U, (uint16_t)(50000U + i));
+        meta.timestamp_tsc = 4U + 4U * i;
+        struct ftp_session *d =
+            ftp_session_init(f.child, &child, TFTP_DATA, &meta, block, sizeof(block));
+        assert_non_null(d);
+        assert_int_equal(ftp_process(d, block, sizeof(block), 1U, meta.timestamp_tsc),
+                         PROTO_PARSE_OK);
+        assert_int_equal(ftp_process(d, ack, sizeof(ack), 0U, meta.timestamp_tsc + 1U),
+                         PROTO_PARSE_OK);
+        ftp_session_free(d, FTP_COMPLETE, meta.timestamp_tsc + 1U);
+        assert_int_equal(f.events, i + 1U);
+        assert_int_equal(f.last.txn_seq, i + 1U);
+        if (i == 0U) {
+            assert_int_equal(ftp_process(s, req, sizeof(req), 0U, 6U), PROTO_PARSE_OK);
+        }
+    }
+    ftp_session_free(s, FTP_COMPLETE, 10U);
+    assert_int_equal(f.events, 2U);
     cleanup(&f);
 }
 
@@ -397,6 +442,7 @@ int main(void)
         cmocka_unit_test(test_stou_server_filename),
         cmocka_unit_test(test_timeout),
         cmocka_unit_test(test_tftp_same_port),
+        cmocka_unit_test(test_tftp_reused_request_port),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
