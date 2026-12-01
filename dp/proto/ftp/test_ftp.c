@@ -184,6 +184,24 @@ static void test_pipelined_rest(void **state)
     cleanup(&f);
 }
 
+static void test_flush_login_once(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct dp_flow flow;
+    struct ftp_session *s = control(f.root, &flow);
+    assert_int_equal(TEXT(s, "USER probe\r\n", 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "331 Password required\r\n", 1U, 2U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "PASS redacted\r\nACCT redacted\r\n", 0U, 3U), PROTO_PARSE_OK);
+    ftp_session_free(s, FTP_COMPLETE, 4U);
+    assert_int_equal(f.events, 1U);
+    assert_int_equal(f.last.event, FTP_LOGIN);
+    assert_int_equal(f.last.state, FTP_INCOMPLETE);
+    assert_int_equal(f.last.txn_seq, 1U);
+    cleanup(&f);
+}
+
 static void test_flush_and_overflow(void **state)
 {
     (void)state;
@@ -321,6 +339,7 @@ int main(void)
         cmocka_unit_test(test_cross_worker_and_limits),
         cmocka_unit_test(test_failed_transfer_file),
         cmocka_unit_test(test_pipelined_rest),
+        cmocka_unit_test(test_flush_login_once),
         cmocka_unit_test(test_flush_and_overflow),
         cmocka_unit_test(test_timeout),
         cmocka_unit_test(test_tftp_same_port),

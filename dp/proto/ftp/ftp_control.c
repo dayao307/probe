@@ -184,12 +184,12 @@ static void publish_transfer(struct ftp_session *s, struct ftp_pending *p, uint6
 }
 
 static void finish_command(struct ftp_session *s, struct ftp_pending *p, enum ftp_state state,
-                           uint16_t code, uint64_t tsc)
+                           uint16_t code, uint64_t tsc, bool flushing)
 {
     struct ftp_control *ctl = &s->u.ctl;
     if (login_verb(p->verb)) {
         if (p->verb == CMD_USER) {
-            finish_login(s, FTP_INCOMPLETE, 0U, tsc);
+            finish_login(s, flushing ? state : FTP_INCOMPLETE, 0U, tsc);
             ctl->user = ftp_copy(ctl->username, s->worker->cfg.user_limit, p->text, p->arg.len);
             ctl->user.truncated |= p->arg.truncated;
         }
@@ -198,7 +198,7 @@ static void finish_command(struct ftp_session *s, struct ftp_pending *p, enum ft
             ctl->login_seq = p->seq;
             ctl->login_start = p->start;
         }
-        if (code != 331U && code != 332U) {
+        if (!flushing && code != 331U && code != 332U) {
             finish_login(s, state, code, tsc);
         }
     } else if (transfer_verb(p->verb)) {
@@ -228,11 +228,11 @@ static void pop(struct ftp_control *ctl)
 void ftp_control_flush(struct ftp_session *s, enum ftp_state state, uint64_t tsc)
 {
     struct ftp_control *ctl = &s->u.ctl;
-    finish_login(s, state, 0U, tsc);
     for (unsigned i = 0U; i < FTP_PENDING && ctl->count != 0U; ++i) {
-        finish_command(s, &ctl->pending[ctl->head], state, 0U, tsc);
+        finish_command(s, &ctl->pending[ctl->head], state, 0U, tsc, true);
         pop(ctl);
     }
+    finish_login(s, state, 0U, tsc);
 }
 
 static void client(struct ftp_session *s, const uint8_t *text, uint32_t n, uint64_t tsc)
@@ -256,7 +256,7 @@ static void client(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
     struct ftp_control *ctl = &s->u.ctl;
     if (ctl->count == FTP_PENDING) {
         s->worker->stats.transaction_full++;
-        finish_command(s, &ctl->pending[ctl->head], FTP_INCOMPLETE, 0U, tsc);
+        finish_command(s, &ctl->pending[ctl->head], FTP_INCOMPLETE, 0U, tsc, false);
         pop(ctl);
         if (ctl->skipped == UINT16_MAX) {
             ftp_gap(s, tsc);
@@ -360,7 +360,7 @@ static void server(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
         ctl->restart = p->offset;
     }
     const bool tls = p->verb == CMD_AUTH && (code == 234U || code == 334U);
-    finish_command(s, p, FTP_COMPLETE, code, tsc);
+    finish_command(s, p, FTP_COMPLETE, code, tsc, false);
     pop(ctl);
     if (ctl->count != 0U && transfer_verb(ctl->pending[ctl->head].verb)) {
         publish_transfer(s, &ctl->pending[ctl->head], tsc);
