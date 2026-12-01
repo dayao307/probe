@@ -18,18 +18,19 @@ IMAP 状态机源码位于本目录，与 SMTP、IMAP/POP3 共用 `../smtp` 下�
 | DP-META-01 | IMAP 命令与应答解析 |
 | DP-META-03 | 发件人/收件人/抄送/主题/Message-ID/Date/X-Mailer、认证用户名、STARTTLS |
 | DP-META-04 / 3.16 | 每事务一条话单，`txn_seq/txn_state/resp_time_ms`，事务上限、结束冲刷 |
-| DP-FILE-01 | 第 2 部分：MIME 与附件还原钩子 |
+| DP-FILE-01 | 共用核心提供多层 MIME multipart、Base64/QP 解码与附件还原钩子 |
 
 已知限制：
 
 - 同一 FETCH 应答中多个邮件数据项合并为一封邮件；`ENVELOPE`/`BODYSTRUCTURE` 不解析。
+- `BODY[HEADER*]` 与 `RFC822.HEADER` 只提取信头，不进入 MIME 正文解析；完整邮件字面量（`BODY[]`/`BINARY[]`/`RFC822`）执行 MIME 解析。
 - IDLE/NOTIFY 推送的未标记应答只跳过；`COMPRESS=DEFLATE` 后的数据不解码。
-- 不解析 MIME 结构；隐式 TLS 端口不解析。
+- 隐式 TLS 端口不解析；MIME 嵌套深度上限 8 层、附件元数据上限 32 个。
 
 ## 验证与进度
 
-- 单测 `test-imap`；PCAP 回归覆盖 `tests/pcap/protocols/imap` 全部样本（RTC 与 pipeline3 逐字段一致）。
-- 单会话上下文与单包耗时同 SMTP 共用核心：x86_64 33152 B、125 ns/包；鲲鹏 920 33152 B、252 ns/包（SMTP 事务基准）。
-- 已完成：第 1 部分命令与应答、字段提取、认证用户名、STARTTLS。
-- 未完成：MIME、Base64/QP 正文解码、附件还原钩子（第 2 部分）；T30/T40 接线。
-- 下一步：T34 第 2 部分。
+- 单测 `test-imap` 与 `test-mime`（含 IMAP FETCH 完整邮件附件及 `BODY[HEADER]` 不误建附件）；PCAP 回归覆盖 `tests/pcap/protocols/imap` 全部 8 个样本（含 `mime.pcap`，RTC 与 pipeline3 逐字段一致）。
+- 单会话上下文与单包耗时同 SMTP 共用核心：x86_64 40192 B、139 ns/包；鲲鹏 920 40192 B、281 ns/包（SMTP 事务基准）。
+- 已完成：第 1 部分（命令与应答、字段提取、认证用户名、STARTTLS）与第 2 部分（MIME 与附件还原钩子）。
+- 未完成：T30/T37/T40 接线（属后续集成任务）。
+- 下一步：T35（FTP/TFTP）。

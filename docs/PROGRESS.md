@@ -26,7 +26,7 @@
 | 15 | T31 | 已合并 | 第 1 部分：#26；第 2 部分：#28 | 2 | HTTP/1.x 解析、URL 多重解码与路径归一化、`http.*` 检测缓冲区、文件还原钩子、fuzz 与回归均已合入 |
 | 16 | T32 | 已完成 | #30 | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
 | 17 | T33 | 已合并 | 第 1 部分：#29；第 2 部分：#32 | 2 | TLS 已合入；第 2 部分实现 QUIC v1 Initial 解密、CRYPTO 重组和 SNI/ALPN；生产接线待接口评审 |
-| 18 | T34 | 已合并（第 1 部分） | 第 1 部分：#34 | 1 | SMTP/POP3/IMAP 命令与应答、发件人/收件人/主题/认证用户名、STARTTLS；第 2 部分 MIME 与附件还原钩子未开始 |
+| 18 | T34 | 待评审（第 2 部分） | 第 1 部分：#34；第 2 部分：#35 | 2 | SMTP/POP3/IMAP 命令/应答、认证、STARTTLS、多层 MIME、Base64/QP 解码与附件还原钩子均已完成；双平台门禁 0 失败 |
 | 19 | T35 | 未开始 | — | 0 | |
 | 20 | T36 | 未开始 | — | 0 | |
 | 21 | T37 | 未开始 | — | 0 | |
@@ -62,6 +62,15 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-01｜T34 第 2 部分交接
+
+- **任务/分片**：T34 第 2 部分（`feature/T34-part2`，基于 `origin/main` `ab09a17`；第 1 部分 #34 已合入）。
+- **完成内容**：在三协议共用核心中新增 `dp/proto/smtp/mail_mime.c`，实现无递归、固定 8 层嵌套栈的流式 MIME 解析，支持多层 `multipart/*`、`message/rfc822` 转发嵌套、跨任意字节与 BDAT 块切分的 boundary 匹配、Base64/Quoted-Printable 流式解码、RFC 2231 百分号与多段续接（`filename*0*`）、RFC 2047 编码字文件名与超长正文行（>1024 B 无换行）流式解码。新增正文检测缓冲 `<proto>.body`（`MAIL_BUF_BODY`，默认上限 64 KiB）与附件还原同步钩子 `mail_file_fn`（`MAIL_FILE_BEGIN/DATA/END`、递增 offset、单附件默认 64 MiB 上限、单邮件 32 个附件上限、gap/解码错误/超限/提前关闭时保证 `BEGIN/END` 配对并置位标志、`MAIL_FILE_END` 可选同步回填 `md5`/`sha256`）。在 `mail_event.c` 按 `schema/fields.yaml` 编码 `mail_attachments` JSON 文本列表与 `mail_attachments_truncated`；IMAP `BODY[HEADER*]` 不误建附件。新增 `test-mime`（7 例 cmocka 单测）、3 个 SMTP/POP3/IMAP MIME 合成 PCAP 样本及期望 JSONL（共 24 个邮件样本，RTC/pipeline3 逐字段 100%），在 `fuzz-mail` 中校验 `detect_buf` 与文件钩子偏移/配对不变量（ASan+UBSan+libFuzzer 76 万次零崩溃）。每会话固定 40192 B，微基准 x86_64 139 ns/包、鲲鹏 920 281 ns/包。
+- **未完成事项**：T30 注册表接线、T37 文件还原模块对接 `mail_config.file` 与哈希计算、T40/T41 全局 buffer ID 注册（均属后续集成任务）；`auth_proto` 枚举待 schema 增加 `smtp/pop3/imap`。
+- **验证**：见 PR 描述中的 x86_64 与鲲鹏 920 `tools/ci_local.sh` 汇总（两边 0 失败）。
+- **接口变更申请**：已更新 [T34-邮件解析器接线](interface-change/T34-邮件解析器接线.md)（补充 `*.body` 检测缓冲区与 `mail_file_fn` 附件还原回调）；未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：本分片合入后开始 **T35（FTP/TFTP）**，提示词见 `docs/AI开发提示词.md`「T35 FTP/TFTP」一节。
 
 ### 2026-12-01｜T34 第 1 部分交接
 

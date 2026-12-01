@@ -237,10 +237,144 @@ def imap_starttls():
     ]
 
 
+def attach_json(name, size, mime, file_id, md5="", sha256=""):
+    return json.dumps(
+        dict(name=name, size=size, mime=mime, md5=md5, sha256=sha256,
+             file_id="%016x" % file_id if file_id else ""),
+        ensure_ascii=False, separators=(",", ":"),
+    )
+
+
+SMTP_MIME_MESSAGE = (
+    "From: Alice <alice@example.test>\r\n"
+    "To: bob@example.test\r\n"
+    "Subject: MIME report\r\n"
+    "Content-Type: multipart/mixed; boundary=\"OUTER_M\"\r\n"
+    "\r\n"
+    "--OUTER_M\r\n"
+    "Content-Type: multipart/alternative; boundary=\"ALT_M\"\r\n"
+    "\r\n"
+    "--ALT_M\r\n"
+    "Content-Type: text/plain; charset=utf-8\r\n"
+    "Content-Transfer-Encoding: quoted-printable\r\n"
+    "\r\n"
+    "Hello=20=\r\n"
+    "MIME!\r\n"
+    "--ALT_M--\r\n"
+    "--OUTER_M\r\n"
+    "Content-Type: application/pdf\r\n"
+    "Content-Disposition: attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf\r\n"
+    "Content-Transfer-Encoding: base64\r\n"
+    "\r\n"
+    "JVBERi0xLjQK\r\n"
+    "JSVFT0YK\r\n"
+    "--OUTER_M\r\n"
+    "Content-Type: text/plain\r\n"
+    "Content-Disposition: attachment; filename=\"note.txt\"\r\n"
+    "Content-Transfer-Encoding: quoted-printable\r\n"
+    "\r\n"
+    "a=3D1\r\n"
+    "--OUTER_M--\r\n"
+)
+
+
+def smtp_mime():
+    c = Conn("smtp")
+    c.send(1, "220 mx.example.test ESMTP\r\n")
+    c.send(0, "EHLO client.example.test\r\n")
+    c.send(1, "250 mx.example.test\r\n")
+    c.send(0, "MAIL FROM:<alice@example.test>\r\n")
+    c.send(1, "250 2.1.0 Ok\r\n")
+    c.send(0, "RCPT TO:<bob@example.test>\r\n")
+    c.send(1, "250 2.1.5 Ok\r\n")
+    t_data = c.send(0, "DATA\r\n")
+    c.send(1, "354 End data\r\n")
+    c.send(0, SMTP_MIME_MESSAGE + ".\r\n", chunks=5, reorder=True)
+    t_done = c.send(1, "250 2.0.0 Ok\r\n")
+    c.send(0, "QUIT\r\n")
+    c.send(1, "221 Bye\r\n")
+    expected = [
+        mail("smtp", 1, t_done, start=t_data, **{
+            "from": "alice@example.test", "to": ["bob@example.test"],
+            "subject": "MIME report", "status": "250 2.0.0 Ok",
+            "size": len(SMTP_MIME_MESSAGE),
+            "attachments": [
+                attach_json("报告.pdf", 15, "application/pdf", 1),
+                attach_json("note.txt", 3, "text/plain", 2),
+            ]}),
+    ]
+    return c.frames, expected
+
+
+POP3_MIME_MESSAGE = (
+    "From: Bob <bob@example.test>\r\n"
+    "To: alice@example.test\r\n"
+    "Subject: POP3 attachment\r\n"
+    "Content-Type: multipart/mixed; boundary=P3M\r\n"
+    "\r\n"
+    "--P3M\r\n"
+    "Content-Type: application/octet-stream\r\n"
+    "Content-Disposition: attachment; filename=\"pop.bin\"\r\n"
+    "Content-Transfer-Encoding: base64\r\n"
+    "\r\n"
+    "cG9wMy1iaW4=\r\n"
+    "--P3M--\r\n"
+)
+
+
+def pop3_mime():
+    c = Conn("pop3")
+    c.send(1, "+OK POP3 ready\r\n")
+    t_retr = c.send(0, "RETR 1\r\n")
+    t_body = c.send(1, "+OK %d octets\r\n" % len(POP3_MIME_MESSAGE) + POP3_MIME_MESSAGE + ".\r\n",
+                    chunks=4, reorder=True)
+    c.send(0, "QUIT\r\n")
+    c.send(1, "+OK bye\r\n")
+    expected = [
+        mail("pop3", 1, t_body, start=t_retr, **{
+            "from": "bob@example.test", "to": ["alice@example.test"],
+            "subject": "POP3 attachment", "status": "+OK %d octets" % len(POP3_MIME_MESSAGE),
+            "size": len(POP3_MIME_MESSAGE),
+            "attachments": [attach_json("pop.bin", 8, "application/octet-stream", 1)]}),
+    ]
+    return c.frames, expected
+
+
+IMAP_MIME_MESSAGE = (
+    "From: Carol <carol@example.test>\r\n"
+    "To: dave@example.test\r\n"
+    "Subject: IMAP attachment\r\n"
+    "Content-Type: application/pdf; name=\"imap.pdf\"\r\n"
+    "Content-Transfer-Encoding: base64\r\n"
+    "\r\n"
+    "aW1hcC1wZGY=\r\n"
+)
+
+
+def imap_mime():
+    c = Conn("imap")
+    c.send(1, "* OK IMAP4rev1 ready\r\n")
+    t_fetch = c.send(0, "a1 FETCH 1 (RFC822.SIZE BODY[])\r\n")
+    c.send(1, "* 1 FETCH (RFC822.SIZE %d BODY[] {%d}\r\n%s)\r\n" % (
+        len(IMAP_MIME_MESSAGE), len(IMAP_MIME_MESSAGE), IMAP_MIME_MESSAGE),
+        chunks=4, reorder=True)
+    t_done = c.send(1, "a1 OK FETCH completed\r\n")
+    c.send(0, "a2 LOGOUT\r\n")
+    c.send(1, "* BYE\r\na2 OK LOGOUT completed\r\n")
+    expected = [
+        mail("imap", 1, t_done, start=t_fetch, **{
+            "from": "carol@example.test", "to": ["dave@example.test"],
+            "subject": "IMAP attachment", "status": "OK FETCH completed",
+            "size": len(IMAP_MIME_MESSAGE),
+            "attachments": [attach_json("imap.pdf", 8, "application/pdf", 1)]}),
+    ]
+    return c.frames, expected
+
+
 SAMPLES = {
-    "smtp": {"session": smtp_session, "starttls": smtp_starttls},
-    "pop3": {"session": pop3_session, "stls": pop3_stls},
-    "imap": {"session": imap_session, "starttls": imap_starttls},
+    "smtp": {"session": smtp_session, "starttls": smtp_starttls, "mime": smtp_mime},
+    "pop3": {"session": pop3_session, "stls": pop3_stls, "mime": pop3_mime},
+    "imap": {"session": imap_session, "starttls": imap_starttls, "mime": imap_mime},
 }
 
 # T13 最小样本：SMTP EHLO、IMAP CAPABILITY 不产生事务；POP3 USER 在会话结束时冲刷为未完成认证。
