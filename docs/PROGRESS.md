@@ -70,7 +70,7 @@
 - **未完成事项**：第 2 部分 MIME 多层 multipart、Base64/QP 正文解码、附件还原钩子；T30 注册表、T40/T41 全局 buffer ID 与生产话单装配接线；`auth_proto` 枚举待 schema 增加 `smtp/pop3/imap`。
 - **验证**：见 PR 描述中的 x86_64 与鲲鹏 920 `tools/ci_local.sh` 汇总（两边 0 失败）。
 - **接口变更申请**：[T34-邮件解析器接线](interface-change/T34-邮件解析器接线.md)；未修改冻结的 `dp/include/`、`schema/`。
-- **下一步**：本分片合入后继续 **T34 第 2 部分**（`feature/T34-part2`，MIME 解析与附件还原钩子），提示词见 `docs/AI开发提示词.md`「T34 邮件协议」→「提示词（第 2 个会话）」。
+- **下一步**：本分片合入后继续 **T34 第 2 部分**（`feature/T34-part2`，MIME 解析与附件还原钩子），提示词见 `docs/AI开发提示词.md`「T34 邮件协议」→「续接提示词（第 2 个会话）」。
 
 ### 2026-11-30｜T33 第 2 部分交接
 

@@ -275,6 +275,9 @@ def generate(corpus):
             frames, expected = build()
             write_pcap(pcap_dir / f"{name}.pcap", frames)
             write_jsonl(baseline / f"{name}.mail.jsonl", expected)
+            write_jsonl(baseline / f"{name}.pcap.jsonl", [dict(
+                src_ip=CLIENT, dst_ip=SERVER, src_port=41000, dst_port=PORTS[proto],
+                protocol="TCP", packets=len(frames))])
         for i in range(1, 6):
             write_jsonl(baseline / f"sample-{i:02}.mail.jsonl", MINIMAL[proto](i))
 
