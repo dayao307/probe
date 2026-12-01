@@ -401,7 +401,7 @@ static void test_tftp_same_port(void **state)
     cleanup(&f);
 }
 
-static void tftp_reused_request_port(bool reuse_data_port)
+static void tftp_reused_request_port(bool reuse_data_port, bool expire_first)
 {
     struct fixture f = {0};
     setup(&f);
@@ -417,26 +417,32 @@ static void tftp_reused_request_port(bool reuse_data_port)
     assert_int_equal(ftp_process(s, req, sizeof(req), 0U, 2U), PROTO_PARSE_OK);
     assert_int_equal(root.cl2.txn_seq, 1U);
     static const uint8_t block[] = {0, 3, 0, 1, 'A'}, ack[] = {0, 4, 0, 1};
+    const uint64_t next_request = expire_first ? 30005U : 6U;
     for (uint16_t i = 0U; i < 2U; ++i) {
         ftp_test_key(&meta, 17U, 1U, 40000U, (uint16_t)(50000U + (reuse_data_port ? 0U : i)));
         meta.flow = &child;
-        meta.timestamp_tsc = 4U + 4U * i;
+        meta.timestamp_tsc = i == 0U ? 4U : next_request + 2U;
         struct ftp_session *d = ftp_attach_packet(f.child, &meta, block, sizeof(block));
         assert_non_null(d);
-        assert_int_equal(ftp_process(d, ack, sizeof(ack), 0U, meta.timestamp_tsc + 1U),
-                         PROTO_PARSE_OK);
+        if (i == 0U && expire_first) {
+            ftp_expect_tick(f.root, next_request, 4U);
+            assert_int_equal(f.last.state, FTP_TIMEOUT);
+        } else {
+            assert_int_equal(ftp_process(d, ack, sizeof(ack), 0U, meta.timestamp_tsc + 1U),
+                             PROTO_PARSE_OK);
+        }
         if (!reuse_data_port || i == 1U) {
             ftp_session_free(d, FTP_COMPLETE, meta.timestamp_tsc + 1U);
         }
         assert_int_equal(f.events, i + 1U);
         assert_int_equal(f.last.txn_seq, i + 1U);
         assert_int_equal(f.begins, i + 1U);
-        assert_int_equal(f.ends, i + 1U);
+        assert_int_equal(f.ends, i == 0U && expire_first ? 0U : i + 1U);
         if (i == 0U) {
-            assert_int_equal(ftp_process(s, req, sizeof(req), 0U, 6U), PROTO_PARSE_OK);
+            assert_int_equal(ftp_process(s, req, sizeof(req), 0U, next_request), PROTO_PARSE_OK);
         }
     }
-    ftp_session_free(s, FTP_COMPLETE, 10U);
+    ftp_session_free(s, FTP_COMPLETE, next_request + 4U);
     assert_int_equal(f.events, 2U);
     cleanup(&f);
 }
@@ -444,8 +450,9 @@ static void tftp_reused_request_port(bool reuse_data_port)
 static void test_tftp_reused_request_port(void **state)
 {
     (void)state;
-    tftp_reused_request_port(false);
-    tftp_reused_request_port(true);
+    tftp_reused_request_port(false, false);
+    tftp_reused_request_port(true, false);
+    tftp_reused_request_port(true, true);
 }
 
 static void test_port(void **state)

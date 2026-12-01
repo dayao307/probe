@@ -165,6 +165,7 @@ enum proto_parse_status ftp_control_parse(struct ftp_session *, const uint8_t *,
                                           uint64_t);
 void ftp_control_flush(struct ftp_session *, enum ftp_state, uint64_t);
 bool tftp_probe(const uint8_t *, uint32_t, uint8_t);
+bool tftp_server_start(const uint8_t *, uint32_t);
 bool tftp_first(const struct ftp_transfer *, const uint8_t *, uint32_t);
 enum proto_parse_status tftp_claim_data(struct ftp_session *, const uint8_t *, uint32_t, uint64_t,
                                         uint64_t);

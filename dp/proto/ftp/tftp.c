@@ -84,23 +84,41 @@ static bool oack(const struct ftp_transfer *transfer, const uint8_t *bytes, uint
            (*block == 0U || *block <= transfer->block_size);
 }
 
-bool tftp_first(const struct ftp_transfer *transfer, const uint8_t *bytes, uint32_t n)
+bool tftp_server_start(const uint8_t *bytes, uint32_t n)
 {
     if (bytes == NULL || n < 2U || bytes[0] != 0U) {
         return false;
     }
     switch (bytes[1]) {
     case DATA:
-        return transfer->record.direction == FTP_DOWNLOAD && n >= 4U &&
-               n <= TFTP_BLOCK_DEFAULT + 4U && read16(bytes + 2U) == 1U;
+        return n >= 4U && n <= TFTP_BLOCK_DEFAULT + 4U && read16(bytes + 2U) == 1U;
     case ACK:
-        return transfer->record.direction == FTP_UPLOAD && n == 4U && read16(bytes + 2U) == 0U;
+        return n == 4U && read16(bytes + 2U) == 0U;
+    case OACK:
+        return n > 2U && n <= TFTP_REQUEST_MAX;
+    case ERROR:
+        return error_packet(bytes, n);
+    default:
+        return false;
+    }
+}
+
+bool tftp_first(const struct ftp_transfer *transfer, const uint8_t *bytes, uint32_t n)
+{
+    if (!tftp_server_start(bytes, n)) {
+        return false;
+    }
+    switch (bytes[1]) {
+    case DATA:
+        return transfer->record.direction == FTP_DOWNLOAD;
+    case ACK:
+        return transfer->record.direction == FTP_UPLOAD;
     case OACK: {
         uint16_t block = 0U;
         return oack(transfer, bytes, n, &block);
     }
     case ERROR:
-        return error_packet(bytes, n);
+        return true;
     default:
         return false;
     }

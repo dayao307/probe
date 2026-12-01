@@ -256,20 +256,23 @@ enum proto_parse_status ftp_process(struct ftp_session *s, const uint8_t *data, 
     if (len > PROTO_PARSER_MAX_INPUT) {
         return PROTO_PARSE_LIMIT;
     }
+    if (s->kind == TFTP_DATA) {
+        const bool request_port = s->server_port == rte_cpu_to_be_16(69U);
+        const bool new_start =
+            request_port ? tftp_probe(data, len, dir) : dir == 1U && tftp_server_start(data, len);
+        if (new_start && (s->stopped || !ftp_lease_live(s->worker, s->u.data.lease, tsc))) {
+            ftp_file_end(s, FTP_TIMEOUT);
+            s->stopped = true;
+            if (!request_port) {
+                return tftp_claim_data(s, data, len, s->flow->cl0.session_id, tsc);
+            }
+            s->kind = TFTP_REQUEST;
+            s->u.data = (struct ftp_data){0};
+            s->stopped = false;
+        }
+    }
     if (s->stopped) {
-        if (s->kind != TFTP_DATA) {
-            return PROTO_PARSE_REJECT;
-        }
-        if (s->server_port != rte_cpu_to_be_16(69U)) {
-            return dir == 1U ? tftp_claim_data(s, data, len, s->flow->cl0.session_id, tsc)
-                             : PROTO_PARSE_REJECT;
-        }
-        if (!tftp_probe(data, len, dir)) {
-            return PROTO_PARSE_REJECT;
-        }
-        s->kind = TFTP_REQUEST;
-        s->u.data = (struct ftp_data){0};
-        s->stopped = false;
+        return PROTO_PARSE_REJECT;
     }
     switch (s->kind) {
     case FTP_CONTROL:
