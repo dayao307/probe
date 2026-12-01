@@ -53,6 +53,10 @@ struct ftp_slot {
     uint64_t deadline, data_end, control_end;
     struct ftp_route route;
     struct ftp_transfer transfer;
+    void (*file_end)(void *, const struct ftp_file *);
+    void *file_arg;
+    uint64_t file_end_offset;
+    bool file_capped;
     bool claimed, control_done, data_done;
     enum ftp_state control_state;
 } __rte_cache_aligned;

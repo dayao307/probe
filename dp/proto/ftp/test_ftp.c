@@ -118,6 +118,7 @@ static void test_cross_worker_and_limits(void **state)
     assert_int_equal(f.next, 15U);
     ftp_session_free(d, FTP_COMPLETE, 9U);
     assert_int_equal(f.events, 2U);
+    assert_int_equal(f.ends, 0U);
     assert_int_equal(TEXT(s, "226 Done\r\n", 1U, 10U), PROTO_PARSE_OK);
     assert_int_equal(f.events, 3U);
     assert_int_equal(f.last.reply, 226U);
@@ -135,9 +136,8 @@ static void test_cross_worker_and_limits(void **state)
     cleanup(&f);
 }
 
-static void test_failed_transfer_file(void **state)
+static void failed_transfer_file(bool control_first)
 {
-    (void)state;
     struct fixture f = {0};
     setup(&f);
     struct dp_flow root, child;
@@ -151,13 +151,26 @@ static void test_failed_transfer_file(void **state)
     struct ftp_session *d = ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U);
     assert_non_null(d);
     assert_int_equal(TEXT(d, "x", 1U, 4U), PROTO_PARSE_OK);
-    assert_int_equal(TEXT(s, "426 Transfer aborted\r\n", 1U, 5U), PROTO_PARSE_OK);
-    ftp_session_free(d, FTP_COMPLETE, 6U);
+    if (control_first) {
+        assert_int_equal(TEXT(s, "426 Transfer aborted\r\n", 1U, 5U), PROTO_PARSE_OK);
+        ftp_session_free(d, FTP_COMPLETE, 6U);
+    } else {
+        ftp_session_free(d, FTP_COMPLETE, 5U);
+        assert_int_equal(f.ends, 0U);
+        assert_int_equal(TEXT(s, "426 Transfer aborted\r\n", 1U, 6U), PROTO_PARSE_OK);
+    }
     assert_int_equal(f.ends, 1U);
     assert_int_equal(f.end_state, FTP_INCOMPLETE);
     assert_int_equal(f.last.reply, 426U);
     ftp_session_free(s, FTP_COMPLETE, 7U);
     cleanup(&f);
+}
+
+static void test_failed_transfer_file(void **state)
+{
+    (void)state;
+    failed_transfer_file(true);
+    failed_transfer_file(false);
 }
 
 static void test_pipelined_rest(void **state)

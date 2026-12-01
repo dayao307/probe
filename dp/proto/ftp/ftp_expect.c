@@ -87,7 +87,20 @@ static void finish(struct ftp_worker *w, struct ftp_slot *s, uint64_t generation
     struct ftp_record r = s->transfer.record;
     r.state = state;
     r.tsc = RTE_MAX(RTE_MAX(r.tsc, s->control_end), RTE_MAX(tsc, s->data_end));
+    void (*file_end)(void *, const struct ftp_file *) = s->file_end;
+    void *file_arg = s->file_arg;
+    const struct ftp_file end = {
+        .action = FTP_FILE_END,
+        .record = &r,
+        .offset = s->file_end_offset,
+        .state = state == FTP_COMPLETE && (s->file_capped || (r.has_reply && r.reply >= 400U))
+                     ? FTP_INCOMPLETE
+                     : state,
+    };
     put(s, generation, SLOT_FREE);
+    if (file_end != NULL) {
+        file_end(file_arg, &end);
+    }
     ftp_emit(w, &r);
 }
 
@@ -112,6 +125,10 @@ struct ftp_lease ftp_publish(struct ftp_worker *w, const struct ftp_route *route
             s->control_done = route->proto == 17U;
             s->data_done = false;
             s->control_state = FTP_COMPLETE;
+            s->file_end = NULL;
+            s->file_arg = NULL;
+            s->file_end_offset = 0U;
+            s->file_capped = false;
             put(s, next, SLOT_READY);
             return (struct ftp_lease){i, next};
         }
@@ -258,12 +275,15 @@ void ftp_data_done(struct ftp_session *session, enum ftp_state state, uint32_t r
         return;
     }
     struct ftp_record *r = &s->transfer.record;
-    if (file_state == FTP_COMPLETE && s->control_done) {
-        if (s->control_state != FTP_COMPLETE) {
-            file_state = s->control_state;
-        } else if (session->kind == FTP_DATA && r->has_reply && r->reply >= 400U) {
-            file_state = FTP_INCOMPLETE;
-        }
+    if (session->kind == FTP_DATA && file_state == FTP_COMPLETE && d->opened) {
+        const uint64_t offset = d->transfer.offset;
+        const uint64_t written =
+            RTE_MIN(d->transfer.record.file_size, RTE_MIN(w->cfg.file_limit, UINT64_MAX - offset));
+        s->file_end = w->cfg.file;
+        s->file_arg = w->cfg.arg;
+        s->file_end_offset = offset + written;
+        s->file_capped = d->capped;
+        d->opened = false;
     }
     r->file_size = d->transfer.record.file_size;
     r->has_size = true;
