@@ -26,7 +26,7 @@
 | 15 | T31 | 已合并 | 第 1 部分：#26；第 2 部分：#28 | 2 | HTTP/1.x 解析、URL 多重解码与路径归一化、`http.*` 检测缓冲区、文件还原钩子、fuzz 与回归均已合入 |
 | 16 | T32 | 已完成 | #30 | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
 | 17 | T33 | 已合并 | 第 1 部分：#29；第 2 部分：#32 | 2 | TLS 已合入；第 2 部分实现 QUIC v1 Initial 解密、CRYPTO 重组和 SNI/ALPN；生产接线待接口评审 |
-| 18 | T34 | 未开始 | — | 0 | |
+| 18 | T34 | 已合并（第 1 部分） | 第 1 部分：#34 | 1 | SMTP/POP3/IMAP 命令与应答、发件人/收件人/主题/认证用户名、STARTTLS；第 2 部分 MIME 与附件还原钩子未开始 |
 | 19 | T35 | 未开始 | — | 0 | |
 | 20 | T36 | 未开始 | — | 0 | |
 | 21 | T37 | 未开始 | — | 0 | |
@@ -62,6 +62,15 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-01｜T34 第 1 部分交接
+
+- **任务/分片**：T34 第 1 部分（`feature/T34-part1`，基于 `origin/main` `e513d66`；T33 第 2 部分 #32 已合入）。
+- **完成内容**：新增 `dp/proto/smtp`（SMTP 状态机与三协议共用核心）、`dp/proto/pop3`、`dp/proto/imap`，编译为 `probe-dp-mail`。固定会话池（每会话 33152 B）、任意字节切分的行/点结尾/字面量计数组装、每会话 4 事务上限与最旧提前输出、gap 重同步或放弃、结束冲刷；提取发件人/收件人/抄送/主题（RFC 2047）/Message-ID/Date/X-Mailer、认证用户名（USER/LOGIN/SASL PLAIN、LOGIN、CRAM-MD5、XOAUTH2、OAUTHBEARER，不输出口令）与 STARTTLS/STLS 升级；独立 mail/auth 话单 TLV、模块内检测缓冲区适配。补齐 cmocka 单测、6 个自有合成 PCAP 与 21 个样本的期望 JSONL（RTC/pipeline3 逐字段 100%）、`fuzz-mail`、`bench-mail`，并接入 `tools/ci_local.sh`。
+- **未完成事项**：第 2 部分 MIME 多层 multipart、Base64/QP 正文解码、附件还原钩子；T30 注册表、T40/T41 全局 buffer ID 与生产话单装配接线；`auth_proto` 枚举待 schema 增加 `smtp/pop3/imap`。
+- **验证**：见 PR 描述中的 x86_64 与鲲鹏 920 `tools/ci_local.sh` 汇总（两边 0 失败）。
+- **接口变更申请**：[T34-邮件解析器接线](interface-change/T34-邮件解析器接线.md)；未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：本分片合入后继续 **T34 第 2 部分**（`feature/T34-part2`，MIME 解析与附件还原钩子），提示词见 `docs/AI开发提示词.md`「T34 邮件协议」→「续接提示词（第 2 个会话）」。
 
 ### 2026-11-30｜T33 第 2 部分交接
 
