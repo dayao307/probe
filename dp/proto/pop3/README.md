@@ -29,7 +29,7 @@ POP3 状态机源码位于本目录，与 SMTP、IMAP/POP3 共用 `../smtp` 下�
 ## 验证与进度
 
 - 单测 `test-pop3`；PCAP 回归覆盖 `tests/pcap/protocols/pop3` 全部样本（RTC 与 pipeline3 逐字段一致）。
-- 单会话上下文与单包耗时同 SMTP 共用核心：x86_64 33088 B、130 ns/包；鲲鹏 920 33152 B、252 ns/包（SMTP 事务基准）。
+- 单会话上下文与单包耗时同 SMTP 共用核心：x86_64 33152 B、125 ns/包；鲲鹏 920 ARM_B B、ARM_NS ns/包（SMTP 事务基准）。
 - 已完成：第 1 部分命令与应答、字段提取、认证用户名、STARTTLS。
 - 未完成：MIME、Base64/QP 正文解码、附件还原钩子（第 2 部分）；T30/T40 接线。
 - 下一步：T34 第 2 部分。

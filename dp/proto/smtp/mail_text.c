@@ -405,6 +405,15 @@ static void address_list(struct mail_session *s, int idx, enum hdr_id id, const 
     }
 }
 
+void mail_hdr_join(struct mail_session *s, const char *line, uint32_t length)
+{
+    struct mail_hdr *h = &s->hdr;
+    h->partial = false;
+    if (length != 0U && h->id != HDR_NONE) {
+        hdr_append(h, line, length);
+    }
+}
+
 void mail_hdr_finish(struct mail_session *s, int idx)
 {
     struct mail_hdr *h = &s->hdr;

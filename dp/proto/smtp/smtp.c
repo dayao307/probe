@@ -97,7 +97,9 @@ static void client_line(struct mail_session *s, const char *line, uint32_t lengt
             mail_txn_addr(s, idx, false, addr, m);
             s->txn[idx].to_env = true;
         }
-        mail_cmd_push(s, SMTP_RCPT, (int8_t)idx, NULL, 0U, tsc);
+        if (!mail_cmd_repeat(s, SMTP_RCPT, (int8_t)idx)) {
+            mail_cmd_push(s, SMTP_RCPT, (int8_t)idx, NULL, 0U, tsc);
+        }
     } else if (mail_word_eq(verb, vlen, "DATA")) {
         const int idx = ensure_txn(s, tsc);
         s->txn[idx].start_tsc = tsc;
@@ -118,8 +120,9 @@ static void client_line(struct mail_session *s, const char *line, uint32_t lengt
         }
         t->size += size;
         const bool is_last = mail_word_eq(last, llen, "LAST");
-        mail_cmd_push(s, SMTP_BDAT, (int8_t)idx, NULL, 0U, tsc);
-        s->cmd[s->cmd_count - 1U].flag = is_last;
+        if (mail_cmd_push(s, SMTP_BDAT, (int8_t)idx, NULL, 0U, tsc)) {
+            s->cmd[s->cmd_count - 1U].flag = is_last;
+        }
         if (is_last) {
             t->body_done = true;
         }
@@ -184,13 +187,16 @@ static void server_line(struct mail_session *s, const char *line, uint32_t lengt
         }
         break;
     case SMTP_DATA:
-        if (code != 354U && c.txn >= 0 && s->txn[c.txn].active) {
+        if (code != 354U) {
+            /* MAIL 已被拒绝时事务已释放（c.txn 为空），仍需退出内容模式。 */
             struct mail_dir *d = &s->dir[0];
             if (d->mode == MAIL_MODE_DOT && d->txn == c.txn && d->content == 0U && d->len == 0U) {
                 d->mode = MAIL_MODE_CMD;
             }
-            s->worker->stats.rejected++;
-            mail_txn_emit(s, c.txn, MAIL_COMPLETE, line, length, tsc);
+            if (c.txn >= 0 && s->txn[c.txn].active) {
+                s->worker->stats.rejected++;
+                mail_txn_emit(s, c.txn, MAIL_COMPLETE, line, length, tsc);
+            }
         }
         break;
     case SMTP_DOT:

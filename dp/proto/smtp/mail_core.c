@@ -86,7 +86,11 @@ static void session_reset(struct mail_session *s)
     s->lit_kind = 0U;
     s->cur = MAIL_NO_TXN;
     s->cmd_head = s->cmd_count = 0U;
-    s->cmd_next_id = s->fetch_cmd = 0U;
+    s->cmd_next_id = s->cmd_lost = 0U;
+    s->client_lit_wait = false;
+    s->client_lit = 0U;
+    s->lit_tag_len = 0U;
+    s->hdr.partial = false;
     s->auth.active = s->auth.awaiting = false;
     s->hdr.id = 0U;
     s->hdr.len = 0U;
@@ -234,6 +238,13 @@ void mail_txn_addr(struct mail_session *s, int idx, bool cc, const char *data, u
         return;
     }
     uint8_t *count = cc ? &t->cc_count : &t->to_count;
+    const uint16_t *off = cc ? t->cc_off : t->to_off, *len = cc ? t->cc_len : t->to_len;
+    for (unsigned i = 0U; i < *count && i < MAIL_ADDR_MAX; i++) {
+        /* 同一邮件的多段信头（IMAP 多个信头字面量）不重复记录地址。 */
+        if (len[i] == length && memcmp(t->arena + off[i], data, length) == 0) {
+            return;
+        }
+    }
     bool *trunc = cc ? &t->cc_trunc : &t->to_trunc;
     const uint8_t limit = cc ? s->worker->cfg.cc_limit : s->worker->cfg.to_limit;
     uint32_t cap = s->worker->cfg.addr_limit;
@@ -373,7 +384,7 @@ int mail_txn_new(struct mail_session *s, uint64_t tsc)
     t->cmd_id = 0U;
     t->used = 0U;
     t->active = true;
-    t->gap = t->starttls = t->to_env = t->body_done = t->started = false;
+    t->gap = t->starttls = t->to_env = t->body_done = t->started = t->hdr_open = false;
     t->to_count = t->cc_count = 0U;
     t->to_trunc = t->cc_trunc = false;
     for (unsigned f = 0U; f < MAIL_F_COUNT; f++) {
@@ -560,11 +571,13 @@ void mail_auth_sasl(struct mail_session *s, const char *line, uint32_t length)
 bool mail_cmd_push(struct mail_session *s, uint8_t type, int8_t txn, const char *tag,
                    uint32_t tag_len, uint64_t tsc)
 {
-    if (s->cmd_count >= MAIL_CMD_MAX) {
-        /* 队列满：丢弃最旧命令，后续应答配对按未配对计数。 */
-        s->worker->stats.unpaired++;
-        memmove(&s->cmd[0], &s->cmd[1], sizeof(s->cmd[0]) * (MAIL_CMD_MAX - 1U));
-        s->cmd_count--;
+    if (s->cmd_count >= MAIL_CMD_MAX || (tag_len == 0U && s->cmd_lost != 0U)) {
+        /* 队列满：新命令不入队。无 tag 协议按顺序配对，丢失命令（及其后的命令）的应答
+         * 在队列排空后逐条按未配对消费，保证已入队命令的配对不错位。 */
+        if (tag_len == 0U && s->cmd_lost < UINT16_MAX) {
+            s->cmd_lost++;
+        }
+        return false;
     }
     struct mail_cmd *c = &s->cmd[s->cmd_count++];
     c->tsc = tsc;
@@ -575,6 +588,7 @@ bool mail_cmd_push(struct mail_session *s, uint8_t type, int8_t txn, const char 
     c->type = type;
     c->txn = txn;
     c->flag = false;
+    c->repeat = 0U;
     c->tag_len = (uint8_t)(tag_len > MAIL_TAG_MAX ? MAIL_TAG_MAX : tag_len);
     if (c->tag_len != 0U) {
         memcpy(c->tag, tag, c->tag_len);
@@ -594,9 +608,31 @@ static void cmd_remove(struct mail_session *s, unsigned i, struct mail_cmd *out)
 bool mail_cmd_pop(struct mail_session *s, struct mail_cmd *out)
 {
     if (s->cmd_count == 0U) {
+        if (s->cmd_lost != 0U) {
+            s->cmd_lost--;
+        }
         return false;
     }
+    if (s->cmd[0].repeat != 0U) {
+        s->cmd[0].repeat--;
+        *out = s->cmd[0];
+        return true;
+    }
     cmd_remove(s, 0U, out);
+    return true;
+}
+
+/* 与队尾同类型、同事务的无 tag 命令合并计数（SMTP 流水线 RCPT）。 */
+bool mail_cmd_repeat(struct mail_session *s, uint8_t type, int8_t txn)
+{
+    if (s->cmd_count == 0U || s->cmd_lost != 0U) {
+        return false;
+    }
+    struct mail_cmd *c = &s->cmd[s->cmd_count - 1U];
+    if (c->type != type || c->txn != txn || c->tag_len != 0U || c->repeat == UINT8_MAX) {
+        return false;
+    }
+    c->repeat++;
     return true;
 }
 
@@ -612,7 +648,11 @@ bool mail_cmd_take_tag(struct mail_session *s, const char *tag, uint32_t tag_len
     return false;
 }
 
-void mail_cmd_clear(struct mail_session *s) { s->cmd_count = 0U; }
+void mail_cmd_clear(struct mail_session *s)
+{
+    s->cmd_count = 0U;
+    s->cmd_lost = 0U;
+}
 
 static void flush(struct mail_session *s, enum mail_txn_state state, uint64_t tsc)
 {
@@ -664,6 +704,17 @@ void mail_content_begin(struct mail_session *s, uint8_t dir, int idx, enum mail_
         d->content = 0U;
         s->hdr.id = 0U;
         s->hdr.len = 0U;
+        s->hdr.partial = false;
+    } else if (t->hdr_open) {
+        /* BDAT 后续块：继续上一块未结束的信头。 */
+        t->hdr_open = false;
+        d->headers = true;
+    } else if (s->proto == MAIL_IMAP) {
+        /* 同一 FETCH 的后续信头字面量，逐段提取。 */
+        d->headers = true;
+        s->hdr.id = 0U;
+        s->hdr.len = 0U;
+        s->hdr.partial = false;
     }
 }
 
@@ -689,6 +740,10 @@ static void content_line(struct mail_session *s, struct mail_dir *d, const char 
                          uint32_t length)
 {
     if (!d->headers || d->txn < 0) {
+        return;
+    }
+    if (s->hdr.partial) {
+        mail_hdr_join(s, line, length);
         return;
     }
     if (length == 0U) {
@@ -723,11 +778,20 @@ static uint32_t line_end(struct mail_dir *d)
     return n;
 }
 
+/* SMTP BDAT 非末块：内容在下一块继续。 */
+static bool bdat_more(struct mail_session *s, int idx)
+{
+    const struct mail_txn *t = txn_at(s, idx);
+    return s->proto == MAIL_SMTP && t != NULL && !t->body_done;
+}
+
 static void finish_content(struct mail_session *s, uint8_t dir, uint8_t mode, uint64_t tsc)
 {
     struct mail_dir *d = &s->dir[dir];
     const int idx = d->txn;
-    if (d->headers && idx >= 0) {
+    if (mode == MAIL_MODE_COUNT && bdat_more(s, idx)) {
+        s->txn[idx].hdr_open = d->headers;
+    } else if (d->headers && idx >= 0) {
         mail_hdr_finish(s, idx);
     }
     d->headers = false;
@@ -761,6 +825,8 @@ static uint32_t count_input(struct mail_session *s, uint8_t dir, const uint8_t *
     if (d->remaining == 0U) {
         if (d->len != 0U && !d->resync) {
             content_line(s, d, d->line, line_end(d));
+            /* 块边界切开的信头行由下一块首行续接。 */
+            s->hdr.partial = d->headers && bdat_more(s, d->txn);
         }
         d->resync = false;
         finish_content(s, dir, MAIL_MODE_COUNT, tsc);

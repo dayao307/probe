@@ -61,6 +61,9 @@ static uint64_t rfc822_size(const char *line, uint32_t length)
 static uint32_t item_before(const char *line, uint32_t lb, const char **item)
 {
     uint32_t e = lb;
+    if (e > 0U && line[e - 1U] == '~') {
+        e--; /* RFC 3516 literal8 */
+    }
     while (e > 0U && line[e - 1U] == ' ') {
         e--;
     }
@@ -80,14 +83,15 @@ static uint32_t item_before(const char *line, uint32_t lb, const char **item)
     return e - b;
 }
 
-static uint64_t fetch_tsc(const struct mail_session *s, uint64_t fallback)
+/* 无 tag 的 FETCH 应答按顺序属于最早未完成的 FETCH 命令。 */
+static const struct mail_cmd *oldest_fetch(const struct mail_session *s)
 {
     for (unsigned i = 0U; i < s->cmd_count; i++) {
-        if (s->cmd[i].id == s->fetch_cmd) {
-            return s->cmd[i].tsc;
+        if (s->cmd[i].type == IMAP_FETCH) {
+            return &s->cmd[i];
         }
     }
-    return fallback;
+    return NULL;
 }
 
 static void server_literal(struct mail_session *s, const char *line, uint32_t lb, uint64_t n,
@@ -102,11 +106,15 @@ static void server_literal(struct mail_session *s, const char *line, uint32_t lb
     int idx = MAIL_NO_TXN;
     if (s->in_fetch && (full || header)) {
         if (s->cur < 0 || !s->txn[s->cur].active) {
-            s->cur = (int8_t)mail_txn_new(s, fetch_tsc(s, tsc));
-            s->txn[s->cur].cmd_id = s->fetch_cmd;
-            s->txn[s->cur].size = rfc822_size(line, lb);
+            const struct mail_cmd *f = oldest_fetch(s);
+            s->cur = (int8_t)mail_txn_new(s, f != NULL ? f->tsc : tsc);
+            s->txn[s->cur].cmd_id = f != NULL ? f->id : 0U;
         }
         idx = s->cur;
+        const uint64_t size = rfc822_size(line, lb);
+        if (size != 0U) {
+            s->txn[idx].size = size;
+        }
         if (full && s->txn[idx].size == 0U) {
             s->txn[idx].size = n;
         }
@@ -167,6 +175,12 @@ static void server_line(struct mail_session *s, const char *line, uint32_t lengt
     if (s->in_fetch || s->server_cont) {
         /* 字面量之后的同一应答续行。 */
         s->server_cont = false;
+        if (s->in_fetch && s->cur >= 0 && s->txn[s->cur].active) {
+            const uint64_t size = rfc822_size(line, lb == UINT32_MAX ? length : lb);
+            if (size != 0U) {
+                s->txn[s->cur].size = size;
+            }
+        }
         if (lb != UINT32_MAX) {
             server_literal(s, line, lb, n, tsc);
         } else if (s->in_fetch) {
@@ -176,6 +190,11 @@ static void server_line(struct mail_session *s, const char *line, uint32_t lengt
     }
     mail_inspect(s, 1U, MAIL_BUF_RESPONSE, line, length);
     if (length >= 1U && line[0] == '+') {
+        if (s->client_lit_wait) {
+            s->client_lit_wait = false;
+            mail_content_begin(s, 0U, MAIL_NO_TXN, MAIL_MODE_COUNT, s->client_lit);
+            return;
+        }
         s->auth.awaiting = s->auth.active && s->auth.mech != MAIL_SASL_NONE;
         return;
     }
@@ -201,6 +220,11 @@ static void server_line(struct mail_session *s, const char *line, uint32_t lengt
             server_literal(s, line, lb, n, tsc);
         }
         return;
+    }
+    if (s->client_lit_wait && tag_len == s->lit_tag_len && memcmp(tag, s->lit_tag, tag_len) == 0) {
+        /* 服务器拒绝了带同步字面量的命令，客户端不会发送字面量。 */
+        s->client_lit_wait = false;
+        s->lit_kind = LIT_SKIP;
     }
     tagged(s, line, length, tag_len, tsc);
 }
@@ -260,6 +284,8 @@ static void client_line(struct mail_session *s, const char *line, uint32_t lengt
         if (tag_len == 0U || tag_len > MAIL_TAG_MAX) {
             return;
         }
+        memcpy(s->lit_tag, tag, tag_len);
+        s->lit_tag_len = (uint8_t)tag_len;
         s->lit_kind = LIT_SKIP;
         if (login) {
             mail_auth_begin(s, MAIL_SASL_NONE, tsc);
@@ -278,11 +304,16 @@ static void client_line(struct mail_session *s, const char *line, uint32_t lengt
             mail_cmd_push(s, IMAP_STARTTLS, MAIL_NO_TXN, tag, tag_len, tsc);
         } else if (mail_word_eq(cmd, clen, "FETCH")) {
             mail_cmd_push(s, IMAP_FETCH, MAIL_NO_TXN, tag, tag_len, tsc);
-            s->fetch_cmd = s->cmd[s->cmd_count - 1U].id;
         }
     }
     if (lb != UINT32_MAX) {
-        mail_content_begin(s, 0U, MAIL_NO_TXN, MAIL_MODE_COUNT, n);
+        if (line[length - 2U] == '+') {
+            mail_content_begin(s, 0U, MAIL_NO_TXN, MAIL_MODE_COUNT, n);
+        } else {
+            /* 同步字面量：等待服务器 "+" 续行许可后才发送（RFC 3501 7.5）。 */
+            s->client_lit_wait = true;
+            s->client_lit = n;
+        }
     }
 }
 
@@ -318,6 +349,7 @@ static void imap_gap(struct mail_session *s, uint8_t dir)
 {
     if (dir == 0U) {
         s->client_cont = false;
+        s->client_lit_wait = false;
         s->auth.awaiting = false;
     } else {
         s->server_cont = false;

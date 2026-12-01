@@ -37,7 +37,7 @@ struct mail_txn {
     uint32_t seq;
     uint16_t cmd_id; /* IMAP：所属 FETCH 命令编号 */
     uint16_t used;   /* arena 已用字节 */
-    bool active, gap, starttls, to_env, body_done, started;
+    bool active, gap, starttls, to_env, body_done, started, hdr_open;
     uint8_t to_count, cc_count;
     bool to_trunc, cc_trunc;
     uint16_t off[MAIL_F_COUNT], len[MAIL_F_COUNT];
@@ -55,6 +55,7 @@ struct mail_cmd {
     int8_t txn;
     uint8_t tag_len;
     bool flag;
+    uint8_t repeat; /* 合并的同类命令数（不含本条） */
     char tag[MAIL_TAG_MAX];
 };
 
@@ -83,7 +84,7 @@ struct mail_auth {
 struct mail_hdr {
     uint16_t len;
     uint8_t id;
-    bool overflow;
+    bool overflow, partial;
     char buf[MAIL_HDR_MAX];
 };
 
@@ -93,15 +94,17 @@ struct mail_session {
     struct dp_flow *flow;
     struct mail_session *next_free;
     uint8_t proto;
-    bool abandoned, tls, greeted, in_fetch, client_cont, server_cont;
-    uint8_t lit_kind;
+    bool abandoned, tls, greeted, in_fetch, client_cont, server_cont, client_lit_wait;
+    uint8_t lit_kind, lit_tag_len;
     int8_t cur; /* SMTP 当前信封事务 / IMAP 当前 FETCH 事务 */
     uint8_t cmd_head, cmd_count;
-    uint16_t cmd_next_id, fetch_cmd;
+    uint16_t cmd_next_id, cmd_lost;
     uint64_t last_tsc;
+    uint64_t client_lit; /* 等待服务器许可的同步字面量长度 */
     struct mail_auth auth;
     struct mail_hdr hdr;
     struct mail_cmd cmd[MAIL_CMD_MAX];
+    char lit_tag[MAIL_TAG_MAX];
     struct mail_dir dir[2];
     struct mail_txn txn[MAIL_TXN_MAX];
 } __rte_cache_aligned;
@@ -143,6 +146,8 @@ bool mail_cmd_pop(struct mail_session *s, struct mail_cmd *out);
 bool mail_cmd_take_tag(struct mail_session *s, const char *tag, uint32_t tag_len,
                        struct mail_cmd *out);
 void mail_cmd_clear(struct mail_session *s);
+bool mail_cmd_repeat(struct mail_session *s, uint8_t type, int8_t txn);
+void mail_hdr_join(struct mail_session *s, const char *line, uint32_t length);
 void mail_starttls(struct mail_session *s, const char *status, uint32_t length, uint64_t tsc);
 void mail_content_begin(struct mail_session *s, uint8_t dir, int idx, enum mail_mode mode,
                         uint64_t count);

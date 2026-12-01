@@ -239,6 +239,58 @@ static void decode_words(void **state)
     assert_int_equal(mail_base64_decode((const uint8_t *)"Zm9v!", 5U, out, sizeof(out)), 0U);
 }
 
+static void pipelined_reject_and_many_rcpt(void **state)
+{
+    (void)state;
+    char cmd[1024], resp[1024];
+    feed_step(S, 1U, "220 mx\r\n", 0U);
+    feed_step(S, 0U, "MAIL FROM:<a@x.test>\r\nRCPT TO:<b@x.test>\r\nDATA\r\n", 0U);
+    feed_step(S, 1U, "550 no\r\n554 no rcpt\r\n554 no valid recipients\r\n", 0U);
+    /* 流水线 MAIL + 20 RCPT + DATA，超过命令队列容量。 */
+    int n = snprintf(cmd, sizeof(cmd), "MAIL FROM:<c@x.test>\r\n");
+    int r = snprintf(resp, sizeof(resp), "250 ok\r\n");
+    for (int i = 0; i < 20; i++) {
+        n += snprintf(cmd + n, sizeof(cmd) - (size_t)n, "RCPT TO:<r%d@x.test>\r\n", i);
+        r += snprintf(resp + r, sizeof(resp) - (size_t)r, "250 ok\r\n");
+    }
+    (void)snprintf(cmd + n, sizeof(cmd) - (size_t)n, "DATA\r\n");
+    (void)snprintf(resp + r, sizeof(resp) - (size_t)r, "354 go\r\n");
+    feed_step(S, 0U, cmd, 0U);
+    feed_step(S, 1U, resp, 0U);
+    feed_step(S, 0U, "Subject: s2\r\n\r\nbody\r\n.\r\n", 0U);
+    feed_step(S, 1U, "250 queued\r\n", 0U);
+    finish();
+    assert_int_equal(mail_count, 2U);
+    assert_string_equal(mails[1].field[MAIL_F_FROM], "c@x.test");
+    assert_string_equal(mails[1].field[MAIL_F_SUBJECT], "s2");
+    assert_string_equal(mails[1].field[MAIL_F_STATUS], "250 queued");
+    assert_int_equal(mails[1].r.state, MAIL_COMPLETE);
+    assert_int_equal(mails[1].r.to_count, 20U);
+}
+
+static void bdat_header_across_chunks(void **state)
+{
+    (void)state;
+    static const char msg[] =
+        "From: a@x.test\r\nSubject: hello world\r\nTo: t@x.test\r\n\r\nbody\r\n";
+    const size_t cut = strlen("From: a@x.test\r\nSubject: hel");
+    char line[256];
+    feed_step(S, 1U, "220 mx\r\n", 0U);
+    feed_step(S, 0U, "MAIL FROM:<>\r\n", 0U);
+    feed_step(S, 1U, "250 ok\r\n", 0U);
+    (void)snprintf(line, sizeof(line), "BDAT %zu\r\n%.*s", cut, (int)cut, msg);
+    feed_step(S, 0U, line, 0U);
+    feed_step(S, 1U, "250 chunk\r\n", 0U);
+    (void)snprintf(line, sizeof(line), "BDAT %zu LAST\r\n%s", strlen(msg) - cut, msg + cut);
+    feed_step(S, 0U, line, 0U);
+    feed_step(S, 1U, "250 done\r\n", 0U);
+    finish();
+    assert_int_equal(mail_count, 1U);
+    assert_string_equal(mails[0].field[MAIL_F_FROM], "a@x.test");
+    assert_string_equal(mails[0].field[MAIL_F_SUBJECT], "hello world");
+    assert_string_equal(mails[0].to[0], "t@x.test");
+}
+
 int main(void)
 {
     if (mail_test_eal() < 0) {
@@ -255,6 +307,9 @@ int main(void)
         cmocka_unit_test_setup_teardown(truncation_and_pool, truncating_setup, fixture_teardown),
         cmocka_unit_test_setup_teardown(entry_and_probe, fixture_setup, fixture_teardown),
         cmocka_unit_test_setup_teardown(decode_words, fixture_setup, fixture_teardown),
+        cmocka_unit_test_setup_teardown(pipelined_reject_and_many_rcpt, fixture_setup,
+                                        fixture_teardown),
+        cmocka_unit_test_setup_teardown(bdat_header_across_chunks, fixture_setup, fixture_teardown),
     };
     const int failed = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
