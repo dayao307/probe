@@ -64,7 +64,7 @@ struct ftp_config {
 
 struct ftp_stats {
     uint64_t session_full, transaction_full, line_full, expectation_full, expectation_busy,
-        expectation_expired, file_limit, event_drop, gaps;
+        expectation_expired, file_limit, event_drop, gaps, control_retry_full;
 };
 
 struct ftp_expect_table;

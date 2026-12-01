@@ -9,10 +9,15 @@
 
 #define FTP_LINE_MAX 4096U
 #define FTP_EXPECT_WAYS 4U
+#define FTP_CONTROL_RETRIES 64U
 #define TFTP_BLOCK_DEFAULT 512U
 #define TFTP_BLOCK_MAX 65464U
 #define TFTP_REQUEST_MAX 512U
 #define FTP_NO_REPLY UINT32_MAX
+#define SLOT_FREE UINT64_C(0)
+#define SLOT_BUSY UINT64_C(1)
+#define SLOT_READY UINT64_C(2)
+#define SLOT_MASK UINT64_C(3)
 
 enum ftp_verb {
     CMD_OTHER,
@@ -66,12 +71,22 @@ struct ftp_expect_table {
     struct ftp_slot entries[];
 } __rte_cache_aligned;
 
+struct ftp_control_result {
+    struct ftp_lease lease;
+    uint64_t tsc;
+    enum ftp_state state;
+    uint16_t reply;
+    bool tftp_request;
+};
+
 struct ftp_worker {
     struct ftp_config cfg;
     struct ftp_stats stats;
     struct ftp_expect_table *table;
     struct rte_mempool *pool;
     uint32_t next_expire;
+    unsigned retry_head, retry_count;
+    struct ftp_control_result retry[FTP_CONTROL_RETRIES];
 } __rte_cache_aligned;
 
 struct ftp_pending {

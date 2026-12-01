@@ -7,6 +7,8 @@
 
 #include <cmocka.h>
 
+#include "ftp_int.h"
+
 #define TEXT(s, text, dir, tsc) ftp_process(s, (const uint8_t *)(text), sizeof(text) - 1U, dir, tsc)
 
 struct fixture {
@@ -171,6 +173,42 @@ static void test_failed_transfer_file(void **state)
     (void)state;
     failed_transfer_file(true);
     failed_transfer_file(false);
+}
+
+static void test_contended_control_completion(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct dp_flow root, child;
+    struct ftp_session *s = control(f.root, &root);
+    assert_int_equal(TEXT(s, "EPSV\r\nRETR x\r\n", 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "229 (|||40001|)\r\n150 Opening\r\n", 1U, 2U), PROTO_PARSE_OK);
+    struct pkt_meta meta;
+    dp_flow_init(&child, 0U, 2U);
+    ftp_test_key(&meta, 6U, 0U, 40000U, 40001U);
+    meta.timestamp_tsc = 3U;
+    struct ftp_session *d = ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U);
+    assert_non_null(d);
+    assert_int_equal(TEXT(d, "x", 1U, 4U), PROTO_PARSE_OK);
+    const struct ftp_lease lease = d->u.data.lease;
+    struct ftp_slot *slot = &f.table->entries[lease.slot];
+    const uint64_t ready = lease.generation | SLOT_READY;
+    assert_int_equal(atomic_exchange(&slot->state, lease.generation | SLOT_BUSY), ready);
+    assert_int_equal(TEXT(s, "226 Done\r\n", 1U, 5U), PROTO_PARSE_OK);
+    assert_int_equal(ftp_worker_stats(f.root)->expectation_busy, 1U);
+    ftp_expect_tick(f.root, 6U, 4U);
+    assert_int_equal(f.ends, 0U);
+    atomic_store(&slot->state, ready);
+    ftp_session_free(d, FTP_COMPLETE, 7U);
+    assert_int_equal(f.ends, 0U);
+    ftp_session_free(s, FTP_COMPLETE, 8U);
+    ftp_expect_tick(f.root, 9U, 4U);
+    assert_int_equal(f.ends, 1U);
+    assert_int_equal(f.end_state, FTP_COMPLETE);
+    assert_int_equal(f.last.reply, 226U);
+    assert_int_equal(ftp_worker_stats(f.root)->expectation_expired, 0U);
+    cleanup(&f);
 }
 
 static void test_pipelined_rest(void **state)
@@ -467,6 +505,7 @@ int main(void)
         cmocka_unit_test(test_tftp_request),
         cmocka_unit_test(test_cross_worker_and_limits),
         cmocka_unit_test(test_failed_transfer_file),
+        cmocka_unit_test(test_contended_control_completion),
         cmocka_unit_test(test_pipelined_rest),
         cmocka_unit_test(test_flush_login_once),
         cmocka_unit_test(test_flush_and_overflow),

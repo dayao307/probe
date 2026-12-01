@@ -4,10 +4,6 @@
 
 #include <rte_malloc.h>
 
-#define SLOT_FREE UINT64_C(0)
-#define SLOT_BUSY UINT64_C(1)
-#define SLOT_READY UINT64_C(2)
-#define SLOT_MASK UINT64_C(3)
 #define SLOT_RETRIES 8U
 
 bool ftp_peers(const struct pkt_flow_key *key, uint8_t dir, struct ftp_route *route)
@@ -200,6 +196,16 @@ static struct ftp_slot *enter(struct ftp_worker *w, struct ftp_lease lease)
     return NULL;
 }
 
+static bool lease_exists(struct ftp_worker *w, struct ftp_lease lease)
+{
+    if (lease.generation == 0U) {
+        return false;
+    }
+    const uint64_t state =
+        atomic_load_explicit(&w->table->entries[lease.slot].state, memory_order_relaxed);
+    return (state & ~SLOT_MASK) == lease.generation && (state & SLOT_MASK) != SLOT_FREE;
+}
+
 bool ftp_lease_live(struct ftp_worker *w, struct ftp_lease lease, uint64_t tsc)
 {
     if (lease.generation == 0U) {
@@ -207,9 +213,7 @@ bool ftp_lease_live(struct ftp_worker *w, struct ftp_lease lease, uint64_t tsc)
     }
     struct ftp_slot *s = enter(w, lease);
     if (s == NULL) {
-        const uint64_t state =
-            atomic_load_explicit(&w->table->entries[lease.slot].state, memory_order_relaxed);
-        return (state & ~SLOT_MASK) == lease.generation && (state & SLOT_MASK) != SLOT_FREE;
+        return lease_exists(w, lease);
     }
     const bool live = tsc < s->deadline;
     put(s, lease.generation, SLOT_READY);
@@ -233,17 +237,19 @@ void ftp_data_refresh(struct ftp_session *session, uint64_t tsc)
     }
 }
 
-void ftp_control_done(struct ftp_session *session, struct ftp_lease lease, enum ftp_state state,
-                      uint16_t reply, uint64_t tsc)
+static bool control_done(struct ftp_worker *w, const struct ftp_control_result *result)
 {
-    struct ftp_worker *w = session->worker;
+    const struct ftp_lease lease = result->lease;
+    const enum ftp_state state = result->state;
+    const uint16_t reply = result->reply;
+    const uint64_t tsc = result->tsc;
     struct ftp_slot *s = enter(w, lease);
     if (s == NULL) {
-        return;
+        return !lease_exists(w, lease);
     }
-    if (session->kind == TFTP_REQUEST && s->claimed) {
+    if (result->tftp_request && s->claimed) {
         put(s, lease.generation, SLOT_READY);
-        return;
+        return true;
     }
     struct ftp_record *r = &s->transfer.record;
     s->control_done = true;
@@ -259,6 +265,27 @@ void ftp_control_done(struct ftp_session *session, struct ftp_lease lease, enum 
         finish(w, s, lease.generation, outcome, tsc);
     } else {
         put(s, lease.generation, SLOT_READY);
+    }
+    return true;
+}
+
+static void enqueue_control_result(struct ftp_worker *w, struct ftp_control_result result)
+{
+    if (w->retry_count == FTP_CONTROL_RETRIES) {
+        ++w->stats.control_retry_full;
+    } else {
+        w->retry[(w->retry_head + w->retry_count++) % FTP_CONTROL_RETRIES] = result;
+    }
+}
+
+void ftp_control_done(struct ftp_session *session, struct ftp_lease lease, enum ftp_state state,
+                      uint16_t reply, uint64_t tsc)
+{
+    struct ftp_worker *w = session->worker;
+    const struct ftp_control_result result = {lease, tsc, state, reply,
+                                              session->kind == TFTP_REQUEST};
+    if (!control_done(w, &result)) {
+        enqueue_control_result(w, result);
     }
 }
 
@@ -308,6 +335,15 @@ void ftp_expect_tick(struct ftp_worker *w, uint64_t now, uint32_t budget)
 {
     if (w == NULL || w->table == NULL) {
         return;
+    }
+    const unsigned retries = RTE_MIN(budget, w->retry_count);
+    for (unsigned i = 0U; i < retries; ++i) {
+        const struct ftp_control_result result = w->retry[w->retry_head];
+        w->retry_head = (w->retry_head + 1U) % FTP_CONTROL_RETRIES;
+        --w->retry_count;
+        if (!control_done(w, &result)) {
+            enqueue_control_result(w, result);
+        }
     }
     const uint32_t count = w->table->slots;
     const uint32_t limit = budget < count ? budget : count;
