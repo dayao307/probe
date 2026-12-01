@@ -232,13 +232,23 @@ void ftp_control_done(struct ftp_session *session, struct ftp_lease lease, enum 
 void ftp_data_done(struct ftp_session *session, enum ftp_state state, uint32_t reply, uint64_t tsc)
 {
     struct ftp_data *d = &session->u.data;
-    ftp_file_end(session, reply != FTP_NO_REPLY ? FTP_INCOMPLETE : state);
+    enum ftp_state file_state = reply != FTP_NO_REPLY ? FTP_INCOMPLETE : state;
     struct ftp_worker *w = session->worker;
     struct ftp_slot *s = enter(w, d->lease);
     if (s == NULL) {
+        ftp_file_end(session, file_state == FTP_COMPLETE && session->kind == FTP_DATA
+                                  ? FTP_INCOMPLETE
+                                  : file_state);
         return;
     }
     struct ftp_record *r = &s->transfer.record;
+    if (file_state == FTP_COMPLETE && s->control_done) {
+        if (s->control_state != FTP_COMPLETE) {
+            file_state = s->control_state;
+        } else if (session->kind == FTP_DATA && r->has_reply && r->reply >= 400U) {
+            file_state = FTP_INCOMPLETE;
+        }
+    }
     r->file_size = d->transfer.record.file_size;
     r->has_size = true;
     r->state = state;
@@ -255,6 +265,7 @@ void ftp_data_done(struct ftp_session *session, enum ftp_state state, uint32_t r
     } else {
         put(s, d->lease.generation, SLOT_READY);
     }
+    ftp_file_end(session, file_state);
 }
 
 void ftp_expect_tick(struct ftp_worker *w, uint64_t now, uint32_t budget)
