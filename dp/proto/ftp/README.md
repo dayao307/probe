@@ -49,7 +49,7 @@
   5 个新增样本由 `tests/pcap/gen/generate_ftp.py` 合成，来源和许可证见 MANIFEST。
 - `build/native/dp/proto/ftp/bench-ftp`：x86_64 会话上下文 **25664 B**；
   FTP NOOP/200 路径 **49.3 ns/包**，TFTP 512 B DATA 路径 **9.9 ns/包**（x86_64 VM，
-  不含解码、重组及输出回调，非 100G 压测）；鲲鹏原生结果待同 PR 双平台门禁。
+  不含解码、重组及输出回调，非 100G 压测）。
 - `build/fuzz/dp/proto/ftp/fuzz-ftp -max_total_time=3600 -max_len=16384 CORPUS`：
   libFuzzer + ASan/UBSan；控制/数据分别覆盖切分、选项、缺口及检测/文件回调不变量。
   `python3 tests/pcap/gen/generate_ftp.py --fuzz-corpus CORPUS` 可建立项目自有种子。
@@ -66,5 +66,9 @@
 
 - 已完成：FTP 控制与主动/被动数据通道、TFTP 传输、父子关联适配、检测和文件钩子、
   事务事件、cmocka、RTC/pipeline3 PCAP、fuzz harness、微基准。
-- 未完成：接口申请中列出的生产接线；鲲鹏环境原生门禁和 PR 发布由交付流程完成。
+- 验证（`3fd0d3b`）：鲲鹏 79 原生 `tools/ci_local.sh` 通过 29 / 跳过 3 / 失败 0，
+  第三次全量运行的 RTC 调度开销为 2.51%，低于 3% 阈值；前两次运行与交替 A/B 数据见
+  [T35 交接记录](../../../docs/PROGRESS.md)。x86 通过 30 / 跳过 5 / 失败 0。
+  1 小时 fuzz 执行 65,100,986 次，无崩溃、ASan 或 UBSan 报告。
+- 未完成：接口申请中列出的生产接线；PR #36 待评审。
 - 下一步：T35 合入后进入 T36 第 1 部分（`docs/AI开发提示词.md`「T36 SMB2/3」）。
