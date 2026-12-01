@@ -293,7 +293,9 @@ static void client(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
     }
     if (transfer_verb(verb)) {
         ftp_inspect(s, 0U, FTP_BUF_FILENAME, p->text, p->arg.len, p->arg.truncated);
-        publish_transfer(s, p, tsc);
+        if (ctl->count == 1U && ctl->skipped == 0U) {
+            publish_transfer(s, p, tsc);
+        }
     }
 }
 
@@ -322,6 +324,10 @@ static void server(struct ftp_session *s, const uint8_t *text, uint32_t n, uint6
     if (ctl->skipped != 0U) {
         if (code >= 200U) {
             --ctl->skipped;
+            if (ctl->skipped == 0U && ctl->count != 0U &&
+                transfer_verb(ctl->pending[ctl->head].verb)) {
+                publish_transfer(s, &ctl->pending[ctl->head], tsc);
+            }
         }
         return;
     }

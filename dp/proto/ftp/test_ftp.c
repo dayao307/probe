@@ -133,6 +133,32 @@ static void test_cross_worker_and_limits(void **state)
     cleanup(&f);
 }
 
+static void test_pipelined_rest(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct dp_flow root, child;
+    struct ftp_session *s = control(f.root, &root);
+    assert_int_equal(TEXT(s, "EPSV\r\n", 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "229 (|||40001|)\r\n", 1U, 2U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "REST 12\r\nRETR x\r\n", 0U, 3U), PROTO_PARSE_OK);
+    struct pkt_meta meta;
+    dp_flow_init(&child, 0U, 2U);
+    ftp_test_key(&meta, 6U, 0U, 40000U, 40001U);
+    meta.timestamp_tsc = 4U;
+    assert_null(ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U));
+    assert_int_equal(TEXT(s, "350 Continue\r\n", 1U, 5U), PROTO_PARSE_OK);
+    meta.timestamp_tsc = 6U;
+    struct ftp_session *d = ftp_session_init(f.child, &child, FTP_DATA, &meta, NULL, 0U);
+    assert_non_null(d);
+    assert_int_equal(TEXT(d, "x", 1U, 7U), PROTO_PARSE_OK);
+    assert_int_equal(f.next, 13U);
+    ftp_session_free(d, FTP_COMPLETE, 8U);
+    ftp_session_free(s, FTP_COMPLETE, 9U);
+    cleanup(&f);
+}
+
 static void test_flush_and_overflow(void **state)
 {
     (void)state;
@@ -268,6 +294,7 @@ int main(void)
         cmocka_unit_test(test_port),
         cmocka_unit_test(test_tftp_request),
         cmocka_unit_test(test_cross_worker_and_limits),
+        cmocka_unit_test(test_pipelined_rest),
         cmocka_unit_test(test_flush_and_overflow),
         cmocka_unit_test(test_timeout),
         cmocka_unit_test(test_tftp_same_port),
