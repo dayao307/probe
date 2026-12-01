@@ -257,8 +257,14 @@ enum proto_parse_status ftp_process(struct ftp_session *s, const uint8_t *data, 
         return PROTO_PARSE_LIMIT;
     }
     if (s->stopped) {
-        if (s->kind != TFTP_DATA || s->server_port != rte_cpu_to_be_16(69U) ||
-            !tftp_probe(data, len, dir)) {
+        if (s->kind != TFTP_DATA) {
+            return PROTO_PARSE_REJECT;
+        }
+        if (s->server_port != rte_cpu_to_be_16(69U)) {
+            return dir == 1U ? tftp_claim_data(s, data, len, s->flow->cl0.session_id, tsc)
+                             : PROTO_PARSE_REJECT;
+        }
+        if (!tftp_probe(data, len, dir)) {
             return PROTO_PARSE_REJECT;
         }
         s->kind = TFTP_REQUEST;

@@ -363,9 +363,8 @@ static void test_tftp_same_port(void **state)
     cleanup(&f);
 }
 
-static void test_tftp_reused_request_port(void **state)
+static void tftp_reused_request_port(bool reuse_data_port)
 {
-    (void)state;
     struct fixture f = {0};
     setup(&f);
     struct pkt_meta meta;
@@ -381,18 +380,20 @@ static void test_tftp_reused_request_port(void **state)
     assert_int_equal(root.cl2.txn_seq, 1U);
     static const uint8_t block[] = {0, 3, 0, 1, 'A'}, ack[] = {0, 4, 0, 1};
     for (uint16_t i = 0U; i < 2U; ++i) {
-        ftp_test_key(&meta, 17U, 1U, 40000U, (uint16_t)(50000U + i));
+        ftp_test_key(&meta, 17U, 1U, 40000U, (uint16_t)(50000U + (reuse_data_port ? 0U : i)));
+        meta.flow = &child;
         meta.timestamp_tsc = 4U + 4U * i;
-        struct ftp_session *d =
-            ftp_session_init(f.child, &child, TFTP_DATA, &meta, block, sizeof(block));
+        struct ftp_session *d = ftp_attach_packet(f.child, &meta, block, sizeof(block));
         assert_non_null(d);
-        assert_int_equal(ftp_process(d, block, sizeof(block), 1U, meta.timestamp_tsc),
-                         PROTO_PARSE_OK);
         assert_int_equal(ftp_process(d, ack, sizeof(ack), 0U, meta.timestamp_tsc + 1U),
                          PROTO_PARSE_OK);
-        ftp_session_free(d, FTP_COMPLETE, meta.timestamp_tsc + 1U);
+        if (!reuse_data_port || i == 1U) {
+            ftp_session_free(d, FTP_COMPLETE, meta.timestamp_tsc + 1U);
+        }
         assert_int_equal(f.events, i + 1U);
         assert_int_equal(f.last.txn_seq, i + 1U);
+        assert_int_equal(f.begins, i + 1U);
+        assert_int_equal(f.ends, i + 1U);
         if (i == 0U) {
             assert_int_equal(ftp_process(s, req, sizeof(req), 0U, 6U), PROTO_PARSE_OK);
         }
@@ -400,6 +401,13 @@ static void test_tftp_reused_request_port(void **state)
     ftp_session_free(s, FTP_COMPLETE, 10U);
     assert_int_equal(f.events, 2U);
     cleanup(&f);
+}
+
+static void test_tftp_reused_request_port(void **state)
+{
+    (void)state;
+    tftp_reused_request_port(false);
+    tftp_reused_request_port(true);
 }
 
 static void test_port(void **state)

@@ -106,29 +106,40 @@ bool tftp_first(const struct ftp_transfer *transfer, const uint8_t *bytes, uint3
     }
 }
 
+enum proto_parse_status tftp_claim_data(struct ftp_session *s, const uint8_t *bytes, uint32_t n,
+                                        uint64_t id, uint64_t tsc)
+{
+    struct pkt_flow_key key = {.ip_version = s->peers.ip,
+                               .l4_proto = 17U,
+                               .src_port = s->server_port,
+                               .dst_port = s->client_port};
+    if (key.ip_version == 4U) {
+        memcpy(&key.address.ipv4.src, s->peers.server, 4U);
+        memcpy(&key.address.ipv4.dst, s->peers.client, 4U);
+    } else {
+        memcpy(key.address.ipv6.src, s->peers.server, 16U);
+        memcpy(key.address.ipv6.dst, s->peers.client, 16U);
+    }
+    struct ftp_data d = {.next_block = 1U};
+    uint8_t dir = 1U;
+    d.lease = ftp_claim(s->worker, &key, bytes, n, id, tsc, &d.transfer, &dir);
+    if (d.lease.generation == 0U) {
+        return PROTO_PARSE_REJECT;
+    }
+    s->kind = TFTP_DATA;
+    s->u.data = d;
+    s->stopped = false;
+    if (id != 0U && s->worker->cfg.parent != NULL) {
+        s->worker->cfg.parent(s->worker->cfg.arg, s->flow, d.transfer.record.session_id);
+    }
+    return tftp_data(s, bytes, n, dir, tsc);
+}
+
 enum proto_parse_status tftp_request(struct ftp_session *s, const uint8_t *bytes, uint32_t n,
                                      uint8_t dir, uint64_t tsc)
 {
     if (dir == 1U && s->u.data.lease.generation != 0U) {
-        struct pkt_flow_key key = {.ip_version = s->peers.ip,
-                                   .l4_proto = 17U,
-                                   .src_port = s->server_port,
-                                   .dst_port = s->client_port};
-        if (key.ip_version == 4U) {
-            memcpy(&key.address.ipv4.src, s->peers.server, 4U);
-            memcpy(&key.address.ipv4.dst, s->peers.client, 4U);
-        } else {
-            memcpy(key.address.ipv6.src, s->peers.server, 16U);
-            memcpy(key.address.ipv6.dst, s->peers.client, 16U);
-        }
-        struct ftp_data d = {.next_block = 1U};
-        d.lease = ftp_claim(s->worker, &key, bytes, n, 0U, tsc, &d.transfer, &dir);
-        if (d.lease.generation != 0U) {
-            s->kind = TFTP_DATA;
-            s->u.data = d;
-            return tftp_data(s, bytes, n, dir, tsc);
-        }
-        return PROTO_PARSE_REJECT;
+        return tftp_claim_data(s, bytes, n, 0U, tsc);
     }
     const uint8_t *name;
     uint32_t len;
