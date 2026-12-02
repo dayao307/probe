@@ -29,9 +29,9 @@
 | 18 | T34 | 已合并 | 第 1 部分：#34；第 2 部分：#35 | 2 | SMTP/POP3/IMAP 命令/应答、认证、STARTTLS、多层 MIME、Base64/QP 解码与附件还原钩子均已完成；双平台门禁 0 失败 |
 | 19 | T35 | 已合入 | #36 | 1 | FTP/TFTP、预期会话与文件还原钩子已实现；双平台门禁 0 失败，1 小时 fuzz 通过 |
 | 20 | T36 | 已合入 | #37、#38 | 2/2 | SMB2/3 协商/登录/Tree Connect、文件操作跟踪与 FileId + 偏移还原钩子；双平台门禁 0 失败，1 小时 fuzz 通过 |
-| 21 | T37 | 待合入 | #39 | 1/1 | SSH/Telnet/RDP/VNC 解析；双调度 PCAP 逐字段一致，x86 与鲲鹏原生全量门禁均 0 FAIL |
+| 21 | T37 | 已合入 | #39 | 1/1 | SSH/Telnet/RDP/VNC 解析；双调度 PCAP 逐字段一致，x86 与鲲鹏原生全量门禁均 0 FAIL |
 | 22 | T39 | 未开始 | — | 0 | |
-| 23 | T38 | 第 1 部分待验收 | — | 1/2 | MySQL、PostgreSQL、SQL Server（TDS）；x86 门禁 0 失败；下一分片为 TNS/Redis/MongoDB |
+| 23 | T38 | 待评审 | 第 1 部分：#40；第 2 部分：待创建 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
 | 24 | T3A | 未开始 | — | 0 | |
 | 25 | T40 | 未开始 | — | 0 | |
 | 26 | T41 | 未开始 | — | 0 | |
@@ -62,6 +62,17 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-02｜T38 第 2 部分数据库协议交接
+
+- **任务/分片**：T38 第 2 部分（`feature/T38-part2`，基于 `origin/main` `577cfb1`，含已合入的第 1 部分 #40）。
+- **完成内容**：Oracle TNS/TTC、Redis RESP2/RESP3、MongoDB OP_MSG（兼容 OP_QUERY/OP_REPLY）流式解析，接入 `db_registry`、会话池、事务、检测缓冲区和 DB 话单编码。提取服务名/库名、用户名、命令文本、错误码/消息和可见影响行数；Redis AUTH/HELLO 口令、MongoDB 凭据字段与 SASL 载荷、Oracle 认证键值脱敏；TLS、Oracle ANO 只记加密握手元数据。修复 1 小时 fuzz 发现的问题：加密握手前先以 `incomplete` 冲刷待应答事务，保证序号单调。
+- **验证**：13 个项目自有 PCAP、36 条数据库话单，RTC 与 pipeline3 各自 473/473 字段一致（第 2 部分 7 个 PCAP、24 条话单、318 字段）。cmocka 9 项通过；cmocka 与 PCAP 回归命中六协议及公共层 1771/1968 行（gcov，89.99%），TNS/Redis/MongoDB 分别为 95.24%/92.38%/92.22%。x86_64 46720 B/会话，TNS/Redis/MongoDB 微基准 217.58/70.71/174.42 ns/包。提交 `b8ad0a3` 的 TNS/Redis/MongoDB libFuzzer（ASan/UBSan）各运行 3601 秒，执行 71983990/46302169/128342997 次，退出码 0。
+- **x86 全量门禁**：`tools/ci_local.sh`（提交 `b966863`）通过 32 / 跳过 5 / 失败 0，退出码 0；日志 `build/logs/ci-local-20261202-114511.log`。
+- **鲲鹏原生门禁**：`tools/ci_local.sh`（提交 `b8ad0a3`，之后仅文档变更）通过 31 / 跳过 3 / 失败 0；日志 `/home/probe-t38p2/build/logs/ci-local-20261202-193427.log`。首轮唯一失败为与本分片无关的 RTC 调度开销微基准 3.01%（阈值 3.00%），重跑 2.41% 通过。
+- **未完成事项**：TNS TTC 为无公开规范的启发式解析，尚缺真实 Oracle 客户端抓包验证；MongoDB OP_COMPRESSED 不解压；生产 T23/T28/T30/T40/T41 接线及 Redis 全局应用 ID 待接口评审。
+- **接口变更申请**：[T38 数据库解析器接线](interface-change/T38-数据库解析器接线.md)（新增 Redis 应用 ID、错误码 -1 约定及模块内 `enum db_proto`/`db_statement()`/`db_drop()`/`db_handshake()` 变更）；未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：本 PR 合入后，开始 **T3A HTTP/2**；提示词见 `docs/AI开发提示词.md`「T3A HTTP/2」→「提示词（第 1 个会话）」。
 
 ### 2026-12-02｜T38 第 1 部分数据库协议交接
 
