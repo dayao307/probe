@@ -385,7 +385,8 @@ bool smb_file_response(struct smb_session *s, struct smb_dir *d, const uint8_t *
         }
         break;
     case SMB2_READ:
-        if (success && body >= 16U && structure == 17U) {
+        if ((success || r->status == NT_STATUS_BUFFER_OVERFLOW) && body >= 16U &&
+            structure == 17U) {
             const uint32_t off = b[2];
             n = smb_le32(b + 4U);
             if (n <= t->io_len && (n == 0U || range(off, n, SMB2_HDR + 16U, d->command_len))) {

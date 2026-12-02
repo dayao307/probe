@@ -500,6 +500,33 @@ static void test_read_disjoint_fragments(void **state)
     assert_int_equal(fx.restored[offset + n], 0U);
 }
 
+static void test_read_buffer_overflow(void **state)
+{
+    (void)state;
+    uint8_t p[256];
+    open_file(p, 1U, 0x55U);
+    uint8_t *b = file_message(p, SMB2_READ, false, 0U, 2U, 48U, 49U);
+    put32(b + 4U, 4U);
+    b[16] = 0x55U;
+    b[31] = 0xa5U;
+    send_file(p, 0U, sizeof(p));
+    b = file_message(p, SMB2_READ, true, NT_STATUS_BUFFER_OVERFLOW, 2U, 20U, 17U);
+    b[2] = SMB2_HDR + 16U;
+    put32(b + 4U, 4U);
+    put32(b + 8U, 8U);
+    memcpy(b + 16U, "PIPE", 4U);
+    const unsigned buffers = fx.buffers;
+    send_file(p, 1U, sizeof(p));
+    assert_int_equal(fx.buffers, buffers + 1U);
+    assert_memory_equal(fx.restored, "PIPE", 4U);
+
+    smb_session_free(fx.s, SMB_INCOMPLETE, 20U);
+    fx.s = NULL;
+    assert_int_equal(fx.events, 1U);
+    assert_int_equal(fx.last[0].actions, SMB_ACT_CREATE | SMB_ACT_READ);
+    assert_int_equal(fx.last[0].read_bytes, 4U);
+}
+
 static void test_file_io(void **state)
 {
     (void)state;
@@ -588,6 +615,7 @@ int main(void)
         cmocka_unit_test_setup_teardown(test_file_io, setup, teardown),
         cmocka_unit_test_setup_teardown(test_tree_create_compound, setup, teardown),
         cmocka_unit_test_setup_teardown(test_read_disjoint_fragments, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_read_buffer_overflow, setup, teardown),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
