@@ -310,9 +310,11 @@ static void scalar(struct out *o, const struct bson_el *e)
         integer(o, i32(e->val));
         break;
     case 0x11U:
-        puts_(o, "{\"$timestamp\":");
-        integer(o, i64(e->val));
-        puts_(o, "}");
+        puts_(o, "{\"$timestamp\":{\"t\":");
+        integer(o, (int64_t)db_le(e->val + 4U, 4U));
+        puts_(o, ",\"i\":");
+        integer(o, (int64_t)db_le(e->val, 4U));
+        puts_(o, "}}");
         break;
     case 0x12U:
         integer(o, i64(e->val));

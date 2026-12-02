@@ -348,6 +348,9 @@ void db_finish(struct db_session *s)
 void db_handshake(struct db_session *s, bool encrypted)
 {
     if (!s->handshake) {
+        while (s->count != 0U) {
+            pop(s, DB_INCOMPLETE);
+        }
         s->handshake = true;
         s->encrypted = encrypted;
         emit(s, NULL, DB_COMPLETE);

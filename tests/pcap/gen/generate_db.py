@@ -236,7 +236,14 @@ def bson(doc):
     out = b""
     for key, value in doc.items():
         name = key.encode() + b"\x00"
-        if isinstance(value, bool):
+        if isinstance(value, tuple):
+            tag, raw = value
+            out += {"oid": b"\x07", "i64": b"\x12", "date": b"\x09", "ts": b"\x11",
+                    "regex": b"\x0b", "dec": b"\x13", "min": b"\xff", "max": b"\x7f"}[tag] + name
+            out += raw
+        elif value is None:
+            out += b"\x0a" + name
+        elif isinstance(value, bool):
             out += b"\x08" + name + bytes([value])
         elif isinstance(value, float):
             out += b"\x01" + name + struct.pack("<d", value)
@@ -261,6 +268,38 @@ def op_msg(request, response_to, doc, sequence=None):
         data = ident.encode() + b"\x00" + b"".join(bson(d) for d in docs)
         body += b"\x01" + struct.pack("<i", len(data) + 4) + data
     return struct.pack("<iiii", len(body) + 16, request, response_to, 2013) + body
+
+
+def op_query(request, collection, doc):
+    body = struct.pack("<I", 0) + collection.encode() + b"\x00" + struct.pack("<ii", 0, -1) + bson(doc)
+    return struct.pack("<iiii", len(body) + 16, request, 0, 2004) + body
+
+
+def op_reply(request, response_to, doc):
+    body = struct.pack("<IqII", 8, 0, 0, 1) + bson(doc)
+    return struct.pack("<iiii", len(body) + 16, request, response_to, 1) + body
+
+
+def mongodb_legacy():
+    item = {"_id": ("oid", bytes(range(12))), "big": ("i64", struct.pack("<q", -(1 << 40))),
+            "at": ("date", struct.pack("<q", 1700000000000)), "ts": ("ts", struct.pack("<II", 1, 7)),
+            "re": ("regex", b"^a\"b\x00i\x00"), "none": None, "dec": ("dec", bytes(16)),
+            "lo": ("min", b""), "hi": ("max", b""), "f": 1.5, "bin": b"\x01\x02", "s": "\u4e2d\n"}
+    plain = [(0, op_query(1, "admin.$cmd", {"saslStart": 1, "mechanism": "PLAIN",
+                                            "payload": b"\x00carol\x00pw"}), 5),
+             (1, op_reply(201, 1, {"done": True, "ok": 1.0}), 0),
+             (0, op_query(2, "inv.$cmd", {"insert": "items", "documents": [item]}), 17),
+             (1, op_reply(202, 2, {"n": 0, "writeErrors": [{"index": 0, "code": 11000,
+                                                            "errmsg": "E11000 duplicate key"}],
+                                   "ok": 1.0}), 0)]
+    yield "legacy", plain, [
+        txn(2, 3, '{"insert":"items","documents":[{"_id":{"$oid":"000102030405060708090a0b"},'
+            '"big":-1099511627776,"at":{"$date":1700000000000},"ts":{"$timestamp":{"t":7,"i":1}},'
+            '"re":{"$regex":"^a\\"b","$options":"i"},"none":null,"dec":"<opaque>",'
+            '"lo":{"$minKey":1},"hi":{"$maxKey":1},"f":1.5,"bin":{"$binary":2},'
+            '"s":"\u4e2d\\u000a"}]}', "insert", code=11000,
+            msg="E11000 duplicate key", rows=0),
+    ], [("carol", "inv")]
 
 
 def mongodb():
@@ -300,6 +339,7 @@ def mongodb():
         txn(12, None, '{"find":"pending"}', "select"),
     ], [("bob", "shop")] * 6
     yield "tls", [(0, TLS, 0)], [(None, 0, {"db_encrypted": True})], []
+    yield from mongodb_legacy()
 
 
 def write_rows(path, rows):

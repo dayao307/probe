@@ -428,6 +428,19 @@ static void tns_error_ano_encrypted(void **unused)
     assert_int_equal(v.detections, 1U);
     db_registry[DB_TNS].session_free(s, DB_TIMEOUT, 30U);
     assert_int_equal(v.count, 2U);
+    s = open_db(w, DB_TNS, &f, &m);
+    split(s, &m, 0U, connect, sizeof(connect));
+    split(s, &m, 1U, accept, sizeof(accept));
+    split(s, &m, 0U, ano, sizeof(ano));
+    split(s, &m, 0U, query, sizeof(query));
+    split(s, &m, 1U, ano, sizeof(ano));
+    split(s, &m, 0U, sealed, sizeof(sealed));
+    assert_int_equal(v.count, 4U);
+    assert_int_equal(v.states[2], DB_INCOMPLETE);
+    assert_true(v.seq[2] < v.seq[3]);
+    assert_true(v.encrypted);
+    db_registry[DB_TNS].session_free(s, DB_TIMEOUT, 40U);
+    assert_int_equal(v.count, 4U);
     db_worker_destroy(w);
 }
 
