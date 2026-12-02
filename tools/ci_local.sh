@@ -415,6 +415,12 @@ fuzzer_check() {
     local ftp_corpus_dir="build/fuzz/corpus-ftp-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_ftp.py --fuzz-corpus "$ftp_corpus_dir" || return 1
     build/fuzz/dp/proto/ftp/fuzz-ftp -runs=1000 "$ftp_corpus_dir" || fuzz_status=1
+    local remote_corpus_dir="build/fuzz/corpus-remote-ci-$(date +%s)"
+    python3 tests/pcap/gen/generate_remote.py --fuzz-corpus "$remote_corpus_dir" || return 1
+    local proto
+    for proto in ssh telnet rdp vnc; do
+        "build/fuzz/dp/proto/remote/fuzz-$proto" -runs=1000 "$remote_corpus_dir/$proto" || fuzz_status=1
+    done
     local app_ndpi_corpus_dir="build/fuzz/corpus-app-ndpi-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_app.py --fuzz-corpus "$app_ndpi_corpus_dir" || return 1
     build/fuzz/dp/app/fuzz-app-ndpi -runs=1000 "$app_ndpi_corpus_dir" || fuzz_status=1
@@ -469,6 +475,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "邮件协议解析微基准" build/native/dp/proto/smtp/bench-mail
     run_gate "FTP/TFTP 协议解析微基准" build/native/dp/proto/ftp/bench-ftp
     run_gate "SMB2/3 协议解析微基准" build/native/dp/proto/smb/bench-smb
+    run_gate "远程访问协议解析微基准" \
+        build/native/dp/proto/remote/bench-remote tests/pcap/protocols
     run_gate "单输出线程微基准（≥ 5 万条/秒）" \
         build/native/dp/output/bench-output tests/pcap/decode/part1.pcap
     run_gate "单输出线程话单文件写入微基准（≥ 10 万条/秒）" \
