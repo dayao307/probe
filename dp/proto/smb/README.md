@@ -54,8 +54,8 @@
 
 ## 验证与开销
 
-- `meson test -C build/native smb-unit smb-pcap-regression --print-errorlogs`：7 组 cmocka 用例覆盖
-  逐字节切分、多轮登录、异步中间应答、事务表满、gap 重同步、非法帧、加密元数据、超长消息、自引用复合
+- `meson test -C build/native smb-unit smb-pcap-regression --print-errorlogs`：8 组 cmocka 用例覆盖
+  逐字节切分、多轮登录、重新发起登录、异步中间应答、事务表满、gap 重同步、非法帧、加密元数据、超长消息、自引用复合
   链、UTF-16 代理对及截断；PCAP 回归覆盖 `tests/pcap/protocols/smb-cifs` 全部 8 个样本，RTC 与
   pipeline3 使用同一基线逐字段比较（关键字段 100%）。
 - 3 个新增样本（NTLM 登录与复合 Tree Connect、139 端口 NetBIOS 登录失败、SMB3 加密）由
