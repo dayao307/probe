@@ -51,9 +51,9 @@ struct db_session {
     union {
         struct {
             uint32_t caps, server_caps, columns;
-            uint8_t result;
+            uint8_t result, change_db;
             uint16_t database_len;
-            bool pending_db, continuation, server_continuation;
+            bool continuation, server_continuation;
             uint8_t database[DB_NAME_MAX + 1U];
         } my;
         struct {

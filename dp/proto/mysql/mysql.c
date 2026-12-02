@@ -15,6 +15,7 @@
 
 enum mysql_phase { MY_START, MY_LOGIN, MY_AUTH, MY_COMMAND };
 enum mysql_result { MY_FIRST, MY_COLUMNS, MY_COLUMN_END, MY_ROWS };
+enum mysql_change_db { MY_DB_NONE, MY_DB_COMMAND, MY_DB_QUERY };
 
 static unsigned lenenc(const uint8_t *p, uint32_t n, uint64_t *value)
 {
@@ -119,9 +120,74 @@ static bool ok(struct db_session *s, const uint8_t *p, uint32_t n, uint32_t *sta
     return true;
 }
 
+static bool sql_space(uint8_t c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+static bool identifier_byte(uint8_t c)
+{
+    return ((c | 32U) >= 'a' && (c | 32U) <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
+           c == '$' || c >= 0x80U;
+}
+
+static uint16_t use_database(uint8_t *out, uint32_t cap, const uint8_t *p, uint32_t n)
+{
+    uint32_t i = 0U, len = 0U;
+    while (i < n && sql_space(p[i])) {
+        ++i;
+    }
+    if (n - i < 4U || (p[i] | 32U) != 'u' || (p[i + 1U] | 32U) != 's' || (p[i + 2U] | 32U) != 'e' ||
+        (!sql_space(p[i + 3U]) && p[i + 3U] != '`')) {
+        return 0U;
+    }
+    i += 3U;
+    while (i < n && sql_space(p[i])) {
+        ++i;
+    }
+    if (i < n && p[i] == '`') {
+        bool closed = false;
+        ++i;
+        while (i < n) {
+            const uint8_t c = p[i++];
+            if (c == 0U) {
+                return 0U;
+            }
+            if (c == '`') {
+                if (i == n || p[i] != '`') {
+                    closed = true;
+                    break;
+                }
+                ++i;
+            }
+            if (len < cap) {
+                out[len++] = c;
+            }
+        }
+        if (!closed) {
+            return 0U;
+        }
+    } else {
+        while (i < n && identifier_byte(p[i])) {
+            if (len < cap) {
+                out[len++] = p[i];
+            }
+            ++i;
+        }
+    }
+    while (i < n && sql_space(p[i])) {
+        ++i;
+    }
+    if (i < n && p[i] == ';') {
+        ++i;
+        while (i < n && sql_space(p[i])) {
+            ++i;
+        }
+    }
+    return i == n ? (uint16_t)len : 0U;
+}
+
 static bool response(struct db_session *s, const uint8_t *p, uint32_t n, uint32_t total)
 {
-    if (s->count == 0U && s->debt == 0U && !s->wire.my.pending_db) {
+    const uint8_t change_db = s->wire.my.change_db;
+    if (s->count == 0U && s->debt == 0U && change_db == MY_DB_NONE) {
         return true;
     }
     uint32_t status = 0U;
@@ -157,26 +223,25 @@ static bool response(struct db_session *s, const uint8_t *p, uint32_t n, uint32_
         if (!ok(s, p, n, &status)) {
             return false;
         }
-        if (s->wire.my.pending_db) {
+        if (change_db != MY_DB_NONE && (status & MY_MORE) == 0U) {
             db_identity_set(s, false, s->wire.my.database, s->wire.my.database_len, false);
         }
         db_result(s, 0, NULL, 0U, false);
     } else {
         uint64_t columns;
         if (lenenc(p, n, &columns) == 0U || columns == 0U || columns > 65535U ||
-            s->wire.my.pending_db) {
+            change_db != MY_DB_NONE) {
             return false;
         }
         s->wire.my.columns = (uint32_t)columns;
         s->wire.my.result = MY_COLUMNS;
         return true;
     }
-    if (!s->wire.my.pending_db) {
-        if ((status & MY_MORE) == 0U) {
+    if ((status & MY_MORE) == 0U) {
+        if (change_db != MY_DB_COMMAND) {
             db_finish(s);
         }
-    } else {
-        s->wire.my.pending_db = false;
+        s->wire.my.change_db = MY_DB_NONE;
     }
     s->wire.my.result = MY_FIRST;
     return true;
@@ -229,7 +294,7 @@ static bool frame(struct db_session *s, uint8_t dir, const struct db_dir *d)
         s->wire.my.continuation = d->total == MY_MAX;
         return true;
     }
-    if (seq != 0U || s->wire.my.pending_db) {
+    if (seq != 0U || s->wire.my.change_db != MY_DB_NONE) {
         return false;
     }
     s->phase = MY_COMMAND;
@@ -245,9 +310,16 @@ static bool frame(struct db_session *s, uint8_t dir, const struct db_dir *d)
             }
             start += a + b;
         }
+        if (s->count == 0U && s->debt == 0U && n == d->total && n - start <= s->w->cfg.sql_max) {
+            s->wire.my.database_len = use_database(s->wire.my.database, sizeof(s->wire.my.database),
+                                                   p + start, n - start);
+            if (s->wire.my.database_len != 0U) {
+                s->wire.my.change_db = MY_DB_QUERY;
+            }
+        }
         db_statement(s, p + start, n - start, false, d->total > n);
     } else if (p[0] == 0x02U && s->count == 0U && s->debt == 0U) {
-        s->wire.my.pending_db = true;
+        s->wire.my.change_db = MY_DB_COMMAND;
         s->wire.my.database_len = (uint16_t)RTE_MIN(n - 1U, sizeof(s->wire.my.database));
         memcpy(s->wire.my.database, p + 1U, s->wire.my.database_len);
     } else if (p[0] != 0x01U) {
