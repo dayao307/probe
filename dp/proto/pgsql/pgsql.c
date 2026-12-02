@@ -1,7 +1,7 @@
 /* PostgreSQL v3 启动、查询及响应分帧。author : devin_ai */
 #include "../db/db_internal.h"
 
-#define PG_V3 196608U
+#define PG_MAJOR_V3 3U
 #define PG_SSL 80877103U
 #define PG_GSS 80877104U
 #define PG_CANCEL 80877102U
@@ -26,7 +26,7 @@ bool pgsql_probe(const uint8_t *p, uint32_t n, uint8_t dir)
         return false;
     }
     const uint32_t len = db_be(p, 4U), type = db_be(p + 4U, 4U);
-    return (type == PG_V3 && len >= 9U && len <= 10000U) ||
+    return ((type >> 16U) == PG_MAJOR_V3 && len >= 9U && len <= 10000U) ||
            ((type == PG_SSL || type == PG_GSS) && len == 8U);
 }
 
@@ -54,7 +54,7 @@ static bool startup(struct db_session *s, const struct db_dir *d)
         s->stopped = true;
         return true;
     }
-    if (type != PG_V3 || d->total != d->used || d->used < 5U) {
+    if ((type >> 16U) != PG_MAJOR_V3 || d->total != d->used || d->used < 5U) {
         return false;
     }
     const uint8_t *p = d->buf + 4U;

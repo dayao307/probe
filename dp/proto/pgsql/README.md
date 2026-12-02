@@ -2,7 +2,7 @@
 
 ## 设计决策
 
-解析 StartupMessage 的 `user`、`database`；未指定数据库时按 PostgreSQL 默认值使用用户名。忽略认证材料。SSL/GSS 接受或直接 TLS 只输出握手；拒绝协商后继续启动解析。普通查询按 ReadyForQuery 完成；支持一组 Parse/Bind/Execute/Sync 的语句模板，跳过参数值。跟踪空 Sync，避免把它的 ReadyForQuery 错配给下一个普通查询。成功编号为 0；纯数字 SQLSTATE 按十进制，含字母的有效 SQLSTATE 取负的 36 进制值，缺少有效 SQLSTATE 时为 -1。受影响行数取 CommandComplete 标记。共享机制及复现方法见 [数据库公共层](../db/README.md)。
+接受协议主版本 3 的 StartupMessage（含 3.0、3.2），解析 `user`、`database`；未指定数据库时按 PostgreSQL 默认值使用用户名。忽略认证材料。SSL/GSS 接受或直接 TLS 只输出握手；拒绝协商后继续启动解析。普通查询按 ReadyForQuery 完成；支持一组 Parse/Bind/Execute/Sync 的语句模板，跳过参数值。跟踪空 Sync，避免把它的 ReadyForQuery 错配给下一个普通查询。成功编号为 0；纯数字 SQLSTATE 按十进制，含字母的有效 SQLSTATE 取负的 36 进制值，缺少有效 SQLSTATE 时为 -1。受影响行数取 CommandComplete 标记。共享机制及复现方法见 [数据库公共层](../db/README.md)。
 
 ## 已知限制
 

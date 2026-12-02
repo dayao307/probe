@@ -176,6 +176,35 @@ static void tds_gap_unicode(void **unused)
     db_worker_destroy(w);
 }
 
+static void pgsql_minor_version(void **unused)
+{
+    (void)unused;
+    uint8_t startup[] = {0, 0, 0, 16, 0, 3, 0, 2, 'u', 's', 'e', 'r', 0, 'u', 0, 0};
+    static const uint8_t ready[] = {'Z', 0, 0, 0, 5, 'I'};
+    static const uint8_t query[] = {'Q', 0, 0, 0, 13, 'S', 'E', 'L', 'E', 'C', 'T', ' ', '1', 0};
+    struct seen v = {0};
+    struct db_worker *w = worker(&v, DB_SQL_MAX);
+    struct dp_flow f;
+    dp_flow_init(&f, 0U, 1U);
+    struct pkt_meta m = {.key = {.l4_proto = 6U}};
+    const struct db_entry *e = &db_registry[DB_PGSQL];
+    struct db_session *s = e->session_init(w, DB_PGSQL, &f, &m);
+    assert_non_null(s);
+    assert_true(e->probe(startup, sizeof(startup), 0U));
+    startup[5] = 4U;
+    assert_false(e->probe(startup, sizeof(startup), 0U));
+    startup[5] = 3U;
+    split(s, &m, 0U, startup, sizeof(startup));
+    split(s, &m, 1U, ready, sizeof(ready));
+    split(s, &m, 0U, query, sizeof(query));
+    split(s, &m, 1U, ready, sizeof(ready));
+    assert_int_equal(v.count, 1U);
+    assert_int_equal(v.states[0], DB_COMPLETE);
+    assert_string_equal(v.sql, "SELECT 1");
+    e->session_free(s, DB_TIMEOUT, 0U);
+    db_worker_destroy(w);
+}
+
 static void tds_attention(void **unused)
 {
     (void)unused;
@@ -216,9 +245,8 @@ int main(void)
         return 1;
     }
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(mysql_queue),
-        cmocka_unit_test(encrypted),
-        cmocka_unit_test(tds_gap_unicode),
+        cmocka_unit_test(mysql_queue),         cmocka_unit_test(encrypted),
+        cmocka_unit_test(pgsql_minor_version), cmocka_unit_test(tds_gap_unicode),
         cmocka_unit_test(tds_attention),
     };
     const int r = cmocka_run_group_tests(tests, NULL, NULL);
