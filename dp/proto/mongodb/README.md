@@ -4,7 +4,7 @@
 
 按 16 字节消息头流式分帧，支持 OP_MSG（2013，含 kind 0 正文和 kind 1 文档序列）以及兼容旧驱动的 OP_QUERY（2004）/OP_REPLY（1）。请求正文 BSON 以迭代方式（深度 ≤16）渲染为紧凑的 relaxed Extended JSON 作为 `db_sql`；省略顶层 `$db`、`lsid`、`$clusterTime`、`$readPreference`、`apiVersion`、`signature` 等传输元数据，`pwd`、`password`、`payload`、`key`、`digestPassword` 渲染为 `"***"`。首个字段名决定命令和 `db_sql_type`（`find`/`aggregate`/`count`/`distinct`/`getMore` 为 `select`，`insert`、`update`/`findAndModify`、`delete`，`create`/`drop`/`createIndexes`/`dropIndexes`/`dropDatabase`/`renameCollection`/`collMod` 为 `ddl`，其余为 `other`）。
 
-`$db`（OP_QUERY 取集合全名前缀）设置库名。`hello`/`isMaster`、`saslStart`/`saslContinue`、`authenticate` 等握手命令不生成语句；从 SCRAM 的 `n=` 属性、PLAIN 的 authcid 或 `authenticate.user` 提取用户名，服务端 `ok:1` 后生效，SASL 载荷本身不输出。应答按 `responseTo` 与 16 槽请求 ID 队列配对，提取 `ok`、`code`、`errmsg`、首个 `writeErrors` 以及 `n`/`nModified` 影响行数。请求带 `moreToCome` 时无应答，立即完成；应答带 `moreToCome`（exhaust）时保留该请求。TLS 首包只记加密握手。共享机制见 [数据库公共层](../db/README.md)。
+`$db`（OP_QUERY 取集合全名前缀）设置库名。`hello`/`isMaster`、`saslStart`/`saslContinue`、`authenticate` 等握手命令不生成语句；从 SCRAM 的 `n=` 属性、PLAIN 的 authcid 或 `authenticate.user` 提取用户名，服务端 `ok:1` 后生效，SASL 载荷本身不输出。应答按 `responseTo` 与 16 槽请求 ID 队列配对，提取 `ok`、`code`、`errmsg`、首个 `writeErrors` 以及 `n`/`nModified` 影响行数。捕获前缀内未见 `ok` 时，只有 `$err` 或顶层被截断的 `writeErrors` 判为失败。请求带 `moreToCome` 时无应答，立即完成；应答带 `moreToCome`（exhaust）时保留该请求。首个客户端帧形如 TLS 记录且操作码不是 MongoDB（或服务端以 TLS 记录应答）时只记加密握手。共享机制见 [数据库公共层](../db/README.md)。
 
 ## 已知限制
 

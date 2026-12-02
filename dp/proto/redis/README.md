@@ -4,7 +4,7 @@
 
 客户端支持 RESP 数组命令和 inline 命令，逐字节跨段解析；每个命令（含管线中的多条）生成一条语句，参数以空格连接成 `db_sql`，按命令表映射 `db_sql_type`（读命令 `select`，写命令 `update`/`insert`，删除类 `delete`，`FLUSHDB`/`FLUSHALL` 为 `ddl`，其余 `other`）。服务端按 RESP2/RESP3 类型（`+ - : $ * % ~ > | _ , # ( = !`）计算嵌套聚合的剩余元素，不保存应答内容；推送（`>`）与属性（`|`）不消耗请求。
 
-`AUTH` 与 `HELLO ... AUTH` 中的口令不进入 SQL、检测缓冲区或会话状态；认证成功后设置用户名（单参数 `AUTH` 为 `default`）。`SELECT n` 成功后把库名设为 `n`。错误应答（`-`/`!`）的 `db_ret_code` 为 -1，消息取首行；`DEL`/`UNLINK`/`HDEL`/`SADD`/`HSET`/`EXPIRE` 等写命令的整数应答作为影响行数。`SUBSCRIBE`/`PSUBSCRIBE`/`SSUBSCRIBE`、`MONITOR`、`SYNC`/`PSYNC` 成功后应答不再与请求一一对应，记录该命令后停止解析。TLS 首包只记加密握手。共享机制见 [数据库公共层](../db/README.md)。
+`AUTH` 与 `HELLO ... AUTH` 中的口令不进入 SQL、检测缓冲区或会话状态；认证成功后设置用户名（单参数 `AUTH` 为 `default`）。inline 命令的引号不参与命令名匹配，`"AUTH" ...` 同样脱敏；`HELLO` 中 `AUTH` 可位于任意选项位置。`SELECT n` 在请求时即把库名设为 `n`，流水线中后续命令带新库名；服务端拒绝时恢复原库名。请求与应答各自保存长度解析状态，应答插入请求批量参数中间时不破坏帧。错误应答（`-`/`!`）的 `db_ret_code` 为 -1，消息取首行；`DEL`/`UNLINK`/`HDEL`/`SADD`/`HSET`/`EXPIRE` 等写命令的整数应答作为影响行数。`SUBSCRIBE`/`PSUBSCRIBE`/`SSUBSCRIBE`、`MONITOR`、`SYNC`/`PSYNC` 成功后应答不再与请求一一对应，记录该命令后停止解析（RESP3 以 push 帧返回的订阅确认同样完成该命令）。TLS 首包只记加密握手。共享机制见 [数据库公共层](../db/README.md)。
 
 nDPI 6.0 没有 Redis 应用 ID，注册表暂用模块私有 ID `DB_APP_REDIS`（0x3804），见接口变更申请。
 
