@@ -176,7 +176,7 @@ static void encrypted(void **unused)
     (void)unused;
     static const uint8_t my[] = {32, 0, 0, 1, 0, 0x0a, 0, 0};
     static const uint8_t pg[] = {0, 0, 0, 8, 4, 0xd2, 0x16, 0x2f};
-    static const uint8_t tls[] = {22, 3, 3, 0, 2, 0, 0};
+    static const uint8_t tls[] = {22, 3, 3, 0, 0xc8, 1, 0, 0, 0xc4, 3, 3, 0, 0, 0, 0, 0, 0};
     static const uint8_t ps[] = {'S', 22, 3, 3, 0, 2, 0, 0};
     for (enum db_proto proto = DB_MYSQL; proto < DB_COUNT; ++proto) {
         struct seen v = {0};
@@ -342,6 +342,42 @@ static void redis_redact_select_gap(void **unused)
     db_worker_destroy(w);
 }
 
+static void redis_hello_inline_pipeline(void **unused)
+{
+    (void)unused;
+    static const char hello[] = "*7\r\n$5\r\nHELLO\r\n$1\r\n3\r\n$7\r\nSETNAME\r\n$1\r\nx\r\n"
+                                "$4\r\nAUTH\r\n$3\r\nbob\r\n$3\r\npw7\r\n";
+    static const char quoted[] = "\"AUTH\" \"pw9\"\r\n";
+    static const char pipe1[] = "*2\r\n$6\r\nSELECT\r\n$1\r\n5\r\n*2\r\n$3\r\nGET\r\n$5\r\nab";
+    static const char pipe2[] = "cde\r\n";
+    static const char ok[] = "+OK\r\n";
+    static const char bad[] = "-ERR bad\r\n";
+    static const char val[] = "$1\r\nv\r\n";
+    struct seen v = {0};
+    struct db_worker *w = worker(&v, DB_SQL_MAX);
+    struct dp_flow f;
+    struct pkt_meta m = {.key = {.l4_proto = 6U}};
+    struct db_session *s = open_db(w, DB_REDIS, &f, &m);
+    split(s, &m, 0U, (const uint8_t *)hello, sizeof(hello) - 1U);
+    split(s, &m, 1U, (const uint8_t *)ok, sizeof(ok) - 1U);
+    assert_int_equal(v.count, 1U);
+    assert_string_equal(v.sql, "HELLO 3 SETNAME x AUTH bob");
+    split(s, &m, 0U, (const uint8_t *)quoted, sizeof(quoted) - 1U);
+    split(s, &m, 1U, (const uint8_t *)bad, sizeof(bad) - 1U);
+    assert_int_equal(v.count, 2U);
+    assert_null(strstr(v.sql, "pw9"));
+    split(s, &m, 0U, (const uint8_t *)pipe1, sizeof(pipe1) - 1U);
+    split(s, &m, 1U, (const uint8_t *)ok, sizeof(ok) - 1U);
+    split(s, &m, 0U, (const uint8_t *)pipe2, sizeof(pipe2) - 1U);
+    split(s, &m, 1U, (const uint8_t *)val, sizeof(val) - 1U);
+    assert_int_equal(v.count, 4U);
+    assert_string_equal(v.sql, "GET abcde");
+    assert_string_equal(v.name, "5");
+    assert_int_equal(db_worker_stats(w)->bad_frame, 0U);
+    db_registry[DB_REDIS].session_free(s, DB_TIMEOUT, 20U);
+    db_worker_destroy(w);
+}
+
 static void mongodb_redact_truncate(void **unused)
 {
     (void)unused;
@@ -457,6 +493,7 @@ int main(void)
         cmocka_unit_test(tds_gap_unicode),
         cmocka_unit_test(tds_attention),
         cmocka_unit_test(redis_redact_select_gap),
+        cmocka_unit_test(redis_hello_inline_pipeline),
         cmocka_unit_test(mongodb_redact_truncate),
         cmocka_unit_test(tns_error_ano_encrypted),
     };
