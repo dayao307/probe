@@ -12,5 +12,6 @@
 
 - DP-META-01/03：启动身份、SQL、返回状态、影响行数、可配截断；DP-XDR-02/03/05：请求分组配对、事务序号/状态、缺口及关闭冲刷。
 - 已完成：流式解析、T11/T12 模块局部适配、单测、项目自有 PCAP 双调度回归与独立 libFuzzer 入口。
+- 模糊测试：x86_64、Clang 14、ASan/UBSan，测试提交 `ff33943`。日志终态为 `Done 398898628 runs in 3601 second(s)`、`stat::number_of_executed_units: 398898628`；退出码 0，无崩溃、无 ASan/UBSan 报错。
 - 性能：x86_64 44864 B/会话，固定查询和响应 44.53 ns/包。
 - 未完成：生产接线及原样 SQLSTATE 字段待评审。下一步：PR 合入后开始 T38 第 2 部分（TNS、Redis、MongoDB）。

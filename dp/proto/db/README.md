@@ -22,11 +22,13 @@ meson compile -C build/fuzz
 python3 tests/pcap/gen/generate_db.py --fuzz-corpus build/fuzz/db-corpus
 for proto in mysql pgsql tds; do
     ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-      "build/fuzz/dp/proto/db/fuzz-$proto" -max_total_time=3600 "build/fuzz/db-corpus/$proto"
+      "build/fuzz/dp/proto/db/fuzz-$proto" -max_total_time=3600 -print_final_stats=1 "build/fuzz/db-corpus/$proto"
 done
 ```
 
 6 个 PCAP 的 12 条话单在两种调度中各自为 155/155 字段一致。cmocka 和 PCAP 回归合计命中协议与公共解析器代码 794/919 行（gcov，86.40%）。
+
+评审修复提交 `ff33943` 的 MySQL、PostgreSQL 和 TDS 目标各运行 3601 秒，均正常退出，无崩溃及 ASan/UBSan 报错；执行次数见各协议 README。
 
 x86_64 基准（Clang 14，`-O2`）：44864 B/会话；同一连接循环解析固定 SQL 请求及应答（200000 次，不计 TCP 重组、序列化或回调），MySQL 45.36、PostgreSQL 44.53、TDS 37.51 ns/包。
 
