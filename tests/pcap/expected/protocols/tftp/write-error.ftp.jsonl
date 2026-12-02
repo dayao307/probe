@@ -1,0 +1,1 @@
+{"ftp_data_session_id":"0000000000000002","ftp_event":"transfer","ftp_file_name":"denied.bin","ftp_file_size":0,"ftp_mode":"tftp","ftp_reply_code":2,"ftp_transfer_dir":"upload","record_type":"ftp","resp_time_ms":1,"schema_version":"1.0.0","session_id":"0000000000000001","ts":1700000000001000000,"txn_seq":1,"txn_state":"complete"}

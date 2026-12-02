@@ -706,6 +706,56 @@ samples:
   sha256: dc6cd55a1505fb1f13934452c12c32db3617887f6ed14b70452c8870192275dd
   size_bytes: 101
   expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/ftp/active.pcap
+  kind: protocol
+  category: ftp
+  name: T35 FTP active
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T35-ftp/tests/pcap/gen/generate_ftp.py
+  license: 项目自有
+  sha256: 52d7e57be50125a3c40dd5a5b211011b26b95263f7b0c6b9b4d6d423e3d5a7c4
+  size_bytes: 911
+  expected_points: PORT 主动上传、REST 偏移及应答先于数据通道关闭；RTC/pipeline3 话单逐字段一致
+- file: tests/pcap/protocols/ftp/passive.pcap
+  kind: protocol
+  category: ftp
+  name: T35 FTP passive
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T35-ftp/tests/pcap/gen/generate_ftp.py
+  license: 项目自有
+  sha256: 69ea40ee7829174db6a026841e9d8127a9d57a8ec38013ec2c9fbcf07893c9b3
+  size_bytes: 5778
+  expected_points: 分段控制命令、多行应答、登录及 PASV 下载；RTC/pipeline3 话单逐字段一致
+- file: tests/pcap/protocols/ftp/epsv.pcap
+  kind: protocol
+  category: ftp
+  name: T35 FTP epsv
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T35-ftp/tests/pcap/gen/generate_ftp.py
+  license: 项目自有
+  sha256: 0b5d4f3ef11a13ca015106ca685706e3a14d075c4a35798a612d1a77a69a79db
+  size_bytes: 384
+  expected_points: EPSV 扩展被动模式及服务器拒绝；RTC/pipeline3 话单逐字段一致
+- file: tests/pcap/protocols/tftp/read.pcap
+  kind: protocol
+  category: tftp
+  name: T35 TFTP read
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T35-ftp/tests/pcap/gen/generate_ftp.py
+  license: 项目自有
+  sha256: 0ca78f2200712e63788ffe3f276fcc01d0efd7e2628c5d45b01e4cd5a59a6d41
+  size_bytes: 570
+  expected_points: RRQ、服务器新端口、OACK、重复数据块与最终确认；RTC/pipeline3 话单逐字段一致
+- file: tests/pcap/protocols/tftp/write-error.pcap
+  kind: protocol
+  category: tftp
+  name: T35 TFTP write-error
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T35-ftp/tests/pcap/gen/generate_ftp.py
+  license: 项目自有
+  sha256: bfb4c838034791db9343046941dc27fa6ac1ff8b20701c06ee15a7f4ef8f1257
+  size_bytes: 180
+  expected_points: WRQ、服务器新端口及传输失败错误码；RTC/pipeline3 话单逐字段一致
 - file: tests/pcap/protocols/smb-cifs/sample-01.pcap
   kind: protocol
   category: smb-cifs
