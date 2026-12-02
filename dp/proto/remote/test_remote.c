@@ -136,6 +136,25 @@ static void telnet_auth(void **state)
     text_field(1U, REMOTE_USER, "bob", false);
 }
 
+static void telnet_retry_incomplete(void **state)
+{
+    (void)state;
+    start(REMOTE_TELNET);
+    LINE(1U, "Username: ");
+    LINE(0U, "alice\r\n");
+    LINE(1U, "Login incorrect\r\nlogin: ");
+    LINE(0U, "bob\r\n");
+    finish(REMOTE_INCOMPLETE);
+    assert_int_equal(f.emitted, 2U);
+    assert_int_equal(f.records[0].auth, REMOTE_FAILED);
+    assert_int_equal(f.records[0].attempts, 1U);
+    text_field(0U, REMOTE_USER, "alic", true);
+    assert_int_equal(f.records[1].state, REMOTE_INCOMPLETE);
+    assert_int_equal(f.records[1].auth, REMOTE_UNKNOWN);
+    assert_int_equal(f.records[1].attempts, 2U);
+    text_field(1U, REMOTE_USER, "bob", false);
+}
+
 static void rdp_negotiation(void **state)
 {
     (void)state;
@@ -198,7 +217,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(ssh_versions_gap),   cmocka_unit_test(telnet_auth),
         cmocka_unit_test(rdp_negotiation),    cmocka_unit_test(vnc_auth),
-        cmocka_unit_test(reject_and_timeout),
+        cmocka_unit_test(reject_and_timeout), cmocka_unit_test(telnet_retry_incomplete),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

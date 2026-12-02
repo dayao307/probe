@@ -1796,6 +1796,16 @@ samples:
   sha256: ffa84fd04bede9da491fb51c3bb31347f933eec9002cc043c7c7416caebf01df
   size_bytes: 5292
   expected_points: IAC 子协商、用户名退格、失败快照和重试成功最终话单；不输出口令
+- file: tests/pcap/protocols/telnet/t37-retry-incomplete.pcap
+  kind: protocol
+  category: telnet
+  name: T37 Telnet 登录重试未完成
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T37-remote/tests/pcap/gen/generate_remote.py
+  license: 项目自有
+  sha256: 96d54d1b1e23d1a6061d5c802a02b2864b8ff1140bc5ed95bd909459e775b2b9
+  size_bytes: 4256
+  expected_points: 首次尝试输出失败快照；重试提交后未收到结果，最终话单不继承首次失败
 - file: tests/pcap/protocols/rdp/t37-handshake.pcap
   kind: protocol
   category: rdp

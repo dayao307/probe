@@ -56,6 +56,7 @@ static void client(struct remote_session *s, struct remote_dir *d, uint8_t c)
     }
     if (c == '\r' || c == '\n') {
         if (d->used != 0U || d->overflow) {
+            remote_auth_result(s, REMOTE_UNKNOWN);
             remote_text_set(s, REMOTE_USER, 0U, d->bytes, d->used, d->overflow);
             s->expect_user = false;
             s->expect_result = true;

@@ -20,7 +20,8 @@
 ## 验证和复现
 
 - `meson test -C build/native remote-unit remote-pcap-regression --print-errorlogs`：cmocka 和
-  RTC/pipeline3 逐字段回放。每协议五份原有合成单向样本和一份 T37 双向握手样本。
+  RTC/pipeline3 逐字段回放。每协议五份原有合成单向样本和一份 T37 双向握手样本，
+  Telnet 另有一份重试未完成样本。
 - `python3 tests/pcap/gen/generate_remote.py` 可重建自有 PCAP、T10 流期望和独立协议话单期望；
   许可和来源见 `tests/pcap/MANIFEST.yaml`。
 - `build/native/dp/proto/remote/bench-remote tests/pcap/protocols`：预读四份 PCAP 的 TCP

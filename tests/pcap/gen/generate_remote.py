@@ -43,7 +43,7 @@ def ssh():
     return messages, [("complete", len(messages) - 1, f)]
 
 
-def telnet():
+def telnet(retry_success=True):
     messages = [
         (1, b"\xff\xfb\x01\xff\xfa\x18\x00ignore\xff\xf0Expected login: ", 2),
         (0, b"alx\x08ice\r\n", 1),
@@ -56,9 +56,13 @@ def telnet():
         (0, b"synthetic-placeholder\r\n", 0),
         (1, b"Last login: yesterday\r\n", 2),
     ]
+    last = ("complete", dict(remote_user="bob", attempts=2, auth="success"))
+    if not retry_success:
+        messages = messages[:7]
+        last = ("incomplete", dict(remote_user="bob", attempts=2, auth="unknown"))
     return messages, [
         ("complete", 4, dict(remote_user="alice", attempts=1, auth="failed")),
-        ("complete", 4, dict(remote_user="bob", attempts=2, auth="success")),
+        (last[0], 4, last[1]),
     ]
 
 
@@ -106,26 +110,31 @@ def generate():
         }
         for sample in sorted(root.glob("sample-*.pcap")):
             write_rows(out / f"{sample.stem}.remote.jsonl", [record(proto, **old_fields[proto])])
-        messages, expected = globals()[proto]()
-        cap = Capture(port=port)
-        cap.send(0, flags=2)
-        cap.send(1, flags=0x12)
-        ends = []
-        for direction, data, split in messages:
-            cap.send(direction, data, split=split)
-            ends.append(len(cap.frames) - 1)
+        write_capture(proto, port, root, out, "t37-handshake", *globals()[proto]())
         if proto == "telnet":
-            _, data, split = messages[4]
-            marker = len(b"Login incorrect")
-            ends[4] -= (len(data) - 1) // split - (marker - 1) // split
-        last = cap.close()
-        write_pcap(root / "t37-handshake.pcap", cap.frames)
-        write_rows(out / "t37-handshake.pcap.jsonl", cap.generic())
-        write_rows(out / "t37-handshake.remote.jsonl", [
-            record(proto, state, last if i == len(expected) - 1 else ends[response],
-                   resp_time_ms=ends[response], **fields)
-            for i, (state, response, fields) in enumerate(expected)
-        ])
+            write_capture(proto, port, root, out, "t37-retry-incomplete", *telnet(False))
+
+
+def write_capture(proto, port, root, out, name, messages, expected):
+    cap = Capture(port=port)
+    cap.send(0, flags=2)
+    cap.send(1, flags=0x12)
+    ends = []
+    for direction, data, split in messages:
+        cap.send(direction, data, split=split)
+        ends.append(len(cap.frames) - 1)
+    if proto == "telnet":
+        _, data, split = messages[4]
+        marker = len(b"Login incorrect")
+        ends[4] -= (len(data) - 1) // split - (marker - 1) // split
+    last = cap.close()
+    write_pcap(root / f"{name}.pcap", cap.frames)
+    write_rows(out / f"{name}.pcap.jsonl", cap.generic())
+    write_rows(out / f"{name}.remote.jsonl", [
+        record(proto, state, last if i == len(expected) - 1 else ends[response],
+               resp_time_ms=ends[response], **fields)
+        for i, (state, response, fields) in enumerate(expected)
+    ])
 
 
 def corpus(root):
