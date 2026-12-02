@@ -689,9 +689,18 @@ static void reply(struct db_session *s, const uint8_t *p, uint32_t n, uint32_t i
         }
     }
     static const uint8_t write_errors[] = "\x04writeErrors";
-    for (uint32_t i = 0U; !failed && !has_ok && i + sizeof(write_errors) <= doc_n; ++i) {
-        failed = memcmp(doc + i, write_errors, sizeof(write_errors)) == 0;
-        code = failed ? -1 : code;
+    uint32_t at = 4U, start = 4U;
+    struct bson_el top;
+    while (!failed && !has_ok) {
+        start = at;
+        if (!next(doc, doc_n, &at, &top)) {
+            break;
+        }
+    }
+    if (!failed && !has_ok && start + sizeof(write_errors) <= doc_n &&
+        memcmp(doc + start, write_errors, sizeof(write_errors)) == 0) {
+        failed = true;
+        code = -1;
     }
     if ((kind & K_STATEMENT) != 0U) {
         db_result(s, failed ? code : 0, failed ? msg : NULL, failed ? msg_len : 0U, false);
