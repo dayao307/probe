@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成本项目自有 SMB2/3 样本（协商、NTLMSSP 登录、Tree Connect、加密）及期望输出。"""
+"""生成本项目自有 SMB2/3 样本及期望输出。"""
 
 import argparse
 import ipaddress
@@ -186,15 +186,68 @@ def encrypted():
                       host="LAPTOP", version="3.0")]
 
 
+def compound(*commands):
+    result = []
+    for i, cmd in enumerate(commands):
+        if i + 1 != len(commands):
+            cmd += bytes((-len(cmd)) % 8)
+            cmd = cmd[:20] + struct.pack("<I", len(cmd)) + cmd[24:]
+        if i:
+            cmd = cmd[:16] + bytes([cmd[16] | 4]) + cmd[17:]
+        result.append(cmd)
+    return b"".join(result)
+
+
+def file_io():
+    c, sid, tid = Capture(), 0x1234, 5
+    file_id, inherited = bytes(range(16)), b"\xff" * 16
+    name, renamed = utf16("财务.bin"), utf16("归档.bin")
+    data = b"probe" * 1700
+    create, created = bytearray(56), bytearray(88)
+    struct.pack_into("<H", create, 0, 57)
+    struct.pack_into("<IHH", create, 40, 0x1000, 120, len(name))
+    struct.pack_into("<H", created, 0, 89)
+    created[64:80] = file_id
+    write = struct.pack("<HHIQ16sIIHHI", 49, 112, len(data), 4, inherited, 0, 0, 0, 0, 0)
+    read = struct.pack("<HBBIQ16sIIIHH", 49, 0, 0, 4, 0, inherited, 4, 0, 0, 0, 0)
+    related = dict(sid=2**64 - 1, tree=2**32 - 1)
+    c.send(0, nb(compound(hdr(5, 1, sid=sid, tree=tid) + create + name,
+                          hdr(9, 2, **related) + write + data,
+                          hdr(8, 3, **related) + read)), split=997)
+    written = struct.pack("<HHIIHH", 17, 0, len(data) - 1, 0, 0, 0)
+    returned = struct.pack("<HBBIII", 17, 80, 0, 4, 0, 0) + b"SMB!"
+    c.send(1, nb(compound(hdr(5, 1, True, sid=sid, tree=tid) + created,
+                          hdr(9, 2, True, **related) + written,
+                          hdr(8, 3, True, **related) + returned)), split=47)
+    rename = struct.pack("<B7xQI", 0, 0, len(renamed)) + renamed
+    info = struct.pack("<HBBIHHI16s", 33, 1, 10, len(rename), 96, 0, 0, file_id)
+    rename_start = c.send(0, nb(hdr(17, 4, sid=sid, tree=tid) + info + rename))
+    rename_end = c.send(1, nb(hdr(17, 4, True, sid=sid, tree=tid) + struct.pack("<H", 2)))
+    close = struct.pack("<HHI16s", 24, 0, 0, file_id)
+    start = c.send(0, nb(hdr(6, 5, sid=sid, tree=tid) + close))
+    end = c.send(1, nb(hdr(6, 5, True, sid=sid, tree=tid) + struct.pack("<H58x", 60)))
+    c.close()
+    return c, [
+        record(1, rename_end, "rename", rename_start, "0x00000000", file_name="归档.bin",
+               action=["rename"]),
+        record(2, end, "file", start, "0x00000000", file_name="归档.bin",
+               action=["create", "read", "write", "close", "delete", "rename"],
+               read_bytes=4, write_bytes=len(data) - 1),
+        record(3, end, "delete", start, "0x00000000", file_name="归档.bin", action=["delete"]),
+    ]
+
+
 def jsonl(path, rows):
     path.write_text("".join(json.dumps(r, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
                             + "\n" for r in rows), encoding="utf-8")
 
 
 def generate(corpus):
+    samples = (("ntlm-login", ntlm_login), ("netbios-fail", netbios_fail),
+               ("encrypted", encrypted), ("file-io", file_io))
     if corpus is not None:
         corpus.mkdir(parents=True, exist_ok=True)
-        for name, make in (("ntlm", ntlm_login), ("netbios", netbios_fail), ("enc", encrypted)):
+        for name, make in samples:
             c, _ = make()
             seed = b""
             for frame in c.frames:
@@ -203,8 +256,7 @@ def generate(corpus):
                 seed += struct.pack("!BH", direction, len(payload)) + payload
             (corpus / f"smb-{name}").write_bytes(seed)
         return
-    for stem, make in (("ntlm-login", ntlm_login), ("netbios-fail", netbios_fail),
-                       ("encrypted", encrypted)):
+    for stem, make in samples:
         c, rows = make()
         write_pcap(PCAP_ROOT / "protocols" / "smb-cifs" / f"{stem}.pcap", c.frames)
         jsonl(OUT / f"{stem}.pcap.jsonl", c.generic())

@@ -25,6 +25,18 @@ static void inspect(void *arg, struct dp_flow *flow, uint8_t dir, const struct d
     }
 }
 
+static void file(void *arg, const struct smb_file_chunk *c)
+{
+    (void)arg;
+    if (c->name_len > SMB_NAME_MAX || c->offset > UINT64_MAX - c->len ||
+        (c->phase == SMB_FILE_DATA &&
+         (c->data == NULL || c->len == 0U || (!c->has_key && !c->write))) ||
+        ((c->phase == SMB_FILE_BEGIN || c->phase == SMB_FILE_END) && !c->has_key) ||
+        (c->phase == SMB_FILE_WRITE_RESULT && (!c->write || (c->len != 0U && !c->has_key)))) {
+        abort();
+    }
+}
+
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
     (void)argc;
@@ -37,8 +49,10 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     config.sessions = 2U;
     config.user_limit = 7U;
     config.share_limit = 33U;
+    config.file_name_limit = 37U;
     config.emit = record;
     config.inspect = inspect;
+    config.file = file;
     worker = smb_worker_create(&config);
     if (worker == NULL) {
         abort();
@@ -73,6 +87,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t len)
         (void)smb_process(s, data + pos, take, ctl & 1U, 2U + i);
         pos += take;
     }
-    smb_session_free(s, (data[0] & 2U) != 0U ? SMB_TIMEOUT : SMB_COMPLETE, 4096U);
+    smb_session_free(s, len != 0U && (data[0] & 2U) != 0U ? SMB_TIMEOUT : SMB_COMPLETE, 4096U);
     return 0;
 }

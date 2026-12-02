@@ -1,4 +1,4 @@
-/* SMB2/3 第 1 部分 cmocka 单测。author : devin_ai */
+/* SMB2/3 cmocka 单测。author : devin_ai */
 
 #include "smb_test.h"
 
@@ -17,6 +17,10 @@ struct fixture {
     struct dp_flow flow;
     struct smb_record last[8];
     unsigned events, buffers;
+    unsigned begins, ends, results;
+    struct smb_file_chunk end, result;
+    uint8_t restored[SMB_MSG_MAX + 512U], staged[SMB_MSG_MAX + 512U];
+    uint64_t staged_base, staged_mid;
 };
 
 static struct fixture fx;
@@ -34,9 +38,50 @@ static void inspect(void *arg, struct dp_flow *flow, uint8_t dir, const struct d
 {
     struct fixture *f = arg;
     (void)flow;
-    assert_int_equal(dir, 0U);
+    if (b->buffer_id != SMB_BUF_DATA) {
+        assert_int_equal(dir, 0U);
+    }
     assert_true(detect_buf_valid(b));
     ++f->buffers;
+}
+
+static void restore(void *arg, const struct smb_file_chunk *c)
+{
+    struct fixture *f = arg;
+    switch (c->phase) {
+    case SMB_FILE_BEGIN:
+        assert_true(c->has_key);
+        ++f->begins;
+        break;
+    case SMB_FILE_DATA:
+        assert_non_null(c->data);
+        assert_true(c->offset <= sizeof(f->restored) && c->len <= sizeof(f->restored) - c->offset);
+        if (c->write) {
+            if (f->staged_mid != c->message_id) {
+                f->staged_mid = c->message_id;
+                f->staged_base = c->offset;
+            }
+            memcpy(f->staged + c->offset, c->data, c->len);
+        } else {
+            assert_true(c->has_key);
+            memcpy(f->restored + c->offset, c->data, c->len);
+        }
+        break;
+    case SMB_FILE_WRITE_RESULT:
+        assert_int_equal(c->message_id, f->staged_mid);
+        if (c->state == SMB_COMPLETE) {
+            assert_true(c->has_key);
+            assert_int_equal(c->offset, f->staged_base);
+            memcpy(f->restored + c->offset, f->staged + c->offset, c->len);
+        }
+        f->result = *c;
+        ++f->results;
+        break;
+    case SMB_FILE_END:
+        f->end = *c;
+        ++f->ends;
+        break;
+    }
 }
 
 static int setup(void **state)
@@ -47,8 +92,10 @@ static int setup(void **state)
     smb_config_default(&cfg, 1000U);
     cfg.sessions = 2U;
     cfg.user_limit = 4U;
+    cfg.file_name_limit = 8U;
     cfg.emit = save;
     cfg.inspect = inspect;
+    cfg.file = restore;
     cfg.arg = &fx;
     fx.w = smb_worker_create(&cfg);
     assert_non_null(fx.w);
@@ -337,11 +384,115 @@ static void test_utf16_and_probe(void **state)
     static const uint8_t good[] = {0, 0, 0, 64, 0xfe, 'S', 'M', 'B'};
     assert_true(smb_probe(good, sizeof(good), 0U));
     assert_false(smb_probe(good + 1U, sizeof(good) - 1U, 0U));
-    assert_int_equal(smb_parser_registry[0].buffer_count, 4U);
+    assert_int_equal(smb_parser_registry[0].buffer_count, 6U);
     assert_true(proto_parser_valid(smb_parser_registry[0].parser));
     struct smb_record r = {.event = SMB_LOGIN, .state = 9};
     uint8_t buf[256];
     assert_int_equal(smb_record_event(&r, 0U, 0U, buf, sizeof(buf)), 0U);
+}
+
+static uint8_t *file_message(uint8_t *p, uint16_t cmd, bool rsp, uint32_t status, uint64_t mid,
+                             uint32_t body, uint16_t structure)
+{
+    (void)msg(p, cmd, rsp, status, mid, body);
+    put32(p + 40U, 5U);
+    memset(p + 68U, 0, body);
+    put16(p + 68U, structure);
+    return p + 68U;
+}
+
+static void send_file(const uint8_t *p, unsigned dir, size_t split)
+{
+    const size_t n = 4U + ((uint32_t)p[1] << 16U | (uint32_t)p[2] << 8U | p[3]);
+    for (size_t i = 0U; i < n; i += split) {
+        assert_int_equal(smb_process(fx.s, p + i, RTE_MIN(split, n - i), dir, 10U), PROTO_PARSE_OK);
+    }
+}
+
+static void open_file(uint8_t *p, uint64_t mid, uint8_t fid)
+{
+    uint8_t *b = file_message(p, SMB2_CREATE, false, 0U, mid, 74U, 57U);
+    static const uint8_t name[] = {'m', 0,   'a', 0,   'i', 0,   'n', 0,   '.',
+                                   0,   'b', 0,   'i', 0,   'n', 0,   'x', 0};
+    put16(b + 44U, SMB2_HDR + 56U);
+    put16(b + 46U, sizeof(name));
+    memcpy(b + 56U, name, sizeof(name));
+    send_file(p, 0U, 1U);
+    b = file_message(p, SMB2_CREATE, true, 0U, mid, 88U, 89U);
+    b[64] = fid;
+    b[79] = 0xa5U;
+    send_file(p, 1U, 3U);
+}
+
+static void test_file_io(void **state)
+{
+    (void)state;
+    static uint8_t p[SMB_MSG_MAX + 512U];
+    const uint32_t big = SMB_MSG_MAX + 32U;
+    open_file(p, 1U, 0x55U);
+    open_file(p, 2U, 0x66U);
+    assert_int_equal(fx.begins, 2U);
+
+    uint8_t *b = file_message(p, SMB2_WRITE, false, 0U, 3U, 48U + big, 49U);
+    put16(b + 2U, SMB2_HDR + 48U);
+    put32(b + 4U, big);
+    put32(b + 8U, 4U);
+    b[16] = 0x55U;
+    b[31] = 0xa5U;
+    memset(b + 48U, 'W', big);
+    send_file(p, 0U, 853U);
+    assert_int_equal(fx.restored[4], 0U);
+    b = file_message(p, SMB2_WRITE, true, 0U, 3U, 16U, 17U);
+    put32(b + 4U, big - 1U);
+    send_file(p, 1U, 2U);
+    assert_int_equal(fx.result.key.file_id[0], 0x55U);
+    assert_int_equal(fx.result.len, big - 1U);
+    assert_int_equal(fx.restored[big + 2U], 'W');
+    assert_int_equal(fx.restored[big + 3U], 0U);
+
+    b = file_message(p, SMB2_READ, false, 0U, 4U, 48U, 49U);
+    put32(b + 4U, 4U);
+    b[16] = 0x55U;
+    b[31] = 0xa5U;
+    send_file(p, 0U, 2U);
+    b = file_message(p, SMB2_READ, true, 0U, 4U, 20U, 17U);
+    b[2] = SMB2_HDR + 16U;
+    put32(b + 4U, 4U);
+    memcpy(b + 16U, "READ", 4U);
+    send_file(p, 1U, 1U);
+    assert_memory_equal(fx.restored, "READWWWW", 8U);
+
+    b = file_message(p, SMB2_CLOSE, false, 0U, 5U, 24U, 24U);
+    b[8] = 0x55U;
+    b[23] = 0xa5U;
+    send_file(p, 0U, 11U);
+    (void)file_message(p, SMB2_CLOSE, true, 0U, 5U, 60U, 60U);
+    send_file(p, 1U, 9U);
+    assert_int_equal(fx.events, 1U);
+    assert_int_equal(fx.last[0].actions,
+                     SMB_ACT_CREATE | SMB_ACT_READ | SMB_ACT_WRITE | SMB_ACT_CLOSE);
+    assert_int_equal(fx.last[0].read_bytes, 4U);
+    assert_int_equal(fx.last[0].write_bytes, big - 1U);
+    assert_true(fx.last[0].file_name.truncated);
+    assert_memory_equal(fx.last[0].file_name_b, "main.bin", 8U);
+    assert_int_equal(fx.end.key.file_id[0], 0x55U);
+    assert_int_equal(fx.end.state, SMB_COMPLETE);
+
+    b = file_message(p, SMB2_WRITE, false, 0U, 6U, 49U, 49U);
+    put16(b + 2U, SMB2_HDR + 48U);
+    put32(b + 4U, 1U);
+    b[16] = 0x66U;
+    b[31] = 0xa5U;
+    b[48] = 'X';
+    send_file(p, 0U, 17U);
+    smb_gap(fx.s, 20U);
+    assert_int_equal(fx.results, 2U);
+    assert_int_equal(fx.result.state, SMB_GAP);
+    assert_int_equal(fx.result.len, 0U);
+    assert_memory_equal(fx.restored, "READ", 4U);
+    assert_int_equal(fx.ends, 2U);
+    assert_int_equal(fx.end.key.file_id[0], 0x66U);
+    assert_int_equal(fx.end.state, SMB_GAP);
 }
 
 int main(void)
@@ -358,6 +509,7 @@ int main(void)
         cmocka_unit_test_setup_teardown(test_encrypted_metadata, setup, teardown),
         cmocka_unit_test_setup_teardown(test_oversize_and_chain, setup, teardown),
         cmocka_unit_test_setup_teardown(test_utf16_and_probe, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_file_io, setup, teardown),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
