@@ -3,9 +3,11 @@
 
 #define TDS_BATCH 1U
 #define TDS_REPLY 4U
+#define TDS_ATTENTION 6U
 #define TDS_LOGIN 0x10U
 #define TDS_PRELOGIN 0x12U
 #define TDS_COLS 128U
+#define TDS_DONE_ATTN 0x20U
 
 static bool tls(const uint8_t *p)
 {
@@ -299,15 +301,18 @@ static bool response(struct db_session *s, const uint8_t *p, uint32_t n, uint32_
                 return false;
             }
             const uint32_t flags = db_le(p, 2U);
-            if ((flags & 0x10U) != 0U) {
+            const bool ack = (flags & TDS_DONE_ATTN) != 0U;
+            if ((flags & 0x10U) != 0U && (!ack || s->wire.tds.attention)) {
                 db_rows(s, s->wire.tds.modern ? le64(p + 4U) : db_le(p + 4U, 4U));
             }
-            if ((flags & 1U) == 0U && token != 0xffU) {
+            if (ack ? s->wire.tds.attention
+                    : !s->wire.tds.attention && (flags & 1U) == 0U && token != 0xffU) {
                 struct db_txn *t = db_front(s);
                 if (t != NULL && !t->has_code) {
-                    db_result(s, (flags & 0x102U) != 0U ? -1 : 0, NULL, 0U, false);
+                    db_result(s, ack || (flags & 0x102U) != 0U ? -1 : 0, NULL, 0U, false);
                 }
                 db_finish(s);
+                s->wire.tds.attention = false;
             }
             p += len;
             n -= len;
@@ -364,7 +369,11 @@ static bool message(struct db_session *s, uint8_t dir, const struct db_dir *d)
         return login7(s, p, n, d->total);
     }
     if (dir == 0U && type == TDS_BATCH) {
-        return batch(s, p, n, d->total);
+        return !s->wire.tds.attention && batch(s, p, n, d->total);
+    }
+    if (dir == 0U && type == TDS_ATTENTION && d->total == 0U) {
+        s->wire.tds.attention = true;
+        return true;
     }
     return dir == 1U && type == TDS_REPLY && response(s, p, n, d->total);
 }

@@ -176,6 +176,40 @@ static void tds_gap_unicode(void **unused)
     db_worker_destroy(w);
 }
 
+static void tds_attention(void **unused)
+{
+    (void)unused;
+    static const uint8_t batch[] = {1, 1, 0, 10, 0, 0, 1, 0, 'q', 0};
+    static const uint8_t attention[] = {6, 1, 0, 8, 0, 0, 1, 0};
+    static const uint8_t done[] = {4, 1, 0, 17, 0, 0, 1, 0, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0};
+    static const uint8_t ack[] = {4, 1, 0, 17, 0, 0, 1, 0, 0xfd, 0x20, 0, 0, 0, 0, 0, 0, 0};
+    struct seen v = {0};
+    struct db_worker *w = worker(&v, DB_SQL_MAX);
+    struct dp_flow f;
+    dp_flow_init(&f, 0U, 1U);
+    struct pkt_meta m = {.key = {.l4_proto = 6U}};
+    const struct db_entry *e = &db_registry[DB_TDS];
+    struct db_session *s = e->session_init(w, DB_TDS, &f, &m);
+    assert_non_null(s);
+    split(s, &m, 0U, batch, sizeof(batch));
+    split(s, &m, 0U, attention, sizeof(attention));
+    split(s, &m, 1U, done, sizeof(done));
+    assert_int_equal(v.count, 0U);
+    split(s, &m, 1U, ack, sizeof(ack));
+    assert_int_equal(v.count, 1U);
+    assert_int_equal(v.states[0], DB_COMPLETE);
+    assert_int_equal(v.code[0], -1);
+    split(s, &m, 0U, batch, sizeof(batch));
+    split(s, &m, 1U, ack, sizeof(ack));
+    assert_int_equal(v.count, 1U);
+    split(s, &m, 1U, done, sizeof(done));
+    assert_int_equal(v.count, 2U);
+    assert_int_equal(v.code[1], 0);
+    assert_int_equal(db_worker_stats(w)->bad_frame, 0U);
+    e->session_free(s, DB_TIMEOUT, 0U);
+    db_worker_destroy(w);
+}
+
 int main(void)
 {
     if (db_test_eal() < 0) {
@@ -185,6 +219,7 @@ int main(void)
         cmocka_unit_test(mysql_queue),
         cmocka_unit_test(encrypted),
         cmocka_unit_test(tds_gap_unicode),
+        cmocka_unit_test(tds_attention),
     };
     const int r = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

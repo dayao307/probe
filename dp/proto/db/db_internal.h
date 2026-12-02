@@ -69,7 +69,7 @@ struct db_session {
                 uint8_t type;
                 bool eom, active;
             } stream[2];
-            bool modern, client_prelogin;
+            bool modern, client_prelogin, attention;
         } tds;
     } wire;
     struct db_identity identity;

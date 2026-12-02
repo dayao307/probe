@@ -2,7 +2,7 @@
 
 ## 设计决策
 
-支持 PRELOGIN 及明文 LOGIN7，提取 SQL 登录用户和初始数据库，并从 ENVCHANGE 更新连接库名；不读取口令或集成认证数据。TLS（含 PRELOGIN 约定加密、封装 TLS 及直接 TLS）只记握手。SQL Batch 跨 TCP 分段和 TDS 包组装，按 LOGIN7 版本处理 AllHeaders，SQL 从 UTF-16LE 转成 UTF-8。服务端按 TDS token 解读 ERROR、DONE、常见列元数据和行边界，不搜索裸字节猜测结果结束。共享机制及复现方法见 [数据库公共层](../db/README.md)。
+支持 PRELOGIN 及明文 LOGIN7，提取 SQL 登录用户和初始数据库，并从 ENVCHANGE 更新连接库名；不读取口令或集成认证数据。TLS（含 PRELOGIN 约定加密、封装 TLS 及直接 TLS）只记握手。SQL Batch 跨 TCP 分段和 TDS 包组装，按 LOGIN7 版本处理 AllHeaders，SQL 从 UTF-16LE 转成 UTF-8。服务端按 TDS token 解读 ERROR、DONE、常见列元数据和行边界，不搜索裸字节猜测结果结束。客户端 ATTENTION 取消后等待服务端 DONE_ATTN 再完成事务；若没有原生错误码，则记录 -1，随后继续解析下一批。共享机制及复现方法见 [数据库公共层](../db/README.md)。
 
 ## 已知限制
 
