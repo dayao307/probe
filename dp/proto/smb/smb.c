@@ -20,6 +20,7 @@ void smb_config_default(struct smb_config *cfg, uint64_t hz)
         .domain_limit = SMB_USER_MAX,
         .host_limit = SMB_USER_MAX,
         .share_limit = SMB_SHARE_MAX,
+        .file_name_limit = SMB_NAME_MAX,
     };
 }
 
@@ -27,7 +28,8 @@ struct smb_worker *smb_worker_create(const struct smb_config *cfg)
 {
     if (cfg == NULL || cfg->sessions == 0U || cfg->sessions > 65536U || cfg->tsc_hz == 0U ||
         cfg->user_limit > SMB_USER_MAX || cfg->domain_limit > SMB_USER_MAX ||
-        cfg->host_limit > SMB_USER_MAX || cfg->share_limit > SMB_SHARE_MAX) {
+        cfg->host_limit > SMB_USER_MAX || cfg->share_limit > SMB_SHARE_MAX ||
+        cfg->file_name_limit > SMB_NAME_MAX) {
         return NULL;
     }
     struct smb_worker *w = rte_zmalloc("smb-worker", sizeof(*w), RTE_CACHE_LINE_SIZE);
@@ -97,6 +99,9 @@ struct smb_session *smb_session_init(struct smb_worker *w, struct dp_flow *flow,
         s->txn[i].used = false;
     }
     s->id.valid = false;
+    for (unsigned i = 0U; i < SMB_FILE_MAX; ++i) {
+        s->files[i].used = false;
+    }
     s->worker = w;
     s->flow = flow;
     const uint8_t dir = meta->direction;
@@ -124,6 +129,72 @@ static uint32_t resync(struct smb_session *s, struct smb_dir *d, const uint8_t *
 }
 
 static bool valid_type(uint8_t t) { return t == 0x00U || (t >= 0x81U && t <= 0x85U); }
+
+/* 每条复合命令单独保留前缀；大块文件数据不受前缀大小限制。 */
+static uint32_t frame_command(struct smb_session *s, struct smb_dir *d, uint8_t dir,
+                              const uint8_t *p, uint32_t n)
+{
+    if (d->count >= SMB_CHAIN_MAX) {
+        d->need -= n;
+        return n;
+    }
+    uint32_t take;
+    if (d->command_len == 0U) {
+        const uint32_t avail = d->need + d->used;
+        take = RTE_MIN(n, RTE_MIN(avail, SMB2_HDR) - d->used);
+        memcpy(d->buf + d->used, p, take);
+        d->used = (uint16_t)(d->used + take);
+        d->seen = d->used;
+        d->need -= take;
+        if (d->used != RTE_MIN(avail, SMB2_HDR)) {
+            return take;
+        }
+        d->command_len = avail;
+        if (d->used == SMB2_HDR && d->buf[0] == 0xFEU && smb_magic(d->buf)) {
+            const uint32_t next = smb_le32(d->buf + 20U);
+            if (next != 0U) {
+                if (next < SMB2_HDR || (next & 7U) != 0U || next >= avail ||
+                    avail - next < SMB2_HDR) {
+                    s->worker->stats.bad_message++;
+                    d->count = SMB_CHAIN_MAX;
+                    return take;
+                }
+                d->command_len = next;
+            }
+        }
+    } else if (!d->done) {
+        take = RTE_MIN(n, RTE_MIN(d->command_len, SMB_MSG_MAX) - d->used);
+        memcpy(d->buf + d->used, p, take);
+        d->used = (uint16_t)(d->used + take);
+        d->seen += take;
+        d->need -= take;
+    } else {
+        take = RTE_MIN(n, d->command_len - d->seen);
+        if (d->stream.end != 0U) {
+            smb_stream_data(s, &d->stream, dir, p, d->seen, take);
+        }
+        d->seen += take;
+        d->need -= take;
+    }
+    if (!d->done && d->used == RTE_MIN(d->command_len, SMB_MSG_MAX)) {
+        d->done = true;
+        if (d->command_len > SMB_MSG_MAX) {
+            s->worker->stats.msg_oversize++;
+        }
+        smb_command(s, d, d->buf, d->start);
+        if (d->stream.end != 0U) {
+            smb_stream_data(s, &d->stream, dir, d->buf, 0U, d->used);
+        }
+    }
+    if (d->seen == d->command_len) {
+        ++d->count;
+        d->command_len = 0U;
+        d->used = 0U;
+        d->done = false;
+        d->stream.end = 0U;
+    }
+    return take;
+}
 
 static void frame(struct smb_session *s, uint8_t dir, const uint8_t *p, uint32_t len, uint64_t tsc)
 {
@@ -154,24 +225,30 @@ static void frame(struct smb_session *s, uint8_t dir, const uint8_t *p, uint32_t
             d->need = d->total;
             d->used = 0U;
             d->done = false;
+            d->command_len = 0U;
+            d->count = 0U;
+            d->stream.end = 0U;
+            if (d->type == 0U && d->total >= SMB2_HDR && d->total <= SMB_MSG_MAX &&
+                d->total <= len - pos && p[pos] == 0xfeU && smb_le32(p + pos + 20U) == 0U) {
+                d->used = (uint16_t)d->total;
+                d->command_len = d->total;
+                smb_command(s, d, p + pos, d->start);
+                if (d->stream.end != 0U) {
+                    smb_stream_data(s, &d->stream, dir, p + pos, 0U, d->total);
+                    d->stream.end = 0U;
+                }
+                pos += d->total;
+                d->need = 0U;
+            }
             continue;
         }
         const uint32_t n = RTE_MIN(d->need, len - pos);
-        if (d->type == 0x00U && !d->done) {
-            const uint32_t room = SMB_MSG_MAX - d->used;
-            const uint32_t copy = RTE_MIN(n, room);
-            memcpy(d->buf + d->used, p + pos, copy);
-            d->used = (uint16_t)(d->used + copy);
-            if (d->used == RTE_MIN(d->total, SMB_MSG_MAX)) {
-                d->done = true;
-                if (d->total > SMB_MSG_MAX) {
-                    s->worker->stats.msg_oversize++;
-                }
-                smb_message(s, dir, d->buf, d->used, d->start);
-            }
+        if (d->type == 0x00U) {
+            pos += frame_command(s, d, dir, p + pos, n);
+        } else {
+            d->need -= n;
+            pos += n;
         }
-        d->need -= n;
-        pos += n;
     }
 }
 
@@ -266,7 +343,8 @@ static void reset(struct proto_parse_ctx *ctx)
 
 static const struct proto_parser smb_parser = {
     .name = "smb", .app_proto_id = SMB_APP_ID, .parse = parse, .reset = reset};
-static const uint16_t smb_buffers[] = {SMB_BUF_USER, SMB_BUF_DOMAIN, SMB_BUF_HOST, SMB_BUF_SHARE};
+static const uint16_t smb_buffers[] = {SMB_BUF_USER,  SMB_BUF_DOMAIN,   SMB_BUF_HOST,
+                                       SMB_BUF_SHARE, SMB_BUF_FILENAME, SMB_BUF_DATA};
 
 const struct smb_parser_entry smb_parser_registry[1] = {
     {&smb_parser, smb_probe, smb_session_init, smb_gap, smb_session_free, smb_buffers,

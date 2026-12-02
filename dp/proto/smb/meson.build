@@ -1,5 +1,5 @@
 smb_includes = include_directories('.', '../../include')
-smb_sources = files('smb.c', 'smb_cmd.c', 'smb_event.c')
+smb_sources = files('smb.c', 'smb_cmd.c', 'smb_event.c', 'smb_file.c')
 smb_lib = static_library('probe-dp-smb', smb_sources,
   include_directories: smb_includes, dependencies: dpdk_dep, install: false)
 smb_dep = declare_dependency(include_directories: smb_includes,

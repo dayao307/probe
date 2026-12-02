@@ -57,16 +57,18 @@ size_t smb_record_event(const struct smb_record *r, uint64_t ts_ns, uint16_t lco
                         size_t cap)
 {
     static const char *const states[] = {"complete", "incomplete", "gap", "timeout"};
-    static const char *const events[] = {"login", "tree_connect"};
+    static const char *const events[] = {"login", "tree_connect", "file", "delete", "rename"};
+    static const char *const actions[] = {"create", "read", "write", "close", "delete", "rename"};
     if (r == NULL || output == NULL || cap < DP_EVENT_HEADER_SIZE ||
         (unsigned)r->state >= RTE_DIM(states) || (unsigned)r->event >= RTE_DIM(events) ||
         r->user.len > sizeof(r->user_b) || r->domain.len > sizeof(r->domain_b) ||
-        r->host.len > sizeof(r->host_b) || r->share.len > sizeof(r->share_b)) {
+        r->host.len > sizeof(r->host_b) || r->share.len > sizeof(r->share_b) ||
+        r->file_name.len > sizeof(r->file_name_b)) {
         return 0U;
     }
-    struct dp_event_tlv tlvs[20];
+    struct dp_event_tlv tlvs[24];
     size_t count = 0U;
-    uint8_t seq[4], resp[8], ts[8];
+    uint8_t seq[4], resp[8], ts[8], rd[8], wr[8], op[RTE_DIM(actions) * 8U];
     char status[11];
     const uint8_t truncated = 1U, encrypted = r->encrypted ? 1U : 0U;
     TEXT(RECORD_TYPE, "smb");
@@ -82,6 +84,23 @@ size_t smb_record_event(const struct smb_record *r, uint64_t ts_ns, uint16_t lco
     STR(SMB_DOMAIN, r->domain, r->domain_b);
     STR(SMB_HOST, r->host, r->host_b);
     STR(SMB_SHARE, r->share, r->share_b);
+    STR(SMB_FILE_NAME, r->file_name, r->file_name_b);
+    if (r->actions != 0U) {
+        uint16_t used = 0U;
+        for (unsigned i = 0U; i < RTE_DIM(actions); ++i) {
+            if ((r->actions & (1U << i)) != 0U) {
+                const uint16_t n = (uint16_t)strlen(actions[i]);
+                le(op + used, n, 2U);
+                memcpy(op + used + 2U, actions[i], n);
+                used = (uint16_t)(used + n + 2U);
+            }
+        }
+        FIELD(SMB_ACTION, op, used);
+        if (r->event == SMB_FILE) {
+            VALUE(SMB_READ_BYTES, rd, r->read_bytes);
+            VALUE(SMB_WRITE_BYTES, wr, r->write_bytes);
+        }
+    }
     if (r->has_status) {
         static const char hex[] = "0123456789ABCDEF";
         status[0] = '0';

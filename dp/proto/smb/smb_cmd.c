@@ -84,16 +84,34 @@ struct smb_text smb_utf16(uint8_t *out, uint16_t cap, const uint8_t *in, uint32_
     return t;
 }
 
-static void inspect(struct smb_session *s, uint16_t id, const uint8_t *p, struct smb_text t)
+void smb_inspect(struct smb_session *s, uint16_t id, uint8_t dir, const uint8_t *p, uint32_t len,
+                 bool truncated)
 {
     struct detect_buf b;
-    if (t.len != 0U && s->worker->cfg.inspect != NULL &&
-        detect_buf_init(&b, id, p, t.len, t.truncated ? DETECT_BUF_F_TRUNCATED : 0U)) {
-        s->worker->cfg.inspect(s->worker->cfg.arg, s->flow, 0U, &b);
+    if (len != 0U && s->worker->cfg.inspect != NULL &&
+        detect_buf_init(&b, id, p, len, truncated ? DETECT_BUF_F_TRUNCATED : 0U)) {
+        s->worker->cfg.inspect(s->worker->cfg.arg, s->flow, dir, &b);
     }
 }
 
-static void emit(struct smb_session *s, struct smb_record *r, enum smb_state state, uint64_t tsc)
+static void inspect(struct smb_session *s, uint16_t id, const uint8_t *p, struct smb_text t)
+{
+    smb_inspect(s, id, 0U, p, t.len, t.truncated);
+}
+
+void smb_record_reset(struct smb_record *r)
+{
+    r->smb_session_id = 0U;
+    r->status = 0U;
+    r->has_status = false;
+    r->encrypted = false;
+    r->dialect = 0U;
+    r->actions = 0U;
+    r->read_bytes = r->write_bytes = r->resp_ms = 0U;
+    r->user = r->domain = r->host = r->share = r->file_name = (struct smb_text){0};
+}
+
+void smb_emit(struct smb_session *s, struct smb_record *r, enum smb_state state, uint64_t tsc)
 {
     struct smb_worker *w = s->worker;
     r->state = state;
@@ -122,7 +140,8 @@ static struct smb_txn *txn_alloc(struct smb_session *s, uint64_t tsc)
         }
     }
     s->worker->stats.txn_full++;
-    emit(s, &oldest->rec, SMB_INCOMPLETE, tsc);
+    smb_file_cancel(s, oldest, SMB_INCOMPLETE);
+    smb_emit(s, &oldest->rec, SMB_INCOMPLETE, tsc);
     oldest->used = false;
     return oldest;
 }
@@ -137,8 +156,8 @@ static struct smb_txn *txn_find(struct smb_session *s, uint64_t mid)
     return NULL;
 }
 
-static struct smb_txn *txn_open(struct smb_session *s, uint16_t cmd, uint64_t mid, uint64_t sid,
-                                uint64_t start)
+struct smb_txn *smb_txn_open(struct smb_session *s, uint16_t cmd, uint64_t mid, uint64_t sid,
+                             uint64_t start)
 {
     struct smb_txn *t = NULL;
     if (cmd == SMB2_SESSION_SETUP) {
@@ -153,9 +172,10 @@ static struct smb_txn *txn_open(struct smb_session *s, uint16_t cmd, uint64_t mi
     }
     if (t == NULL) {
         t = txn_alloc(s, start);
-        memset(&t->rec, 0, offsetof(struct smb_record, user_b));
+        smb_record_reset(&t->rec);
         t->rec.event = cmd == SMB2_SESSION_SETUP ? SMB_LOGIN : SMB_TREE_CONNECT;
         t->command = cmd;
+        t->staged = false;
         t->used = true;
     }
     t->message_id = mid;
@@ -203,28 +223,30 @@ static void ntlmssp(struct smb_session *s, struct smb_record *r, const uint8_t *
     }
 }
 
-static void request(struct smb_session *s, const uint8_t *h, const uint8_t *msg, uint32_t len,
-                    uint64_t start)
+static void request(struct smb_session *s, struct smb_dir *d, const uint8_t *h, uint64_t start)
 {
+    const uint32_t len = d->used;
     const uint16_t cmd = smb_le16(h + 12U);
     const uint64_t mid = smb_le64(h + 24U);
-    const uint64_t sid = smb_le64(h + 40U);
+    const uint64_t sid = d->chain.sid;
     const uint8_t *b = h + SMB2_HDR;
     const uint32_t blen = len - SMB2_HDR;
     const struct smb_config *cfg = &s->worker->cfg;
     if (cmd == SMB2_SESSION_SETUP && blen >= 24U) {
-        struct smb_txn *t = txn_open(s, cmd, mid, sid, start);
+        struct smb_txn *t = smb_txn_open(s, cmd, mid, sid, start);
         const uint32_t off = smb_le16(b + 12U), n = smb_le16(b + 14U);
         if (off >= SMB2_HDR && off <= len && n <= len - off) {
-            ntlmssp(s, &t->rec, msg + off, n);
+            ntlmssp(s, &t->rec, h + off, n);
         }
     } else if (cmd == SMB2_TREE_CONNECT && blen >= 8U) {
-        struct smb_txn *t = txn_open(s, cmd, mid, sid, start);
+        struct smb_txn *t = smb_txn_open(s, cmd, mid, sid, start);
         const uint32_t off = smb_le16(b + 4U), n = smb_le16(b + 6U);
         if (off >= SMB2_HDR && off <= len && n <= len - off) {
-            t->rec.share = smb_utf16(t->rec.share_b, cfg->share_limit, msg + off, n);
+            t->rec.share = smb_utf16(t->rec.share_b, cfg->share_limit, h + off, n);
             inspect(s, SMB_BUF_SHARE, t->rec.share_b, t->rec.share);
         }
+    } else if (smb_is_file_command(cmd)) {
+        smb_file_request(s, d, h, cmd, mid, start);
     }
 }
 
@@ -236,6 +258,14 @@ static void copy_identity(struct smb_record *r, const struct smb_identity *id)
     memcpy(r->user_b, id->user_b, id->user.len);
     memcpy(r->domain_b, id->domain_b, id->domain.len);
     memcpy(r->host_b, id->host_b, id->host.len);
+}
+
+void smb_record_identity(struct smb_session *s, struct smb_record *r)
+{
+    if (s->id.valid && s->id.smb_session_id == r->smb_session_id) {
+        copy_identity(r, &s->id);
+        r->encrypted = s->id.encrypted;
+    }
 }
 
 static void login_done(struct smb_session *s, struct smb_txn *t, uint32_t status, uint64_t sid,
@@ -257,13 +287,14 @@ static void login_done(struct smb_session *s, struct smb_txn *t, uint32_t status
     }
 }
 
-static void response(struct smb_session *s, const uint8_t *h, uint32_t len, uint64_t tsc)
+static void response(struct smb_session *s, struct smb_dir *d, const uint8_t *h, uint64_t tsc)
 {
+    const uint32_t len = d->used;
     const uint32_t status = smb_le32(h + 8U);
     const uint16_t cmd = smb_le16(h + 12U);
     const uint32_t flags = smb_le32(h + 16U);
     const uint64_t mid = smb_le64(h + 24U);
-    const uint64_t sid = smb_le64(h + 40U);
+    const uint64_t sid = d->chain.sid;
     const uint8_t *b = h + SMB2_HDR;
     const uint32_t blen = len - SMB2_HDR;
     if ((flags & SMB2_FLAG_ASYNC) != 0U && status == NT_STATUS_PENDING) {
@@ -281,6 +312,9 @@ static void response(struct smb_session *s, const uint8_t *h, uint32_t len, uint
         return;
     }
     struct smb_record *r = &t->rec;
+    if (smb_is_file_command(cmd) && sid != 0U && sid != r->smb_session_id) {
+        return;
+    }
     if (sid != 0U) {
         r->smb_session_id = sid;
     }
@@ -293,24 +327,24 @@ static void response(struct smb_session *s, const uint8_t *h, uint32_t len, uint
     r->resp_ms = elapsed(s->worker, r->start, tsc);
     if (cmd == SMB2_SESSION_SETUP) {
         login_done(s, t, status, r->smb_session_id, blen >= 4U ? smb_le16(b + 2U) : 0U);
-    } else {
-        if (s->id.valid && s->id.smb_session_id == r->smb_session_id) {
-            copy_identity(r, &s->id);
-            r->encrypted = s->id.encrypted;
-        }
+    } else if (cmd == SMB2_TREE_CONNECT) {
+        smb_record_identity(s, r);
         if (status == 0U && blen >= 8U && (smb_le32(b + 4U) & SMB_SHARE_ENCRYPT) != 0U) {
             r->encrypted = true;
         }
+    } else if (!smb_file_response(s, d, b, t, tsc)) {
+        t->used = false;
+        return;
     }
-    emit(s, r, SMB_COMPLETE, tsc);
+    smb_emit(s, r, SMB_COMPLETE, tsc);
     t->used = false;
 }
 
-void smb_message(struct smb_session *s, uint8_t dir, const uint8_t *msg, uint32_t len, uint64_t tsc)
+void smb_command(struct smb_session *s, struct smb_dir *d, const uint8_t *msg, uint64_t tsc)
 {
-    (void)dir;
+    const uint32_t len = d->used;
     struct smb_stats *st = &s->worker->stats;
-    if (len < 4U) {
+    if (len < 4U || memcmp(msg + 1U, "SMB", 3U) != 0) {
         st->bad_message++;
         return;
     }
@@ -331,30 +365,22 @@ void smb_message(struct smb_session *s, uint8_t dir, const uint8_t *msg, uint32_
         st->smb1_msgs++;
         return;
     }
-    uint32_t off = 0U;
-    for (unsigned i = 0U; i < SMB_CHAIN_MAX; ++i) {
-        const uint8_t *h = msg + off;
-        const uint32_t room = len - off;
-        if (room < SMB2_HDR || h[0] != 0xFEU || h[1] != 'S' || h[2] != 'M' || h[3] != 'B' ||
-            smb_le16(h + 4U) != SMB2_HDR) {
-            st->bad_message++;
-            return;
-        }
-        const uint32_t next = smb_le32(h + 20U);
-        const uint32_t this_len = next != 0U && next <= room ? next : room;
-        if (this_len < SMB2_HDR) {
-            st->bad_message++;
-            return;
-        }
-        if ((smb_le32(h + 16U) & SMB2_FLAG_RESPONSE) != 0U) {
-            response(s, h, this_len, tsc);
-        } else {
-            request(s, h, h, this_len, tsc);
-        }
-        if (next == 0U || next >= room || (next & 7U) != 0U) {
-            return;
-        }
-        off += next;
+    if (len < SMB2_HDR || msg[0] != 0xFEU || smb_le16(msg + 4U) != SMB2_HDR) {
+        st->bad_message++;
+        d->count = SMB_CHAIN_MAX;
+        return;
+    }
+    const uint32_t flags = smb_le32(msg + 16U);
+    if (d->count == 0U || (flags & SMB2_FLAG_RELATED) == 0U) {
+        d->chain = (struct smb_chain){
+            .sid = smb_le64(msg + 40U),
+            .tree = (flags & SMB2_FLAG_ASYNC) == 0U ? smb_le32(msg + 36U) : 0U,
+        };
+    }
+    if ((flags & SMB2_FLAG_RESPONSE) != 0U) {
+        response(s, d, msg, tsc);
+    } else {
+        request(s, d, msg, tsc);
     }
 }
 
@@ -375,18 +401,21 @@ void smb_flush(struct smb_session *s, enum smb_state state, uint64_t tsc)
             s->id.smb_session_id == oldest->rec.smb_session_id) {
             copy_identity(&oldest->rec, &s->id);
         }
-        emit(s, &oldest->rec, state, tsc);
+        smb_file_cancel(s, oldest, state);
+        smb_emit(s, &oldest->rec, state, tsc);
         oldest->used = false;
     }
+    smb_files_flush(s, state, tsc);
     if (s->saw_encrypted && !s->emitted_encrypted) {
         struct smb_txn *t = &s->txn[0];
-        memset(&t->rec, 0, offsetof(struct smb_record, user_b));
+        smb_record_reset(&t->rec);
+        t->rec.start = 0U;
         t->rec.event = SMB_LOGIN;
         t->rec.encrypted = true;
         t->rec.smb_session_id = s->encrypted_session;
         if (s->id.valid && s->id.smb_session_id == s->encrypted_session) {
             copy_identity(&t->rec, &s->id);
         }
-        emit(s, &t->rec, state, tsc);
+        smb_emit(s, &t->rec, state, tsc);
     }
 }

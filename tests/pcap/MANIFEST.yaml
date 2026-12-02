@@ -836,6 +836,16 @@ samples:
   sha256: 0f920a13a98552235e23056c467666eb9dfcb114a657dd1ddbfe6174abfc8a3c
   size_bytes: 1408
   expected_points: SMB 3.0 加密能力、Session Setup ENCRYPT_DATA 及 Transform 加密消息只记元数据；RTC/pipeline3 话单逐字段一致
+- file: tests/pcap/protocols/smb-cifs/file-io.pcap
+  kind: protocol
+  category: smb-cifs
+  name: T36 SMB 文件操作
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T36-part2/tests/pcap/gen/generate_smb.py
+  license: 项目自有
+  sha256: 05a9f70e5022ceec421ef453c79a4e3543c118062f93a56e4514b948d185a7d5
+  size_bytes: 11174
+  expected_points: 复合 Create/Write/Read、继承 FileId、跨前缀分块写入与部分确认、UTF-16 重命名、Close 及 delete-on-close；RTC/pipeline3 话单逐字段一致
 - file: tests/pcap/protocols/ssh/sample-01.pcap
   kind: protocol
   category: ssh
