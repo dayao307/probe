@@ -87,7 +87,8 @@ static bool keyword(const uint8_t *p, uint32_t n)
 }
 
 /* 在 OALL8 中查找 CLR 编码的 SQL 文本。 / Find CLR-encoded SQL text in an OALL8 call. */
-static const uint8_t *find_sql(const uint8_t *p, uint32_t n, uint32_t *len, bool *cut)
+static const uint8_t *find_sql(const uint8_t *p, uint32_t n, uint32_t *len, bool *cut, uint8_t *buf,
+                               uint32_t cap)
 {
     for (uint32_t i = 3U; i + 2U < n; ++i) {
         const uint8_t l = p[i];
@@ -102,12 +103,29 @@ static const uint8_t *find_sql(const uint8_t *p, uint32_t n, uint32_t *len, bool
             if (!ub(p, n, &pos, &chunk) || chunk == 0U) {
                 continue;
             }
-            const uint32_t avail = n - pos < chunk ? n - pos : chunk;
+            uint32_t avail = n - pos < chunk ? n - pos : chunk;
             if (avail != 0U && keyword(p + pos, avail) && printable(p + pos, avail)) {
-                uint32_t after = pos + chunk, end;
-                *len = avail;
-                *cut = avail < chunk || after >= n || !ub(p, n, &after, &end) || end != 0U;
-                return p + pos;
+                uint32_t got = 0U;
+                bool over = false;
+                for (;;) {
+                    const uint32_t take = avail < cap - got ? avail : cap - got;
+                    memcpy(buf + got, p + pos, take);
+                    got += take;
+                    over = over || take < avail;
+                    uint32_t after = pos + chunk;
+                    if (avail < chunk || after >= n || !ub(p, n, &after, &chunk)) {
+                        *cut = true;
+                        break;
+                    }
+                    if (chunk == 0U) {
+                        *cut = over;
+                        break;
+                    }
+                    pos = after;
+                    avail = n - pos < chunk ? n - pos : chunk;
+                }
+                *len = got;
+                return buf;
             }
         }
     }
@@ -207,8 +225,10 @@ static void client_message(struct db_session *s, const uint8_t *p, uint32_t n, b
     }
     uint32_t len = 0U;
     bool more = false;
-    const uint8_t *sql =
-        p[0] == TTC_FUNCTION || p[0] == TTC_PIGGYBACK ? find_sql(p, n, &len, &more) : NULL;
+    uint8_t buf[DB_SQL_MAX];
+    const uint8_t *sql = p[0] == TTC_FUNCTION || p[0] == TTC_PIGGYBACK
+                             ? find_sql(p, n, &len, &more, buf, s->w->cfg.sql_max)
+                             : NULL;
     if (sql == NULL && n >= 2U && p[0] == TTC_FUNCTION &&
         (p[1] == TTC_COMMIT || p[1] == TTC_ROLLBACK)) {
         sql = (const uint8_t *)(p[1] == TTC_COMMIT ? "COMMIT" : "ROLLBACK");
