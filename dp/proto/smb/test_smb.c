@@ -472,6 +472,34 @@ static void test_tree_create_compound(void **state)
     assert_memory_equal(fx.last[1].file_name_b, "x", 1U);
 }
 
+static void test_read_disjoint_fragments(void **state)
+{
+    (void)state;
+    static uint8_t p[SMB_MSG_MAX + 512U];
+    uint8_t tail[97];
+    const uint32_t first = SMB_MSG_MAX - SMB2_HDR - 16U;
+    const uint32_t n = first + sizeof(tail);
+    const uint32_t offset = 11U;
+    open_file(p, 1U, 0x55U);
+    uint8_t *b = file_message(p, SMB2_READ, false, 0U, 2U, 48U, 49U);
+    put32(b + 4U, n);
+    put32(b + 8U, offset);
+    b[16] = 0x55U;
+    b[31] = 0xa5U;
+    send_file(p, 0U, sizeof(p));
+    b = file_message(p, SMB2_READ, true, 0U, 2U, 16U + n, 17U);
+    b[2] = SMB2_HDR + 16U;
+    put32(b + 4U, n);
+    memset(b + 16U, 'a', first);
+    memset(tail, 'b', sizeof(tail));
+    assert_int_equal(smb_process(fx.s, p, 4U + SMB_MSG_MAX, 1U, 10U), PROTO_PARSE_OK);
+    assert_int_equal(smb_process(fx.s, tail, sizeof(tail), 1U, 11U), PROTO_PARSE_OK);
+    assert_int_equal(fx.restored[offset - 1U], 0U);
+    assert_memory_equal(fx.restored + offset, b + 16U, first);
+    assert_memory_equal(fx.restored + offset + first, tail, sizeof(tail));
+    assert_int_equal(fx.restored[offset + n], 0U);
+}
+
 static void test_file_io(void **state)
 {
     (void)state;
@@ -559,6 +587,7 @@ int main(void)
         cmocka_unit_test_setup_teardown(test_utf16_and_probe, setup, teardown),
         cmocka_unit_test_setup_teardown(test_file_io, setup, teardown),
         cmocka_unit_test_setup_teardown(test_tree_create_compound, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_read_disjoint_fragments, setup, teardown),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

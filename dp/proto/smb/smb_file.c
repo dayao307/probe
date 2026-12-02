@@ -120,7 +120,7 @@ void smb_stream_data(struct smb_session *s, const struct smb_stream *stream, uin
     const uint32_t start = RTE_MAX(pos, stream->first);
     const uint32_t len = RTE_MIN(pos + n, stream->end) - start;
     struct smb_file_chunk chunk = stream->chunk;
-    chunk.data = data + start - pos;
+    chunk.data = data + (start - pos);
     chunk.len = len;
     chunk.offset += start - stream->first;
     smb_inspect(s, SMB_BUF_DATA, dir, chunk.data, len, false);
