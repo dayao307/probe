@@ -217,6 +217,26 @@ static void test_multileg_and_pending(void **state)
     assert_memory_equal(fx.last[0].user_b, "bob", 3U);
 }
 
+static void test_restart_login(void **state)
+{
+    (void)state;
+    uint8_t p[512];
+    size_t len = auth_req(p, 1U, "x");
+    p[44] = 0U;
+    (void)smb_process(fx.s, p, (uint32_t)len, 0U, 1U);
+    len = simple_rsp(p, 1U, NT_STATUS_MORE_PROCESSING, 1U);
+    (void)smb_process(fx.s, p, (uint32_t)len, 1U, 2U);
+    len = auth_req(p, 2U, "y");
+    p[44] = 0U;
+    (void)smb_process(fx.s, p, (uint32_t)len, 0U, 3U);
+    smb_session_free(fx.s, SMB_COMPLETE, 4U);
+    fx.s = NULL;
+    assert_int_equal(fx.events, 2U);
+    assert_int_equal(fx.last[0].state, SMB_INCOMPLETE);
+    assert_memory_equal(fx.last[0].user_b, "x", 1U);
+    assert_memory_equal(fx.last[1].user_b, "y", 1U);
+}
+
 static void test_table_full_and_flush(void **state)
 {
     (void)state;
@@ -332,6 +352,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_login_split, setup, teardown),
         cmocka_unit_test_setup_teardown(test_multileg_and_pending, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_restart_login, setup, teardown),
         cmocka_unit_test_setup_teardown(test_table_full_and_flush, setup, teardown),
         cmocka_unit_test_setup_teardown(test_gap_resync, setup, teardown),
         cmocka_unit_test_setup_teardown(test_encrypted_metadata, setup, teardown),
