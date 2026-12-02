@@ -62,7 +62,8 @@
   `tests/pcap/gen/generate_smb.py` 合成，来源与许可证见 MANIFEST。原有 5 个 `sample-0N` 只有无
   NetBIOS 头的占位帧，期望为无话单。
 - `build/native/dp/proto/smb/bench-smb`：x86_64 上下文 **24896 B**；Tree Connect 请求/应答
-  **27.1 ns/包**，大 Read 应答跳过路径 **5.3 ns/包**（x86_64 VM，不含解码、重组及输出）。
+  **27.1 ns/包**，大 Read 应答跳过路径 **5.3 ns/包**（x86_64 VM）；鲲鹏 920 上下文 24960 B，
+  分别为 **87.0 / 12.3 ns/包**（均不含解码、重组及输出）。1 小时 fuzz 执行 81,666,644 次，无报错。
 - `build/fuzz/dp/proto/smb/fuzz-smb`：libFuzzer + ASan/UBSan，输入按 `[方向/缺口][长度][数据]`
   任意切分，校验话单编码与 `detect_buf` 不变量。`generate_smb.py --fuzz-corpus DIR` 生成种子。
 - 未新增第三方依赖；不复制或链接 GPL 代码。
