@@ -1826,3 +1826,63 @@ samples:
   sha256: 79c769e21535f7cb38710da66d151b82c1c24acafe692f4b5768656a94339015
   size_bytes: 2188
   expected_points: 跨段版本、认证选项、跳过挑战与应答、认证快照和会话最终话单
+- file: tests/pcap/protocols/mysql/queries.pcap
+  kind: protocol
+  category: mysql
+  name: T38 MySQL 连接、切库与查询
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part1/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: bf4192a9b929b9bb1afbba2bcfea0bff784c233326624c30a943159d8cd61e8c
+  size_bytes: 7682
+  expected_points: 跨段登录和查询、结果集边界、切库、影响行数、错误及关闭冲刷
+- file: tests/pcap/protocols/mysql/tls.pcap
+  kind: protocol
+  category: mysql
+  name: T38 MySQL SSLRequest
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part1/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: cd54b56ea476009e87ee2be8de94b590c19b5b5b9293031c2942286f17645b3c
+  size_bytes: 3051
+  expected_points: 跨段 SSLRequest；仅输出加密握手话单
+- file: tests/pcap/protocols/pgsql/queries.pcap
+  kind: protocol
+  category: pgsql
+  name: T38 PostgreSQL 启动与查询
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part1/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 5dc7146f23c45c365d74a53d744733de17fc23e37ed90f075822491ee5d79ea5
+  size_bytes: 5828
+  expected_points: SSL 拒绝后明文启动、流水线查询、空 Sync、SQLSTATE 与扩展查询
+- file: tests/pcap/protocols/pgsql/tls.pcap
+  kind: protocol
+  category: pgsql
+  name: T38 PostgreSQL SSLRequest
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part1/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 0b5c055250867bcacd9f8cc2efb188d1a60b0f40710df6f4dfb2134b77692eca
+  size_bytes: 952
+  expected_points: 请求逐字节切分，接受标记和 TLS 同段；仅输出加密握手话单
+- file: tests/pcap/protocols/tds/queries.pcap
+  kind: protocol
+  category: tds
+  name: T38 SQL Server LOGIN7 与 SQL Batch
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part1/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 304e2687deea0a5096a1a77774042c106c319b32c3f84cd8360f6fda8c8a405f
+  size_bytes: 7373
+  expected_points: PRELOGIN 未加密、UTF-16LE 登录与跨 TDS 包语句、COLMETADATA/ROW/DONE 和错误信息
+- file: tests/pcap/protocols/tds/tls.pcap
+  kind: protocol
+  category: tds
+  name: T38 SQL Server PRELOGIN 加密协商
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part1/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 6001c24d7a79f4077d0d5326ae7c8e2e04a5b96c132058fcf611a61ac90a17c5
+  size_bytes: 2521
+  expected_points: 逐字节切分的 PRELOGIN；仅输出加密握手话单
