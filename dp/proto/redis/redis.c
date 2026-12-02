@@ -280,6 +280,12 @@ static void command_end(struct db_session *s)
         }
     }
     if (kind == K_SELECT && r->arg >= 2U) {
+        if (t != NULL) {
+            r->prev_len = s->identity.name_len;
+            memcpy(r->prev, s->identity.name, r->prev_len);
+            r->prev_seq = t->seq;
+            r->prev_set = true;
+        }
         db_identity_set(s, false, r->word[1], r->word_len[1], false);
     }
     reset_command(r);
@@ -456,7 +462,12 @@ static void reply_done(struct db_session *s)
     uint8_t kind = K_PLAIN;
     if (t != NULL) {
         kind = r->kind[s->oldest];
+        const bool selected = r->prev_set && t->seq == r->prev_seq;
+        r->prev_set = r->prev_set && !selected;
         if (r->error) {
+            if (selected) {
+                db_identity_set(s, false, r->prev, r->prev_len, false);
+            }
             db_result(s, -1, r->msg, r->msg_len, r->msg_cut);
         } else {
             db_result(s, 0, NULL, 0U, false);

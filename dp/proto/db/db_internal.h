@@ -59,8 +59,11 @@ struct db_redis {
     uint16_t word_len[4], change_len, msg_len;
     uint8_t req, rep, top, reply_type, hello, change_kind;
     bool sql_cut, msg_cut, error, attr, push, inline_cmd, word_space, redact;
-    uint32_t change_seq;
+    uint32_t change_seq, prev_seq;
+    uint16_t prev_len;
+    bool prev_set;
     uint8_t kind[DB_TXN_MAX];
+    uint8_t prev[DB_NAME_MAX];
     uint8_t word[4][DB_NAME_MAX];
     uint8_t change[DB_NAME_MAX];
     uint8_t msg[DB_MSG_MAX];

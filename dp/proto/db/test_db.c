@@ -373,6 +373,14 @@ static void redis_hello_inline_pipeline(void **unused)
     assert_int_equal(v.count, 4U);
     assert_string_equal(v.sql, "GET abcde");
     assert_string_equal(v.name, "5");
+    static const char select9[] = "SELECT 99\r\n";
+    static const char get[] = "GET k\r\n";
+    split(s, &m, 0U, (const uint8_t *)select9, sizeof(select9) - 1U);
+    split(s, &m, 1U, (const uint8_t *)bad, sizeof(bad) - 1U);
+    split(s, &m, 0U, (const uint8_t *)get, sizeof(get) - 1U);
+    split(s, &m, 1U, (const uint8_t *)val, sizeof(val) - 1U);
+    assert_int_equal(v.count, 6U);
+    assert_string_equal(v.name, "5");
     assert_int_equal(db_worker_stats(w)->bad_frame, 0U);
     db_registry[DB_REDIS].session_free(s, DB_TIMEOUT, 20U);
     db_worker_destroy(w);
