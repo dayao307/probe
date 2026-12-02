@@ -25,7 +25,7 @@ static void number(uint8_t *p, uint64_t val, unsigned n)
 size_t db_record_event(const struct db_record *r, uint64_t ts_ns, uint16_t core, uint8_t *out,
                        size_t cap)
 {
-    static const char *const protos[] = {"mysql", "pgsql", "mssql"};
+    static const char *const protos[] = {"mysql", "pgsql", "mssql", "oracle", "redis", "mongodb"};
     static const char *const states[] = {"complete", "incomplete", "gap", "timeout"};
     static const char *const types[] = {"other", "select", "insert", "update", "delete", "ddl"};
     static const uint16_t ids[][3] = {

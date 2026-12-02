@@ -421,6 +421,11 @@ fuzzer_check() {
     for proto in ssh telnet rdp vnc; do
         "build/fuzz/dp/proto/remote/fuzz-$proto" -runs=1000 "$remote_corpus_dir/$proto" || fuzz_status=1
     done
+    local db_corpus_dir="build/fuzz/corpus-db-ci-$(date +%s)"
+    python3 tests/pcap/gen/generate_db.py --fuzz-corpus "$db_corpus_dir" || return 1
+    for proto in mysql pgsql tds tns redis mongodb; do
+        "build/fuzz/dp/proto/db/fuzz-$proto" -runs=1000 "$db_corpus_dir/$proto" || fuzz_status=1
+    done
     local app_ndpi_corpus_dir="build/fuzz/corpus-app-ndpi-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_app.py --fuzz-corpus "$app_ndpi_corpus_dir" || return 1
     build/fuzz/dp/app/fuzz-app-ndpi -runs=1000 "$app_ndpi_corpus_dir" || fuzz_status=1

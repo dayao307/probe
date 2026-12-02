@@ -115,7 +115,7 @@ static void packet(struct replay *r, struct rte_mbuf *m)
     if (meta->key.l4_proto != 6U || (meta->key.ip_version != 4U && meta->key.ip_version != 6U)) {
         return;
     }
-    static const uint16_t ports[] = {3306U, 5432U, 1433U};
+    static const uint16_t ports[] = {3306U, 5432U, 1433U, 1521U, 6379U, 27017U};
     const uint16_t port = rte_cpu_to_be_16(ports[r->proto]);
     if (meta->key.dst_port != port && meta->key.src_port != port) {
         return;

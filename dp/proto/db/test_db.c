@@ -296,15 +296,156 @@ static void tds_attention(void **unused)
     db_worker_destroy(w);
 }
 
+static struct db_session *open_db(struct db_worker *w, enum db_proto proto, struct dp_flow *f,
+                                  struct pkt_meta *m)
+{
+    dp_flow_init(f, 0U, 1U);
+    struct db_session *s = db_registry[proto].session_init(w, proto, f, m);
+    assert_non_null(s);
+    return s;
+}
+
+static void redis_redact_select_gap(void **unused)
+{
+    (void)unused;
+    static const char auth[] = "*3\r\n$4\r\nAUTH\r\n$5\r\nalice\r\n$6\r\ns3cret\r\n";
+    static const char select[] = "*2\r\n$6\r\nSELECT\r\n$1\r\n3\r\n";
+    static const char get[] = "GET k\r\n";
+    static const char ok[] = "+OK\r\n";
+    static const char fail[] = "-ERR wrong type\r\n";
+    struct seen v = {0};
+    struct db_worker *w = worker(&v, DB_SQL_MAX);
+    struct dp_flow f;
+    struct pkt_meta m = {.key = {.l4_proto = 6U}};
+    struct db_session *s = open_db(w, DB_REDIS, &f, &m);
+    assert_true(db_registry[DB_REDIS].probe((const uint8_t *)auth, sizeof(auth) - 1U, 0U));
+    split(s, &m, 0U, (const uint8_t *)auth, sizeof(auth) - 1U);
+    split(s, &m, 1U, (const uint8_t *)ok, sizeof(ok) - 1U);
+    assert_int_equal(v.count, 1U);
+    assert_string_equal(v.sql, "AUTH alice");
+    split(s, &m, 0U, (const uint8_t *)select, sizeof(select) - 1U);
+    split(s, &m, 1U, (const uint8_t *)ok, sizeof(ok) - 1U);
+    split(s, &m, 0U, (const uint8_t *)get, sizeof(get) - 1U);
+    split(s, &m, 1U, (const uint8_t *)fail, sizeof(fail) - 1U);
+    assert_int_equal(v.count, 3U);
+    assert_string_equal(v.name, "3");
+    assert_string_equal(v.sql, "GET k");
+    assert_int_equal(v.code[2], -1);
+    split(s, &m, 0U, (const uint8_t *)get, sizeof(get) - 1U);
+    db_registry[DB_REDIS].gap(s, 10U);
+    assert_int_equal(v.count, 4U);
+    assert_int_equal(v.states[3], DB_GAP);
+    assert_int_equal(v.detections, 4U);
+    assert_int_equal(db_worker_stats(w)->bad_frame, 0U);
+    db_registry[DB_REDIS].session_free(s, DB_TIMEOUT, 20U);
+    assert_int_equal(v.count, 4U);
+    db_worker_destroy(w);
+}
+
+static void mongodb_redact_truncate(void **unused)
+{
+    (void)unused;
+    static const uint8_t create[] = {
+        87, 0,   0,   0,   1, 0,   0,   0,   0,   0,   0,   0,   221, 7,   0,  0,   0,   0,
+        0,  0,   0,   66,  0, 0,   0,   2,   99,  114, 101, 97,  116, 101, 85, 115, 101, 114,
+        0,  2,   0,   0,   0, 117, 0,   2,   112, 119, 100, 0,   7,   0,   0,  0,   115, 101,
+        99, 114, 101, 116, 0, 4,   114, 111, 108, 101, 115, 0,   5,   0,   0,  0,   0,   2,
+        36, 100, 98,  0,   6, 0,   0,   0,   97,  100, 109, 105, 110, 0,   0};
+    static const uint8_t ok[] = {38,  0,   0, 0, 9, 0, 0, 0, 1,  0,   0,  0, 221,
+                                 7,   0,   0, 0, 0, 0, 0, 0, 17, 0,   0,  0, 1,
+                                 111, 107, 0, 0, 0, 0, 0, 0, 0,  240, 63, 0};
+    static const uint8_t runt[] = {15, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0xdd, 7, 0, 0};
+    for (uint16_t cap = DB_SQL_MAX; cap >= 8U; cap = (uint16_t)(cap == 8U ? 0U : 8U)) {
+        struct seen v = {0};
+        struct db_worker *w = worker(&v, cap);
+        struct dp_flow f;
+        struct pkt_meta m = {.key = {.l4_proto = 6U}};
+        struct db_session *s = open_db(w, DB_MONGODB, &f, &m);
+        assert_true(db_registry[DB_MONGODB].probe(create, sizeof(create), 0U));
+        split(s, &m, 0U, create, sizeof(create));
+        split(s, &m, 1U, ok, sizeof(ok));
+        assert_int_equal(v.count, 1U);
+        assert_int_equal(v.states[0], DB_COMPLETE);
+        assert_int_equal(v.code[0], 0);
+        assert_string_equal(v.name, "admin");
+        assert_string_equal(
+            v.sql, cap == 8U ? "{\"create" : "{\"createUser\":\"u\",\"pwd\":\"***\",\"roles\":[]}");
+        assert_true(v.cut == (cap == 8U));
+        assert_int_equal(db_feed(s, &m, 0U, runt, sizeof(runt)), PROTO_PARSE_REJECT);
+        db_registry[DB_MONGODB].session_free(s, DB_TIMEOUT, 20U);
+        db_worker_destroy(w);
+    }
+}
+
+static void tns_error_ano_encrypted(void **unused)
+{
+    (void)unused;
+    static const uint8_t connect[] = {
+        0,  106, 0,  0,  1,  0,  0,  0,  1,  62, 1,  44, 0,  0,  32, 0,  255, 255, 127, 8,  0,  0,
+        0,  1,   0,  48, 0,  58, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,   0,   0,   0,  0,  0,
+        0,  0,   0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  40, 68, 69,  83,  67,  82, 73, 80,
+        84, 73,  79, 78, 61, 40, 67, 79, 78, 78, 69, 67, 84, 95, 68, 65, 84,  65,  61,  40, 83, 69,
+        82, 86,  73, 67, 69, 95, 78, 65, 77, 69, 61, 79, 82, 67, 76, 41, 41,  41};
+    static const uint8_t accept[] = {0,   40,  0, 0, 2, 0, 0,  0, 1, 62, 0,   0,  32, 0,
+                                     255, 255, 0, 1, 0, 0, 0,  0, 0, 0,  0,   0,  0,  0,
+                                     0,   0,   0, 0, 0, 0, 32, 0, 0, 0,  255, 255};
+    static const uint8_t ano[] = {0,  0,  0, 31, 6, 0, 0, 0, 0, 0, 222, 173, 190, 239, 0, 146,
+                                  10, 32, 1, 0,  0, 4, 0, 0, 4, 0, 3,   0,   0,   0,   0};
+    static const uint8_t sealed[] = {0, 0, 0, 16, 6, 0, 0, 0, 0, 0, 154, 124, 17, 224, 91, 61};
+    static const uint8_t query[] = {0,  0,   0,  51, 6,  0,  0,  0,  0,  0,  3,  94, 3,
+                                    2,  128, 97, 0,  1,  1,  13, 0,  1,  1,  0,  0,  13,
+                                    68, 69,  76, 69, 84, 69, 32, 70, 82, 79, 77, 32, 116,
+                                    0,  0,   0,  0,  0,  0,  0,  0,  0,  0,  0,  0};
+    static const uint8_t error[] = {
+        0,   0,  0,   55,  6,   0,   0,  0,   0,   0,   4,   1,   2,   0,   0,   79,  82,  65,  45,
+        48,  48, 57,  52,  50,  58,  32, 116, 97,  98,  108, 101, 32,  111, 114, 32,  118, 105, 101,
+        119, 32, 100, 111, 101, 115, 32, 110, 111, 116, 32,  101, 120, 105, 115, 116, 10};
+    struct seen v = {0};
+    struct db_worker *w = worker(&v, DB_SQL_MAX);
+    struct dp_flow f;
+    struct pkt_meta m = {.key = {.l4_proto = 6U}};
+    struct db_session *s = open_db(w, DB_TNS, &f, &m);
+    assert_true(db_registry[DB_TNS].probe(connect, sizeof(connect), 0U));
+    assert_false(db_registry[DB_TNS].probe(query, sizeof(query), 0U));
+    split(s, &m, 0U, connect, sizeof(connect));
+    split(s, &m, 1U, accept, sizeof(accept));
+    split(s, &m, 0U, query, sizeof(query));
+    split(s, &m, 1U, error, sizeof(error));
+    assert_int_equal(v.count, 1U);
+    assert_string_equal(v.name, "ORCL");
+    assert_string_equal(v.sql, "DELETE FROM t");
+    assert_int_equal(v.code[0], 942);
+    db_registry[DB_TNS].session_free(s, DB_TIMEOUT, 20U);
+    s = open_db(w, DB_TNS, &f, &m);
+    split(s, &m, 0U, connect, sizeof(connect));
+    split(s, &m, 1U, accept, sizeof(accept));
+    split(s, &m, 0U, ano, sizeof(ano));
+    split(s, &m, 1U, ano, sizeof(ano));
+    split(s, &m, 0U, sealed, sizeof(sealed));
+    split(s, &m, 0U, query, sizeof(query));
+    assert_int_equal(v.count, 2U);
+    assert_true(v.encrypted);
+    assert_int_equal(v.detections, 1U);
+    db_registry[DB_TNS].session_free(s, DB_TIMEOUT, 30U);
+    assert_int_equal(v.count, 2U);
+    db_worker_destroy(w);
+}
+
 int main(void)
 {
     if (db_test_eal() < 0) {
         return 1;
     }
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(mysql_queue),     cmocka_unit_test(mysql_use_database),
-        cmocka_unit_test(encrypted),       cmocka_unit_test(pgsql_minor_version),
-        cmocka_unit_test(tds_gap_unicode), cmocka_unit_test(tds_attention),
+        cmocka_unit_test(mysql_queue),
+        cmocka_unit_test(mysql_use_database),
+        cmocka_unit_test(encrypted),
+        cmocka_unit_test(pgsql_minor_version),
+        cmocka_unit_test(tds_gap_unicode),
+        cmocka_unit_test(tds_attention),
+        cmocka_unit_test(redis_redact_select_gap),
+        cmocka_unit_test(mongodb_redact_truncate),
+        cmocka_unit_test(tns_error_ano_encrypted),
     };
     const int r = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

@@ -280,11 +280,12 @@ static enum db_sql_type classify(const uint8_t *p, uint16_t n)
     return DB_OTHER;
 }
 
-void db_statement(struct db_session *s, const uint8_t *p, uint32_t n, bool wide, bool more)
+struct db_txn *db_statement(struct db_session *s, const uint8_t *p, uint32_t n, bool wide,
+                            bool more)
 {
     const uint32_t seq = next_seq(s);
     if (seq == 0U) {
-        return;
+        return NULL;
     }
     if (s->count == DB_TXN_MAX) {
         s->w->stats.txn_full++;
@@ -303,6 +304,16 @@ void db_statement(struct db_session *s, const uint8_t *p, uint32_t n, bool wide,
     t->sql_type = classify(t->sql, t->sql_len);
     ++s->count;
     inspect(s, 0U, DB_BUFFER_SQL, (struct db_text){t->sql, t->sql_len, t->sql_cut});
+    return t;
+}
+
+void db_drop(struct db_session *s)
+{
+    if (s->debt != 0U) {
+        --s->debt;
+    } else if (s->count != 0U) {
+        pop(s, DB_INCOMPLETE);
+    }
 }
 
 void db_result(struct db_session *s, int64_t code, const uint8_t *p, uint32_t n, bool cut)
@@ -386,9 +397,7 @@ static enum proto_parse_status parse(struct proto_parse_ctx *ctx, const uint8_t 
     s->now = ctx->meta == NULL ? s->started : ctx->meta->timestamp_tsc;
     static enum proto_parse_status (*const handle[])(struct db_session *, uint8_t, const uint8_t *,
                                                      uint32_t) = {
-        mysql_parse,
-        pgsql_parse,
-        tds_parse,
+        mysql_parse, pgsql_parse, tds_parse, tns_parse, redis_parse, mongodb_parse,
     };
     const enum proto_parse_status r = handle[s->proto](s, dir, p, n);
     if (r == PROTO_PARSE_REJECT || r == PROTO_PARSE_LIMIT) {
@@ -421,9 +430,9 @@ enum proto_parse_status db_feed(struct db_session *s, struct pkt_meta *m, uint8_
 }
 
 static const struct proto_parser parsers[] = {
-    {"mysql", 20U, parse, reset},
-    {"pgsql", 19U, parse, reset},
-    {"tds", 114U, parse, reset},
+    {"mysql", 20U, parse, reset},          {"pgsql", 19U, parse, reset},
+    {"tds", 114U, parse, reset},           {"tns", 167U, parse, reset},
+    {"redis", DB_APP_REDIS, parse, reset}, {"mongodb", 60U, parse, reset},
 };
 static const uint16_t buffers[] = {DB_BUFFER_USER, DB_BUFFER_NAME, DB_BUFFER_SQL};
 #define ENTRY(id, name)                                                                            \
@@ -431,7 +440,6 @@ static const uint16_t buffers[] = {DB_BUFFER_USER, DB_BUFFER_NAME, DB_BUFFER_SQL
         &parsers[id], name##_probe, session_init, gap, session_free, buffers, RTE_DIM(buffers)     \
     }
 const struct db_entry db_registry[DB_COUNT] = {
-    ENTRY(DB_MYSQL, mysql),
-    ENTRY(DB_PGSQL, pgsql),
-    ENTRY(DB_TDS, tds),
+    ENTRY(DB_MYSQL, mysql), ENTRY(DB_PGSQL, pgsql), ENTRY(DB_TDS, tds),
+    ENTRY(DB_TNS, tns),     ENTRY(DB_REDIS, redis), ENTRY(DB_MONGODB, mongodb),
 };

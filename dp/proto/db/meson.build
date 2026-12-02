@@ -1,5 +1,6 @@
 db_inc = include_directories('.', '../../include')
-db_sources = files('db.c', 'db_event.c', '../mysql/mysql.c', '../pgsql/pgsql.c', '../tds/tds.c')
+db_sources = files('db.c', 'db_event.c', '../mysql/mysql.c', '../pgsql/pgsql.c', '../tds/tds.c',
+  '../tns/tns.c', '../redis/redis.c', '../mongodb/mongodb.c')
 db_lib = static_library('probe-dp-db', db_sources, include_directories: db_inc,
   dependencies: dpdk_dep)
 db_dep = declare_dependency(include_directories: db_inc, dependencies: dpdk_dep,
@@ -21,7 +22,7 @@ endif
 
 if not cross_configure_only and get_option('fuzzing')
   db_flags = ['-fsanitize=fuzzer,address,undefined', '-fno-sanitize-recover=all']
-  foreach name : ['mysql', 'pgsql', 'tds']
+  foreach name : ['mysql', 'pgsql', 'tds', 'tns', 'redis', 'mongodb']
     executable('fuzz-' + name, 'fuzz_db.c', db_sources, dependencies: dpdk_dep,
       include_directories: db_inc, link_with: dp_interfaces_lib,
       c_args: db_flags + ['-fno-pie', '-DFUZZ_DB_PROTO=DB_' + name.to_upper()],
