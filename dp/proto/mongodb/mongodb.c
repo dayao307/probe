@@ -36,8 +36,11 @@ bool mongodb_probe(const uint8_t *p, uint32_t n, uint8_t dir)
         return p != NULL && dir == 0U && n >= 5U && p[0] == 22U && p[1] == 3U && p[2] <= 4U;
     }
     const uint32_t len = db_le(p, 4U), op = db_le(p + 12U, 4U);
-    return len >= 21U && len <= MONGO_MESSAGE_MAX && db_le(p + 8U, 4U) == 0U &&
-           (op == OP_MSG || op == OP_QUERY || op == 2012U);
+    const bool mongo = op == OP_MSG || op == OP_QUERY || op == 2012U;
+    if (!mongo) {
+        return p[0] == 22U && p[1] == 3U && p[2] <= 4U;
+    }
+    return len >= 21U && len <= MONGO_MESSAGE_MAX && db_le(p + 8U, 4U) == 0U;
 }
 
 /* 返回值长度；数据不足返回 UINT32_MAX。 / Value size, UINT32_MAX when unavailable. */
@@ -527,7 +530,7 @@ static void command(struct db_session *s, uint32_t id, bool more, const uint8_t 
         }
         return;
     }
-    struct out o = {m->sql, 0U, s->w->cfg.sql_max, cut};
+    struct out o = {m->sql, 0U, s->w->cfg.sql_max, false};
     render(&o, doc, n);
     for (uint32_t at = 0U; seq != NULL && at + 5U <= seq_n && !o.cut;) {
         const uint32_t size = db_le(seq + at + 1U, 4U);
@@ -558,7 +561,7 @@ static void command(struct db_session *s, uint32_t id, bool more, const uint8_t 
         at += size + 1U;
     }
     const uint8_t kind = command_kind(&first);
-    struct db_txn *t = db_statement(s, o.p, o.len, false, o.cut);
+    struct db_txn *t = db_statement(s, o.p, o.len, false, o.cut || cut);
     if (t == NULL) {
         return;
     }
@@ -665,7 +668,11 @@ static void reply(struct db_session *s, const uint8_t *p, uint32_t n, uint32_t i
         msg = e.val + 4U;
         msg_len = e.val_len - 5U;
     }
-    bool failed = !has_ok || ok == 0;
+    bool failed = has_ok ? ok == 0 : find(doc, doc_n, "$err", &e);
+    if (!has_ok && failed && e.type == 0x02U) {
+        msg = e.val + 4U;
+        msg_len = e.val_len - 5U;
+    }
     if (!failed && find(doc, doc_n, "writeErrors", &e) && e.type == 0x04U) {
         struct bson_el first, f;
         uint32_t pos = 4U;
@@ -711,13 +718,15 @@ enum proto_parse_status mongodb_parse(struct db_session *s, uint8_t dir, const u
             const uint32_t got = db_header(d, p, n, MONGO_HEADER);
             p += got;
             n -= got;
-            if (dir == 0U && s->seq == 0U && s->wire.mongo.fifo == 0U && d->have >= 3U &&
-                d->hdr[0] == 22U && d->hdr[1] == 3U && d->hdr[2] <= 4U) {
-                db_handshake(s, true);
-                return PROTO_PARSE_OK;
-            }
             if (d->have < MONGO_HEADER) {
                 break;
+            }
+            const uint32_t op = db_le(d->hdr + 12U, 4U);
+            if (dir == 0U && s->seq == 0U && s->wire.mongo.fifo == 0U && d->hdr[0] == 22U &&
+                d->hdr[1] == 3U && d->hdr[2] <= 4U && op != OP_MSG && op != OP_QUERY &&
+                op != 2012U) {
+                db_handshake(s, true);
+                return PROTO_PARSE_OK;
             }
             const uint32_t len = db_le(d->hdr, 4U);
             if (len < 16U) {
