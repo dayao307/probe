@@ -14,6 +14,7 @@ OP_COMPRESSED（2012）与其他操作码整帧跳过，不解压、不生成语
 
 - DP-META-01/03/04：用户名、库名、命令文本（凭据脱敏，4 KB 截断）、错误码与消息、影响行数；DP-XDR-02/03/05：请求 ID 配对、状态与序号，缺口及关闭冲刷。
 - 已完成：流式解析、T11/T12 模块局部适配、单测、项目自有 PCAP 双调度回归与独立 libFuzzer 入口。
-- 模糊测试：FUZZ_MONGODB
-- 性能：PERF_MONGODB
+- 模糊测试：x86_64、Clang 14、ASan/UBSan，测试提交 `b8ad0a3`。日志终态为 `Done 128342997 runs in 3601 second(s)`、`stat::number_of_executed_units: 128342997`；退出码 0，无崩溃、无 ASan/UBSan 报错。
+- 覆盖：cmocka 与 PCAP 回归命中 `mongodb.c` 427/463 行（gcov，92.22%）。
+- 性能：x86_64 46720 B/会话，固定 OP_MSG 命令和应答 174.42 ns/包（同一连接循环 200000 次，不计 TCP 重组、序列化或回调）。
 - 未完成：生产识别、输出和检测接线等待接口评审。下一步：PR 合入后开始 T3A HTTP/2。

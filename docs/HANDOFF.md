@@ -50,6 +50,7 @@ env PATH=/root/go/bin:/usr/local/go/bin:$PATH ./tools/ci_local.sh
 - 鲲鹏有 protoc 25.1，但没有 `clickhouse-local`。
 - 鲲鹏 DPDK 24.11.3 原先构建时缺 libpcap，T20 已在 `/root/dpdk_n/dpdk-stable-24.11.3` 按原选项加 pcap 重建并安装（`/usr/local/lib64/librte_net_pcap.so`）；若重装 DPDK，须先装 libpcap-devel，否则 net_pcap 门禁失败。
 - DPDK EAL：`--no-huge` 隐含 legacy 内存，与 `--in-memory` 互斥；`probe-dp` 在 `eal.no_huge=1` 时改用 `--no-shconf`。
+- 近期任务在鲲鹏 `/home/probe-<任务>` 各自保留检出目录（`/root/probe-setup/probe` 含旧会话未提交改动，不要删除）。可从上一任务目录 `git clone` 新目录，再用 `git bundle create ~/inc.bundle <鲲鹏已有的 main 提交>..<branch>` 生成的增量 bundle（约百 KB）`git fetch`；`local_copy` 大文件时审批容易超时，增量 bundle 更可靠。
 - 鲲鹏仓库 `/root/probe-setup/probe` 没有远程；单个提交区间的 bundle 依赖鲲鹏已有的 main 提交，鲲鹏侧落后时需打包完整历史（`git bundle create ~/probe.bundle <branch> main`）。
 
 ## 门禁
