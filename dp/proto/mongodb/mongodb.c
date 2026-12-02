@@ -709,10 +709,23 @@ static void reply(struct db_session *s, const uint8_t *p, uint32_t n, uint32_t i
     --m->fifo;
 }
 
+/* 首个客户端帧形如 TLS 记录且操作码不是 MongoDB 时视为加密。 / TLS-like first frame without a
+ * MongoDB opcode. */
+static bool maybe_tls(const struct db_session *s, const struct db_dir *d, uint8_t dir)
+{
+    return dir == 0U && s->seq == 0U && s->wire.mongo.fifo == 0U && d->hdr[0] == 22U &&
+           d->hdr[1] == 3U && d->hdr[2] <= 4U;
+}
+
 enum proto_parse_status mongodb_parse(struct db_session *s, uint8_t dir, const uint8_t *p,
                                       uint32_t n)
 {
     struct db_dir *d = &s->dir[dir];
+    if (dir == 1U && n != 0U && p[0] == 22U && s->dir[0].have != 0U &&
+        maybe_tls(s, &s->dir[0], 0U)) {
+        db_handshake(s, true);
+        return PROTO_PARSE_OK;
+    }
     while (n != 0U && !s->encrypted && !s->stopped) {
         if (d->have < MONGO_HEADER) {
             const uint32_t got = db_header(d, p, n, MONGO_HEADER);
@@ -721,26 +734,27 @@ enum proto_parse_status mongodb_parse(struct db_session *s, uint8_t dir, const u
             if (d->have < MONGO_HEADER) {
                 break;
             }
-            const uint32_t op = db_le(d->hdr + 12U, 4U);
-            if (dir == 0U && s->seq == 0U && s->wire.mongo.fifo == 0U && d->hdr[0] == 22U &&
-                d->hdr[1] == 3U && d->hdr[2] <= 4U && op != OP_MSG && op != OP_QUERY &&
-                op != 2012U) {
-                db_handshake(s, true);
-                return PROTO_PARSE_OK;
-            }
             const uint32_t len = db_le(d->hdr, 4U);
-            if (len < 16U) {
-                return PROTO_PARSE_REJECT;
+            const bool bad = len < 16U || len > MONGO_MESSAGE_MAX;
+            if (bad && !maybe_tls(s, d, dir)) {
+                return len < 16U ? PROTO_PARSE_REJECT : PROTO_PARSE_LIMIT;
             }
-            if (len > MONGO_MESSAGE_MAX) {
-                return PROTO_PARSE_LIMIT;
-            }
-            d->left = d->total = len - MONGO_HEADER;
+            d->left = d->total = bad ? 8U : len - MONGO_HEADER;
             d->used = 0U;
         }
         const uint32_t got = db_body(d, p, n);
         p += got;
         n -= got;
+        if (d->used >= 8U && maybe_tls(s, d, dir)) {
+            const uint32_t op = db_le(d->buf + 4U, 4U), len = db_le(d->hdr, 4U);
+            if (op != OP_MSG && op != OP_QUERY && op != 2012U) {
+                db_handshake(s, true);
+                return PROTO_PARSE_OK;
+            }
+            if (len < 16U || len > MONGO_MESSAGE_MAX) {
+                return len < 16U ? PROTO_PARSE_REJECT : PROTO_PARSE_LIMIT;
+            }
+        }
         if (d->left == 0U) {
             d->have = 0U;
             const uint32_t id = db_le(d->hdr + 4U, 4U);

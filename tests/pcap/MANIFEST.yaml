@@ -1943,8 +1943,8 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
   license: 项目自有
-  sha256: e1144d12970c50238f447d1ebcdc386b440dab236a876f132f71030f5770eab6
-  size_bytes: 383
+  sha256: 6131bb982453ada16734d7ffa8f8134abae9aa6bda68fe8e8c9b49ca2a0b6434
+  size_bytes: 390
   expected_points: TLS 首包；仅输出加密握手话单
 - file: tests/pcap/protocols/mongodb/legacy.pcap
   kind: protocol

@@ -338,7 +338,8 @@ def mongodb():
             rows=0),
         txn(12, None, '{"find":"pending"}', "select"),
     ], [("bob", "shop")] * 6
-    yield "tls", [(0, TLS, 0)], [(None, 0, {"db_encrypted": True})], []
+    hello = bytes.fromhex("160303000b010000070303") + bytes(5)
+    yield "tls", [(0, hello, 0)], [(None, 0, {"db_encrypted": True})], []
     yield from mongodb_legacy()
 
 
