@@ -28,7 +28,7 @@
 | 17 | T33 | 已合并 | 第 1 部分：#29；第 2 部分：#32 | 2 | TLS 已合入；第 2 部分实现 QUIC v1 Initial 解密、CRYPTO 重组和 SNI/ALPN；生产接线待接口评审 |
 | 18 | T34 | 已合并 | 第 1 部分：#34；第 2 部分：#35 | 2 | SMTP/POP3/IMAP 命令/应答、认证、STARTTLS、多层 MIME、Base64/QP 解码与附件还原钩子均已完成；双平台门禁 0 失败 |
 | 19 | T35 | 已合入 | #36 | 1 | FTP/TFTP、预期会话与文件还原钩子已实现；双平台门禁 0 失败，1 小时 fuzz 通过 |
-| 20 | T36 | 待评审 | 第 1 部分：#37；第 2 部分：待登记 | 2/2 | 第 2 部分：文件操作跟踪、文件名/操作类型/读写字节及 FileId + 偏移还原钩子 |
+| 20 | T36 | 已合入 | #37、#38 | 2/2 | SMB2/3 协商/登录/Tree Connect、文件操作跟踪与 FileId + 偏移还原钩子；双平台门禁 0 失败，1 小时 fuzz 通过 |
 | 21 | T37 | 未开始 | — | 0 | |
 | 22 | T39 | 未开始 | — | 0 | |
 | 23 | T38 | 未开始 | — | 0 | |
@@ -65,9 +65,9 @@
 
 ### 2026-12-02｜T36 第 2 部分交接
 
-- **任务/分片**：T36 第 2 部分（`feature/T36-part2`，基于 `origin/main` `fbc82d3`；第 1 部分 #37 已合入）。
+- **任务/分片**：T36 第 2 部分（`feature/T36-part2`，PR #38，基于 `origin/main` `fbc82d3`；第 1 部分 #37 已合入）。
 - **完成内容**：跟踪 SMB2/3 Create/Read/Write/Close 与相关复合请求，按打开句柄输出文件名、操作列表和确认读写字节；记录 rename 和 delete-on-close。新增按 FileId 与偏移的流式文件还原钩子及文件名/数据检测缓冲区；补充 cmocka、合成 PCAP 双调度期望输出、fuzz 与微基准。
-- **验证**：x86_64 `tools/ci_local.sh` 通过 31 / 跳过 5 / 失败 0；SMB PCAP 在 RTC 与 pipeline3 上均为 9 个样本、9 条话单、120/120 字段一致。鲲鹏 920 原生门禁和额外的 SMB 1 小时 fuzz 结果待登记。
+- **验证（`df8f656`）**：x86_64 `tools/ci_local.sh` 通过 31 / 跳过 5 / 失败 0（SMB 上下文 34112 B，Read + 文件钩子 32.3 ns/包）；鲲鹏 920（192.168.1.79）原生 `tools/ci_local.sh` 通过 30 / 跳过 3 / 失败 0（SMB 上下文 34176 B，Tree Connect 67.5 ns/包，Read + 文件钩子 77.7 ns/包）。SMB PCAP 在 RTC 与 pipeline3 上均为 9 个样本、9 条话单、120/120 字段一致。`fuzz-smb` 1 小时执行 49,144,317 次，无 ASan/UBSan 报告。PR #38 Review 3 个问题（复合 Tree Connect+Create 的 TreeId、分片越界指针、命名管道 STATUS_BUFFER_OVERFLOW 读数据丢失）已修复并补单测。
 - **未完成事项**：T30/T23/T28/T40/T41/T44 生产接线待接口评审；文件还原的存储、完整性判断与扫描由 T44 实现。
 - **接口变更申请**：[T36-SMB解析器接线](interface-change/T36-SMB解析器接线.md) 已补充文件钩子与检测缓冲区；未修改冻结的 `dp/include/`、`schema/`。
 - **下一步**：本分片合入后，开始 **T37 远程访问协议**（`feature/T37-remote`）；提示词见 `docs/AI开发提示词.md`「T37 远程访问协议」。
