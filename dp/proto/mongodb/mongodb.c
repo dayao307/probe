@@ -688,6 +688,11 @@ static void reply(struct db_session *s, const uint8_t *p, uint32_t n, uint32_t i
             }
         }
     }
+    static const uint8_t write_errors[] = "\x04writeErrors";
+    for (uint32_t i = 0U; !failed && !has_ok && i + sizeof(write_errors) <= doc_n; ++i) {
+        failed = memcmp(doc + i, write_errors, sizeof(write_errors)) == 0;
+        code = failed ? -1 : code;
+    }
     if ((kind & K_STATEMENT) != 0U) {
         db_result(s, failed ? code : 0, failed ? msg : NULL, failed ? msg_len : 0U, false);
         const char *key = (kind & 15U) == K_UPDATE ? "nModified" : "n";
