@@ -185,6 +185,20 @@ static void telnet_erase(void **state)
     text_field(0U, REMOTE_USER, "xxxy", false);
 }
 
+static void telnet_erase_filtered(void **state)
+{
+    (void)state;
+    start(REMOTE_TELNET);
+    LINE(1U, "login: ");
+    LINE(0U, "a\t\xff\xf7"
+             "b\xff\xff\xff\xf7"
+             "x\t\xff\xf7\xff\xf7"
+             "cd\r\n");
+    finish(REMOTE_INCOMPLETE);
+    assert_int_equal(f.emitted, 1U);
+    text_field(0U, REMOTE_USER, "abcd", false);
+}
+
 static void rdp_negotiation(void **state)
 {
     (void)state;
@@ -248,7 +262,7 @@ int main(void)
         cmocka_unit_test(ssh_versions_gap),   cmocka_unit_test(telnet_auth),
         cmocka_unit_test(rdp_negotiation),    cmocka_unit_test(vnc_auth),
         cmocka_unit_test(reject_and_timeout), cmocka_unit_test(telnet_retry_incomplete),
-        cmocka_unit_test(telnet_erase),
+        cmocka_unit_test(telnet_erase),       cmocka_unit_test(telnet_erase_filtered),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
