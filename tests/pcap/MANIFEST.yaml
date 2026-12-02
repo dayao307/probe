@@ -806,6 +806,36 @@ samples:
   sha256: 5947cf899f08dadba5566da3f6254b5042b56f841cee58a7ef16993b00043559
   size_bytes: 158
   expected_points: 基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充
+- file: tests/pcap/protocols/smb-cifs/ntlm-login.pcap
+  kind: protocol
+  category: smb-cifs
+  name: T36 SMB NTLM 登录与 Tree Connect
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T36-part1/tests/pcap/gen/generate_smb.py
+  license: 项目自有
+  sha256: c18f04cf0f7e9cd544d7a96254e7026de0868adf3aca2c4718ee08c7e931e2dc
+  size_bytes: 4554
+  expected_points: SMB 3.1.1 协商、SPNEGO/NTLMSSP 两轮登录（AUTHENTICATE 7 字节切分）、复合 Tree Connect 成功/拒绝及 UTF-16 中文共享名；RTC/pipeline3 话单逐字段一致
+- file: tests/pcap/protocols/smb-cifs/netbios-fail.pcap
+  kind: protocol
+  category: smb-cifs
+  name: T36 SMB NetBIOS 登录失败
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T36-part1/tests/pcap/gen/generate_smb.py
+  license: 项目自有
+  sha256: 9a0eb5839785041bc18dbd5e54cf72e8f9c80a7c597f846d260be698ff072e98
+  size_bytes: 1745
+  expected_points: TCP 139 NetBIOS 会话请求/保活、SMB1 多协议协商升级 SMB 2.1、OEM NTLMSSP 登录失败、未应答 Tree Connect 会话结束冲刷；RTC/pipeline3 话单逐字段一致
+- file: tests/pcap/protocols/smb-cifs/encrypted.pcap
+  kind: protocol
+  category: smb-cifs
+  name: T36 SMB3 加密会话
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T36-part1/tests/pcap/gen/generate_smb.py
+  license: 项目自有
+  sha256: 0f920a13a98552235e23056c467666eb9dfcb114a657dd1ddbfe6174abfc8a3c
+  size_bytes: 1408
+  expected_points: SMB 3.0 加密能力、Session Setup ENCRYPT_DATA 及 Transform 加密消息只记元数据；RTC/pipeline3 话单逐字段一致
 - file: tests/pcap/protocols/ssh/sample-01.pcap
   kind: protocol
   category: ssh

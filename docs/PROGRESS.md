@@ -27,8 +27,8 @@
 | 16 | T32 | 已完成 | #30 | 1 | UDP/TCP DNS、事务话单和双调度回归完成；双平台门禁均 0 失败，1 小时模糊测试通过 |
 | 17 | T33 | 已合并 | 第 1 部分：#29；第 2 部分：#32 | 2 | TLS 已合入；第 2 部分实现 QUIC v1 Initial 解密、CRYPTO 重组和 SNI/ALPN；生产接线待接口评审 |
 | 18 | T34 | 已合并 | 第 1 部分：#34；第 2 部分：#35 | 2 | SMTP/POP3/IMAP 命令/应答、认证、STARTTLS、多层 MIME、Base64/QP 解码与附件还原钩子均已完成；双平台门禁 0 失败 |
-| 19 | T35 | 待评审 | #36 | 1 | FTP/TFTP、预期会话与文件还原钩子已实现；双平台门禁 0 失败，1 小时 fuzz 通过 |
-| 20 | T36 | 未开始 | — | 0 | |
+| 19 | T35 | 已合入 | #36 | 1 | FTP/TFTP、预期会话与文件还原钩子已实现；双平台门禁 0 失败，1 小时 fuzz 通过 |
+| 20 | T36 | 进行中 | #37 | 1/2 | 第 1 部分：NetBIOS、协商、NTLMSSP 登录、Tree Connect、加密元数据 |
 | 21 | T37 | 未开始 | — | 0 | |
 | 22 | T39 | 未开始 | — | 0 | |
 | 23 | T38 | 未开始 | — | 0 | |
@@ -62,6 +62,15 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-02｜T36 第 1 部分交接
+
+- **任务/分片**：T36 第 1 部分（`feature/T36-part1`，基于 `origin/main` `2f07908`；T35 #36 已合入）。
+- **完成内容**：新增 `dp/proto/smb`：NetBIOS 流式分帧（含 139 端口会话请求/保活）、SMB2/3 协商版本、复合请求链、多轮 Session Setup 与 NTLMSSP AUTHENTICATE 用户名/域/主机名（UTF-16LE→UTF-8，可配置截断）、Tree Connect 共享路径、SMB3 加密只记元数据；每会话 4 槽事务表、gap 重同步、结束冲刷、模块内检测缓冲区与 TLV 话单。新增 cmocka、3 个自有合成 PCAP 及 8 个样本期望 JSONL（RTC/pipeline3 逐字段 100%）、`fuzz-smb`、`bench-smb`，并接入 `tools/ci_local.sh`。每会话固定 24896 B，x86_64 Tree Connect 27.1 ns/包。
+- **验证（`28da9ab`）**：鲲鹏 920 原生 `tools/ci_local.sh` 通过 30 / 跳过 3 / 失败 0（SMB 上下文 24960 B，Tree Connect 87.0 ns/包）；x86_64 通过 31 / 跳过 5 / 失败 0。`fuzz-smb` 1 小时执行 81,666,644 次，无崩溃、ASan 或 UBSan 报告。PR #37 首轮 Review 2 个问题（OEM 非法 UTF-8、重新登录覆盖未完成事务）已修复。
+- **未完成事项**：PR #37 待评审；第 2 部分 Create/Read/Write/Close、文件名/操作类型/读写字节、delete/rename 与文件还原钩子；T30/T23/T28/T40/T41/T44 生产接线待接口评审。
+- **接口变更申请**：[T36-SMB解析器接线](interface-change/T36-SMB解析器接线.md)；未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：本分片合入后继续 **T36 第 2 部分**（`feature/T36-part2`，Create/Read/Write/Close 跟踪与按 FileId+偏移的文件还原钩子），提示词见 `docs/AI开发提示词.md`「T36 SMB2/3」→「续接提示词（第 2 个会话）」。
 
 ### 2026-12-01｜T35 FTP/TFTP 交接
 

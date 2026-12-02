@@ -1,0 +1,1 @@
+{"record_type":"smb","resp_time_ms":1,"schema_version":"1.0.0","session_id":"0000000000000001","smb_domain":"CORP","smb_encrypted":true,"smb_event":"login","smb_host":"LAPTOP","smb_status":"0x00000000","smb_user":"bob","smb_version":"3.0","ts":1700000000003000000,"txn_seq":1,"txn_state":"complete"}
