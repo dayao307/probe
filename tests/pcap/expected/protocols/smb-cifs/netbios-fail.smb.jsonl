@@ -1,0 +1,2 @@
+{"record_type":"smb","resp_time_ms":1,"schema_version":"1.0.0","session_id":"0000000000000001","smb_domain":"WORKGROUP","smb_encrypted":false,"smb_event":"login","smb_host":"PRINTER","smb_status":"0xC000006D","smb_user":"guest","smb_version":"2.1","ts":1700000000008000000,"txn_seq":1,"txn_state":"complete"}
+{"record_type":"smb","schema_version":"1.0.0","session_id":"0000000000000001","smb_encrypted":false,"smb_event":"tree_connect","smb_share":"\\\\srv\\pub","smb_version":"2.1","ts":1700000000011000000,"txn_seq":2,"txn_state":"incomplete"}

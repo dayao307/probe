@@ -468,6 +468,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "DNS 解析微基准" build/native/dp/proto/dns/bench-dns
     run_gate "邮件协议解析微基准" build/native/dp/proto/smtp/bench-mail
     run_gate "FTP/TFTP 协议解析微基准" build/native/dp/proto/ftp/bench-ftp
+    run_gate "SMB2/3 协议解析微基准" build/native/dp/proto/smb/bench-smb
     run_gate "单输出线程微基准（≥ 5 万条/秒）" \
         build/native/dp/output/bench-output tests/pcap/decode/part1.pcap
     run_gate "单输出线程话单文件写入微基准（≥ 10 万条/秒）" \
