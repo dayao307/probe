@@ -31,7 +31,7 @@
 | 20 | T36 | 已合入 | #37、#38 | 2/2 | SMB2/3 协商/登录/Tree Connect、文件操作跟踪与 FileId + 偏移还原钩子；双平台门禁 0 失败，1 小时 fuzz 通过 |
 | 21 | T37 | 已合入 | #39 | 1/1 | SSH/Telnet/RDP/VNC 解析；双调度 PCAP 逐字段一致，x86 与鲲鹏原生全量门禁均 0 FAIL |
 | 22 | T39 | 未开始 | — | 0 | |
-| 23 | T38 | 待评审 | 第 1 部分：#40；第 2 部分：待创建 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
+| 23 | T38 | 待评审 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
 | 24 | T3A | 未开始 | — | 0 | |
 | 25 | T40 | 未开始 | — | 0 | |
 | 26 | T41 | 未开始 | — | 0 | |
