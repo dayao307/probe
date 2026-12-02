@@ -313,9 +313,13 @@ static struct smb_open_file *oldest_file(struct smb_session *s)
     return oldest;
 }
 
-static void create_file(struct smb_session *s, struct smb_txn *t, const uint8_t *id, uint64_t tsc)
+static void create_file(struct smb_session *s, struct smb_txn *t, const uint8_t *id, uint32_t tree,
+                        uint64_t tsc)
 {
     struct smb_file_key key = t->file_key;
+    if (key.tree_id == 0U && tree != UINT32_MAX) {
+        key.tree_id = tree;
+    }
     key.create_message_id = t->message_id;
     memcpy(key.file_id, id, SMB_FILE_ID_SIZE);
     struct smb_open_file *f = find_file(s, &key, false);
@@ -348,7 +352,7 @@ static void create_file(struct smb_session *s, struct smb_txn *t, const uint8_t 
         struct smb_txn *other = &s->txn[i];
         if (other->used && other->related && other->create_mid == t->message_id &&
             other->file_key.smb_session_id == key.smb_session_id &&
-            other->file_key.tree_id == key.tree_id) {
+            other->file_key.tree_id == t->file_key.tree_id) {
             other->file_key = key;
             other->has_key = true;
         }
@@ -376,7 +380,7 @@ bool smb_file_response(struct smb_session *s, struct smb_dir *d, const uint8_t *
     switch (t->command) {
     case SMB2_CREATE:
         if (success && body >= 88U && structure == 89U) {
-            create_file(s, t, b + 64U, tsc);
+            create_file(s, t, b + 64U, d->chain.tree, tsc);
             return false;
         }
         break;

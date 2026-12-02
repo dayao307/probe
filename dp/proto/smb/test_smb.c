@@ -424,6 +424,54 @@ static void open_file(uint8_t *p, uint64_t mid, uint8_t fid)
     send_file(p, 1U, 3U);
 }
 
+static void append_related(uint8_t *p, uint32_t first, const uint8_t *cmd, uint32_t second)
+{
+    const uint32_t total = first + second;
+    put32(p + 24U, first);
+    memcpy(p + 4U + first, cmd + 4U, second);
+    p[4U + first + 16U] |= SMB2_FLAG_RELATED;
+    p[1] = (uint8_t)(total >> 16U);
+    p[2] = (uint8_t)(total >> 8U);
+    p[3] = (uint8_t)total;
+}
+
+static void test_tree_create_compound(void **state)
+{
+    (void)state;
+    uint8_t p[512], cmd[256];
+    uint8_t *b = file_message(p, SMB2_TREE_CONNECT, false, 0U, 1U, 16U, 9U);
+    put32(p + 40U, 0U);
+    put16(b + 4U, 72U);
+    put16(b + 6U, 8U);
+    memcpy(b + 8U, "\\\0s\0\\\0x\0", 8U);
+    b = file_message(cmd, SMB2_CREATE, false, 0U, 2U, 58U, 57U);
+    memset(cmd + 40U, 0xff, 12U);
+    put16(b + 44U, SMB2_HDR + 56U);
+    put16(b + 46U, 2U);
+    b[56] = 'x';
+    append_related(p, SMB2_HDR + 16U, cmd, SMB2_HDR + 58U);
+    send_file(p, 0U, 29U);
+
+    (void)file_message(p, SMB2_TREE_CONNECT, true, 0U, 1U, 16U, 16U);
+    b = file_message(cmd, SMB2_CREATE, true, 0U, 2U, 88U, 89U);
+    memset(cmd + 40U, 0xff, 12U);
+    b[64] = 0x55U;
+    append_related(p, SMB2_HDR + 16U, cmd, SMB2_HDR + 88U);
+    send_file(p, 1U, 37U);
+    assert_int_equal(fx.begins, 1U);
+
+    b = file_message(p, SMB2_CLOSE, false, 0U, 3U, 24U, 24U);
+    b[8] = 0x55U;
+    send_file(p, 0U, sizeof(p));
+    (void)file_message(p, SMB2_CLOSE, true, 0U, 3U, 60U, 60U);
+    send_file(p, 1U, sizeof(p));
+    assert_int_equal(fx.ends, 1U);
+    assert_int_equal(fx.end.key.tree_id, 5U);
+    assert_int_equal(fx.end.state, SMB_COMPLETE);
+    assert_int_equal(fx.last[1].actions, SMB_ACT_CREATE | SMB_ACT_CLOSE);
+    assert_memory_equal(fx.last[1].file_name_b, "x", 1U);
+}
+
 static void test_file_io(void **state)
 {
     (void)state;
@@ -510,6 +558,7 @@ int main(void)
         cmocka_unit_test_setup_teardown(test_oversize_and_chain, setup, teardown),
         cmocka_unit_test_setup_teardown(test_utf16_and_probe, setup, teardown),
         cmocka_unit_test_setup_teardown(test_file_io, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_tree_create_compound, setup, teardown),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
