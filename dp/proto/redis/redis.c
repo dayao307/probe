@@ -202,9 +202,7 @@ static void arg_begin(struct db_session *s)
     } else if (r->hello == 2U) {
         r->redact = true;
     }
-    if (i < 4U) {
-        r->word_len[i] = 0U;
-    }
+    r->word_len[i < 4U ? i : 3U] = 0U;
     if (!r->redact && i != 0U) {
         if (r->sql_len < s->w->cfg.sql_max) {
             r->sql[r->sql_len++] = ' ';
@@ -217,11 +215,13 @@ static void arg_begin(struct db_session *s)
 static void arg_bytes(struct db_session *s, const uint8_t *p, uint32_t n)
 {
     struct db_redis *r = &s->wire.redis;
-    if (r->arg < 4U) {
-        const uint32_t room = DB_NAME_MAX - r->word_len[r->arg];
+    const uint32_t w = r->arg < 4U ? r->arg : 3U;
+    const bool quote = r->inline_cmd && n == 1U && (*p == '"' || *p == '\'');
+    if (!quote && (!r->redact || (r->inline_cmd && r->arg == 1U))) {
+        const uint32_t room = DB_NAME_MAX - r->word_len[w];
         const uint32_t take = n < room ? n : room;
-        memcpy(r->word[r->arg] + r->word_len[r->arg], p, take);
-        r->word_len[r->arg] = (uint16_t)(r->word_len[r->arg] + take);
+        memcpy(r->word[w] + r->word_len[w], p, take);
+        r->word_len[w] = (uint16_t)(r->word_len[w] + take);
     }
     if (r->redact) {
         return;
@@ -246,7 +246,7 @@ static void arg_end(struct db_session *s)
             r->hello = 2U;
         } else if (r->hello == 2U) {
             r->hello = 3U;
-        } else if (r->hello == 0U && r->arg < 4U && word_is(r, r->arg, "auth")) {
+        } else if (r->hello == 0U && word_is(r, i, "auth")) {
             r->hello = 1U;
         }
     }
@@ -266,9 +266,7 @@ static void command_end(struct db_session *s)
         const unsigned u = r->arg == 3U ? 1U : 0U;
         r->change_len = u != 0U ? r->word_len[1] : 7U;
         memcpy(r->change, u != 0U ? r->word[1] : (const uint8_t *)"default", r->change_len);
-    } else if (kind == K_SELECT && r->arg >= 2U) {
-        r->change_len = r->word_len[1];
-        memcpy(r->change, r->word[1], r->change_len);
+        memset(r->word[1], 0, sizeof(r->word) - sizeof(r->word[0]));
     } else if (kind == K_HELLO && r->hello < 2U) {
         kind = K_PLAIN;
     }
@@ -276,16 +274,19 @@ static void command_end(struct db_session *s)
     if (t != NULL) {
         t->sql_type = type;
         r->kind[t - s->pending] = kind;
-        if (kind == K_AUTH || kind == K_SELECT || kind == K_HELLO) {
+        if (kind == K_AUTH || kind == K_HELLO) {
             r->change_kind = kind;
             r->change_seq = t->seq;
         }
+    }
+    if (kind == K_SELECT && r->arg >= 2U) {
+        db_identity_set(s, false, r->word[1], r->word_len[1], false);
     }
     reset_command(r);
 }
 
 /* 读取十进制头部行，返回消费字节或 UINT32_MAX 表示错误。 / Read a decimal header line. */
-static uint32_t number(struct db_redis *r, const uint8_t *p, uint32_t n, bool *done)
+static uint32_t number(struct db_redis_num *r, const uint8_t *p, uint32_t n, bool *done)
 {
     *done = false;
     for (uint32_t i = 0U; i < n; ++i) {
@@ -317,6 +318,7 @@ static uint32_t number(struct db_redis *r, const uint8_t *p, uint32_t n, bool *d
 static enum proto_parse_status request(struct db_session *s, const uint8_t *p, uint32_t n)
 {
     struct db_redis *r = &s->wire.redis;
+    struct db_redis_num *q = &r->num[0];
     for (uint32_t pos = 0U; pos < n && !s->stopped;) {
         bool done;
         uint32_t used;
@@ -327,9 +329,9 @@ static enum proto_parse_status request(struct db_session *s, const uint8_t *p, u
                 return PROTO_PARSE_OK;
             }
             reset_command(r);
-            r->line = 0U;
-            r->value = 0U;
-            r->negative = false;
+            q->line = 0U;
+            q->value = 0U;
+            q->negative = false;
             if (p[pos] == '*') {
                 r->inline_cmd = false;
                 r->req = REQ_ARRAY;
@@ -344,7 +346,7 @@ static enum proto_parse_status request(struct db_session *s, const uint8_t *p, u
             break;
         case REQ_ARRAY:
         case REQ_BULK_HDR:
-            used = number(r, p + pos, n - pos, &done);
+            used = number(q, p + pos, n - pos, &done);
             if (used == UINT32_MAX) {
                 return PROTO_PARSE_REJECT;
             }
@@ -353,30 +355,30 @@ static enum proto_parse_status request(struct db_session *s, const uint8_t *p, u
                 break;
             }
             if (r->req == REQ_ARRAY) {
-                if (r->negative || r->value == 0U) {
+                if (q->negative || q->value == 0U) {
                     r->req = REQ_IDLE;
                     break;
                 }
-                if (r->value > REDIS_ARGS_MAX) {
+                if (q->value > REDIS_ARGS_MAX) {
                     return PROTO_PARSE_LIMIT;
                 }
-                r->args = (uint32_t)r->value;
+                r->args = (uint32_t)q->value;
                 r->req = REQ_DOLLAR;
                 break;
             }
-            if (r->negative || r->value > REDIS_BULK_MAX) {
-                return r->negative ? PROTO_PARSE_REJECT : PROTO_PARSE_LIMIT;
+            if (q->negative || q->value > REDIS_BULK_MAX) {
+                return q->negative ? PROTO_PARSE_REJECT : PROTO_PARSE_LIMIT;
             }
-            r->bulk = r->value;
+            q->bulk = q->value;
             arg_begin(s);
-            r->req = r->bulk == 0U ? REQ_BULK_CR : REQ_BULK;
+            r->req = q->bulk == 0U ? REQ_BULK_CR : REQ_BULK;
             break;
         case REQ_BULK: {
-            const uint32_t take = (uint64_t)(n - pos) < r->bulk ? n - pos : (uint32_t)r->bulk;
+            const uint32_t take = (uint64_t)(n - pos) < q->bulk ? n - pos : (uint32_t)q->bulk;
             arg_bytes(s, p + pos, take);
             pos += take;
-            r->bulk -= take;
-            if (r->bulk == 0U) {
+            q->bulk -= take;
+            if (q->bulk == 0U) {
                 r->req = REQ_BULK_CR;
             }
             break;
@@ -403,14 +405,14 @@ static enum proto_parse_status request(struct db_session *s, const uint8_t *p, u
             if (p[pos++] != '$') {
                 return PROTO_PARSE_REJECT;
             }
-            r->line = 0U;
-            r->value = 0U;
-            r->negative = false;
+            q->line = 0U;
+            q->value = 0U;
+            q->negative = false;
             r->req = REQ_BULK_HDR;
             break;
         case REQ_INLINE: {
             const uint8_t c = p[pos++];
-            if (++r->line > REDIS_LINE_MAX) {
+            if (++q->line > REDIS_LINE_MAX) {
                 return PROTO_PARSE_LIMIT;
             }
             if (c == '\n') {
@@ -444,12 +446,13 @@ static enum proto_parse_status request(struct db_session *s, const uint8_t *p, u
 static void reply_done(struct db_session *s)
 {
     struct db_redis *r = &s->wire.redis;
-    if (r->attr || r->push) {
+    struct db_txn *t = db_front(s);
+    if (r->attr || (r->push && (t == NULL || r->kind[s->oldest] != K_STOP))) {
         r->attr = false;
         r->push = false;
         return;
     }
-    struct db_txn *t = db_front(s);
+    r->push = false;
     uint8_t kind = K_PLAIN;
     if (t != NULL) {
         kind = r->kind[s->oldest];
@@ -457,11 +460,11 @@ static void reply_done(struct db_session *s)
             db_result(s, -1, r->msg, r->msg_len, r->msg_cut);
         } else {
             db_result(s, 0, NULL, 0U, false);
-            if (kind == K_ROWS && r->top == ':' && !r->negative) {
-                db_rows(s, r->value);
+            if (kind == K_ROWS && r->top == ':' && !r->num[1].negative) {
+                db_rows(s, r->num[1].value);
             }
             if (t->seq == r->change_seq && r->change_kind != K_PLAIN) {
-                db_identity_set(s, r->change_kind != K_SELECT, r->change, r->change_len, false);
+                db_identity_set(s, true, r->change, r->change_len, false);
                 r->change_kind = K_PLAIN;
             }
         }
@@ -483,6 +486,7 @@ static void element_done(struct db_session *s)
 static enum proto_parse_status response(struct db_session *s, const uint8_t *p, uint32_t n)
 {
     struct db_redis *r = &s->wire.redis;
+    struct db_redis_num *q = &r->num[1];
     for (uint32_t pos = 0U; pos < n && !s->stopped;) {
         switch (r->rep) {
         case REP_TYPE: {
@@ -500,9 +504,9 @@ static enum proto_parse_status response(struct db_session *s, const uint8_t *p, 
                 return PROTO_PARSE_REJECT;
             }
             r->reply_type = c;
-            r->line = 0U;
-            r->value = 0U;
-            r->negative = false;
+            q->line = 0U;
+            q->value = 0U;
+            q->negative = false;
             r->rep = REP_LINE;
             break;
         }
@@ -511,7 +515,7 @@ static enum proto_parse_status response(struct db_session *s, const uint8_t *p, 
             const bool numeric = strchr(":$*!=%~>|", t) != NULL;
             if (numeric) {
                 bool done;
-                const uint32_t used = number(r, p + pos, n - pos, &done);
+                const uint32_t used = number(q, p + pos, n - pos, &done);
                 if (used == UINT32_MAX) {
                     return PROTO_PARSE_REJECT;
                 }
@@ -521,7 +525,7 @@ static enum proto_parse_status response(struct db_session *s, const uint8_t *p, 
                 }
             } else {
                 const uint8_t c = p[pos++];
-                if (++r->line > REDIS_LINE_MAX) {
+                if (++q->line > REDIS_LINE_MAX) {
                     return PROTO_PARSE_LIMIT;
                 }
                 if (c != '\n') {
@@ -537,27 +541,27 @@ static enum proto_parse_status response(struct db_session *s, const uint8_t *p, 
             }
             r->rep = REP_TYPE;
             if (t == ':' || t == '+' || t == '-' || t == '_' || t == '#' || t == ',' || t == '(' ||
-                r->negative) {
+                q->negative) {
                 element_done(s);
             } else if (t == '$' || t == '!' || t == '=') {
-                r->bulk = r->value;
-                if (r->bulk > REDIS_BULK_MAX) {
+                q->bulk = q->value;
+                if (q->bulk > REDIS_BULK_MAX) {
                     return PROTO_PARSE_LIMIT;
                 }
-                r->rep = r->bulk == 0U ? REP_BULK_CR : REP_BULK;
+                r->rep = q->bulk == 0U ? REP_BULK_CR : REP_BULK;
             } else {
                 const uint64_t mult = t == '%' || t == '|' ? 2U : 1U;
-                if (r->value > REDIS_PENDING_MAX / mult ||
-                    r->pending > REDIS_PENDING_MAX - r->value * mult) {
+                if (q->value > REDIS_PENDING_MAX / mult ||
+                    r->pending > REDIS_PENDING_MAX - q->value * mult) {
                     return PROTO_PARSE_LIMIT;
                 }
-                r->pending += r->value * mult;
+                r->pending += q->value * mult;
                 element_done(s);
             }
             break;
         }
         case REP_BULK: {
-            const uint32_t take = (uint64_t)(n - pos) < r->bulk ? n - pos : (uint32_t)r->bulk;
+            const uint32_t take = (uint64_t)(n - pos) < q->bulk ? n - pos : (uint32_t)q->bulk;
             if (r->reply_type == '!' && r->pending == 1U) {
                 const uint32_t room = s->w->cfg.msg_max - r->msg_len;
                 const uint32_t copy = take < room ? take : room;
@@ -566,8 +570,8 @@ static enum proto_parse_status response(struct db_session *s, const uint8_t *p, 
                 r->msg_cut = r->msg_cut || copy < take;
             }
             pos += take;
-            r->bulk -= take;
-            if (r->bulk == 0U) {
+            q->bulk -= take;
+            if (q->bulk == 0U) {
                 r->rep = REP_BULK_CR;
             }
             break;
