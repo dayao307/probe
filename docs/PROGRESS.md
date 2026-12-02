@@ -67,8 +67,9 @@
 
 - **任务/分片**：T37（`feature/T37-remote`，单分片，基于 `origin/main` `1a91593`）。
 - **完成内容**：SSH 双向标识和 KEXINIT/HASSH、Telnet 提示驱动用户名与显式认证结果、RDP Cookie 和安全协商、VNC 双向版本与可观察认证结果。新增固定上下文池、生命周期注册表、检测缓冲区和 remote TLV 话单，以及 cmocka、PCAP 双调度回归、四个 libFuzzer 目标和微基准。
-- **验证**：RTC/pipeline3 共 24 个 PCAP、26 条话单，264/264 字段一致；x86_64 会话上下文 18112 B，SSH/Telnet/RDP/VNC 分别 37.08/34.44/33.27/36.98 ns/包。aarch64 交叉编译 + qemu-user：cmocka 5/5。
-- **1 小时 libFuzzer**：四个目标均在 3601 秒后正常结束，无崩溃或 ASan/UBSan 报错。执行次数：SSH 563,118,530；Telnet 71,486,884；RDP 881,286,940；VNC 903,075,956。
+- **验证**：RTC/pipeline3 共 25 个 PCAP、28 条话单，286/286 字段一致；x86_64 会话上下文 18112 B，SSH/Telnet/RDP/VNC 初版分别 37.08/34.44/33.27/36.98 ns/包。aarch64 交叉编译 + qemu-user（评审修复前）：cmocka 5/5。
+- **评审修复**：Telnet 未完成重试不继承上一次认证失败；用户名编辑支持 IAC EC/EL，并在超出缓冲上限后正确处理退格。
+- **1 小时 libFuzzer（评审修复前）**：四个目标均在 3601 秒后正常结束，无崩溃或 ASan/UBSan 报错。执行次数：SSH 563,118,530；Telnet 71,486,884；RDP 881,286,940；VNC 903,075,956。
 - **全量门禁**：fuzz 结束后重跑 x86_64 `tools/ci_local.sh`，通过 32、跳过 5、失败 0；上次失败的 `test_dp_cfgsw:test_concurrent` 本次通过。鲲鹏原生：待补（通过 — / 跳过 — / 失败 —）。
 - **未完成事项**：鲲鹏原生 `tools/ci_local.sh` 须由接入的机器执行；生产 T30/T23/T28/T40/T41 接线待接口评审。
 - **接口变更申请**：[T37 远程访问解析器接线](interface-change/T37-远程访问解析器接线.md)；未修改冻结的 `dp/include/`、`schema/`。

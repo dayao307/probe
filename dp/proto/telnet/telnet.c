@@ -3,6 +3,7 @@
 #include "remote_internal.h"
 
 enum iac_state { TEXT, IAC, OPTION, SUBNEG, SUBNEG_IAC };
+enum { ERASE_CHARACTER = 247, ERASE_LINE = 248 };
 
 bool telnet_probe(const uint8_t *p, uint32_t len, uint8_t dir)
 {
@@ -35,7 +36,6 @@ static void server(struct remote_session *s, struct remote_dir *d, uint8_t c)
         s->expect_user = true;
         s->observed = true;
         s->dir[0].used = 0U;
-        s->dir[0].overflow = false;
     } else if (suffix(d, "password:")) {
         s->expect_user = false;
         s->dir[0].used = 0U;
@@ -49,15 +49,23 @@ static void server(struct remote_session *s, struct remote_dir *d, uint8_t c)
     }
 }
 
+static void erase_character(struct remote_dir *d)
+{
+    if (d->used > 0U) {
+        --d->used;
+    }
+}
+
 static void client(struct remote_session *s, struct remote_dir *d, uint8_t c)
 {
     if (!s->expect_user) {
         return;
     }
     if (c == '\r' || c == '\n') {
-        if (d->used != 0U || d->overflow) {
+        if (d->used != 0U) {
             remote_auth_result(s, REMOTE_UNKNOWN);
-            remote_text_set(s, REMOTE_USER, 0U, d->bytes, d->used, d->overflow);
+            remote_text_set(s, REMOTE_USER, 0U, d->bytes,
+                            RTE_MIN(d->used, (uint16_t)REMOTE_TEXT_MAX), d->used > REMOTE_TEXT_MAX);
             s->expect_user = false;
             s->expect_result = true;
             if (s->rec.attempts != UINT32_MAX) {
@@ -66,14 +74,13 @@ static void client(struct remote_session *s, struct remote_dir *d, uint8_t c)
         }
         d->used = 0U;
     } else if (c == 8U || c == 127U) {
-        if (d->used > 0U && !d->overflow) {
-            --d->used;
-        }
+        erase_character(d);
     } else if (c >= 0x20U && c <= 0x7eU) {
         if (d->used < REMOTE_TEXT_MAX) {
-            d->bytes[d->used++] = c;
-        } else {
-            d->overflow = true;
+            d->bytes[d->used] = c;
+        }
+        if (d->used < UINT16_MAX) {
+            ++d->used;
         }
     }
 }
@@ -99,6 +106,13 @@ enum proto_parse_status telnet_parse(struct remote_session *s, uint8_t dir, cons
             }
             break;
         case IAC:
+            if (dir == 0U && s->expect_user) {
+                if (c == ERASE_CHARACTER) {
+                    erase_character(d);
+                } else if (c == ERASE_LINE) {
+                    d->used = 0U;
+                }
+            }
             if (c >= 251U && c <= 254U) {
                 d->phase = OPTION;
                 s->observed = true;

@@ -14,7 +14,7 @@
 struct remote_dir {
     uint16_t used, need;
     uint8_t phase, lines;
-    bool done, overflow;
+    bool done;
     uint8_t bytes[REMOTE_SSH_FRAME_MAX];
 };
 

@@ -155,6 +155,36 @@ static void telnet_retry_incomplete(void **state)
     text_field(1U, REMOTE_USER, "bob", false);
 }
 
+static void telnet_erase(void **state)
+{
+    (void)state;
+    uint8_t long_user[REMOTE_TEXT_MAX + 1U];
+    memset(long_user, 'x', sizeof(long_user));
+
+    start(REMOTE_TELNET);
+    LINE(1U, "login: ");
+    bytes(0U, long_user, sizeof(long_user));
+    LINE(0U, "\xff\xf8"
+             "ax\xff\xf7"
+             "bx\x7f"
+             "cx\x08"
+             "d\r\n");
+    finish(REMOTE_INCOMPLETE);
+    assert_int_equal(f.emitted, 1U);
+    text_field(0U, REMOTE_USER, "abcd", false);
+
+    start(REMOTE_TELNET);
+    LINE(1U, "login: ");
+    bytes(0U, long_user, sizeof(long_user));
+    for (size_t i = 0U; i < sizeof(long_user) - 3U; ++i) {
+        LINE(0U, "\xff\xf7");
+    }
+    LINE(0U, "y\r\n");
+    finish(REMOTE_INCOMPLETE);
+    assert_int_equal(f.emitted, 1U);
+    text_field(0U, REMOTE_USER, "xxxy", false);
+}
+
 static void rdp_negotiation(void **state)
 {
     (void)state;
@@ -218,6 +248,7 @@ int main(void)
         cmocka_unit_test(ssh_versions_gap),   cmocka_unit_test(telnet_auth),
         cmocka_unit_test(rdp_negotiation),    cmocka_unit_test(vnc_auth),
         cmocka_unit_test(reject_and_timeout), cmocka_unit_test(telnet_retry_incomplete),
+        cmocka_unit_test(telnet_erase),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

@@ -46,7 +46,7 @@ def ssh():
 def telnet(retry_success=True):
     messages = [
         (1, b"\xff\xfb\x01\xff\xfa\x18\x00ignore\xff\xf0Expected login: ", 2),
-        (0, b"alx\x08ice\r\n", 1),
+        (0, b"discard\xff\xf8alx\xff\xf7icX\x7fe\r\n", 1),
         (1, b"Password: ", 3),
         (0, b"synthetic-placeholder\r\n", 2),
         (1, b"Login incorrect\r\n", 4),
