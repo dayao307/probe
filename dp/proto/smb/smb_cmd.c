@@ -11,13 +11,25 @@ static uint64_t elapsed(const struct smb_worker *w, uint64_t start, uint64_t end
     return end > start ? (uint64_t)((__uint128_t)(end - start) * 1000U / w->cfg.tsc_hz) : 0U;
 }
 
+/* OEM 字节按 Latin-1 转 UTF-8，保证输出总是合法 UTF-8；按完整字符截断。 */
 struct smb_text smb_bytes(uint8_t *out, uint16_t cap, const uint8_t *in, uint32_t n)
 {
-    const uint16_t len = n > cap ? cap : (uint16_t)n;
-    if (len != 0U) {
-        memcpy(out, in, len);
+    struct smb_text t = {0U, false};
+    for (uint32_t i = 0U; i < n; ++i) {
+        const unsigned k = in[i] < 0x80U ? 1U : 2U;
+        if ((uint32_t)t.len + k > cap) {
+            t.truncated = true;
+            break;
+        }
+        if (k == 1U) {
+            out[t.len] = in[i];
+        } else {
+            out[t.len] = (uint8_t)(0xC0U | in[i] >> 6U);
+            out[t.len + 1U] = (uint8_t)(0x80U | (in[i] & 0x3FU));
+        }
+        t.len = (uint16_t)(t.len + k);
     }
-    return (struct smb_text){len, n > cap};
+    return t;
 }
 
 /* UTF-16LE → UTF-8；超出 cap 时按完整字符截断，非法代理对替换为 U+FFFD。 */
@@ -133,8 +145,8 @@ static struct smb_txn *txn_open(struct smb_session *s, uint16_t cmd, uint64_t mi
         /* 多轮 Session Setup 复用同一事务。 */
         for (unsigned i = 0U; i < SMB_TXN_MAX && t == NULL; ++i) {
             struct smb_txn *c = &s->txn[i];
-            if (c->used && !c->awaiting && c->command == cmd &&
-                (sid == 0U || c->rec.smb_session_id == sid)) {
+            if (c->used && !c->awaiting && c->command == cmd && sid != 0U &&
+                c->rec.smb_session_id == sid) {
                 t = c;
             }
         }

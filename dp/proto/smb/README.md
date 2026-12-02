@@ -26,8 +26,8 @@
   SessionId）复用同一事务；最终应答时输出 `login` 话单，`resp_time_ms` 取最后一轮请求到最终应答。
 - **NTLMSSP**：在安全缓冲区内线性查找 `NTLMSSP\0` 签名（兼容 SPNEGO 封装与裸 NTLMSSP），只解析
   AUTHENTICATE（Type 3）。Domain/User/Workstation 的 offset/length 均以 NTLMSSP 消息长度校验；
-  `NEGOTIATE_UNICODE` 时 UTF-16LE 转 UTF-8（非法代理对替换为 U+FFFD，按完整字符截断），否则按 OEM 字节
-  原样截断。Kerberos 登录无 NTLMSSP，只输出状态与版本。
+  `NEGOTIATE_UNICODE` 时 UTF-16LE 转 UTF-8（非法代理对替换为 U+FFFD，按完整字符截断），否则把 OEM 字节按
+  Latin-1 转 UTF-8（保证输出为合法 UTF-8）。Kerberos 登录无 NTLMSSP，只输出状态与版本。
 - **身份继承**：成功登录的身份按 SessionId 保存一份；同 SessionId 的 `tree_connect` 话单携带
   `smb_user/smb_domain/smb_host`。
 - **版本**：取 Negotiate 应答的 DialectRevision；0x0202/0x0210/0x0300/0x0302/0x0311 分别输出

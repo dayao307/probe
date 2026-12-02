@@ -309,6 +309,11 @@ static void test_utf16_and_probe(void **state)
                         "\xef\xbf\xbd"
                         "a",
                         4U);
+    static const uint8_t oem[] = {'A', 0xE9, 0xFF};
+    t = smb_bytes(out, 4U, oem, sizeof(oem));
+    assert_int_equal(t.len, 3U);
+    assert_true(t.truncated);
+    assert_memory_equal(out, "A\xc3\xa9", 3U);
     static const uint8_t good[] = {0, 0, 0, 64, 0xfe, 'S', 'M', 'B'};
     assert_true(smb_probe(good, sizeof(good), 0U));
     assert_false(smb_probe(good + 1U, sizeof(good) - 1U, 0U));
