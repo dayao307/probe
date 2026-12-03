@@ -1,5 +1,7 @@
 #include "../auth/auth_internal.h"
 
+#define LDAP_SASL_MECHANISM_MAX 20U
+
 static bool next_tag(struct ber_view *v, uint8_t tag, struct ber_view *value)
 {
     struct ber_tlv t;
@@ -123,10 +125,18 @@ bool ldap_message(struct auth_session *s, struct ber_view v, uint8_t dir)
             (method.tag != 0x80U && method.tag != 0xa3U)) {
             return false;
         }
-        if (method.tag == 0xa3U) {
-            for (unsigned i = 0U; i < AUTH_TXN_MAX; ++i) {
-                struct auth_txn *t = &s->tx[i];
-                if (t->active && t->continuation) {
+        struct ber_view mechanism = {0};
+        if (method.tag == 0xa3U &&
+            (!next_tag(&method.value, 4U, &mechanism) || mechanism.len == 0U ||
+             mechanism.len > LDAP_SASL_MECHANISM_MAX ||
+             (method.value.len != 0U && !ber_unwrap(method.value, 4U, &x)))) {
+            return false;
+        }
+        for (unsigned i = 0U; i < AUTH_TXN_MAX; ++i) {
+            struct auth_txn *t = &s->tx[i];
+            if (t->active && t->continuation) {
+                if (mechanism.len != 0U && t->state_len == mechanism.len &&
+                    memcmp(t->state_token, mechanism.data, mechanism.len) == 0) {
                     t->id = id;
                     t->continuation = false;
                     if (dn.len != 0U) {
@@ -135,9 +145,14 @@ bool ldap_message(struct auth_session *s, struct ber_view v, uint8_t dir)
                     auth_inspect(s, t, dir);
                     return true;
                 }
+                auth_abandon(s, t);
             }
         }
         struct auth_txn *t = auth_begin(s, id);
+        if (mechanism.len != 0U) {
+            memcpy(t->state_token, mechanism.data, mechanism.len);
+            t->state_len = (uint8_t)mechanism.len;
+        }
         identity(s, t, dn);
         auth_inspect(s, t, dir);
         return true;
@@ -150,7 +165,7 @@ bool ldap_message(struct auth_session *s, struct ber_view v, uint8_t dir)
     if (t == NULL) {
         return true;
     }
-    if (number == 14U) {
+    if (number == 14U && t->state_len != 0U) {
         t->continuation = true;
         return true;
     }

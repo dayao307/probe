@@ -45,13 +45,14 @@ static void inspect(void *opaque, struct dp_flow *f, uint8_t dir, const struct d
     }
 }
 
-static void start(struct fixture *f, enum auth_proto proto)
+static void start_with_emit(struct fixture *f, enum auth_proto proto,
+                            bool (*on_record)(void *, const struct auth_record *))
 {
     struct auth_config config;
     auth_config_default(&config, 1000U);
     config.sessions = 1U;
     config.field_max[AUTH_USER] = 3U;
-    config.emit = emit;
+    config.emit = on_record;
     config.inspect = inspect;
     config.arg = f;
     f->proto = proto;
@@ -61,6 +62,8 @@ static void start(struct fixture *f, enum auth_proto proto)
     assert_non_null(f->session =
                         auth_registry[proto].session_init(f->worker, proto, &f->flow, &f->meta));
 }
+
+static void start(struct fixture *f, enum auth_proto proto) { start_with_emit(f, proto, emit); }
 
 static void close_fixture(struct fixture *f)
 {
@@ -153,6 +156,55 @@ static void test_ldap_skip_large_frame(void **state)
     close_fixture(&f);
 }
 
+static bool emit_mechanism_change(void *opaque, const struct auth_record *r)
+{
+    struct fixture *f = opaque;
+    assert_int_equal(r->txn_seq, f->records + 1U);
+    if (f->records == 0U) {
+        assert_int_equal(r->state, AUTH_INCOMPLETE);
+        assert_int_equal(r->result, AUTH_UNKNOWN);
+        assert_int_equal(r->fields[AUTH_USER].len, 3U);
+        assert_memory_equal(r->fields[AUTH_USER].bytes, "sam", 3U);
+    } else {
+        assert_int_equal(f->records, 1U);
+        assert_int_equal(r->state, AUTH_COMPLETE);
+        assert_int_equal(r->result, AUTH_SUCCESS);
+        assert_int_equal(r->fields[AUTH_USER].len, 0U);
+        assert_int_equal(r->resp_time_ms, 5U);
+    }
+    ++f->records;
+    return true;
+}
+
+static void test_ldap_change_sasl_mechanism(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    start_with_emit(&f, AUTH_LDAP, emit_mechanism_change);
+    static const uint8_t gssapi[] = {
+        0x30U, 24U, 2U,  1U,    1U, 0x60U, 19U, 2U,  1U,  3U,  4U,  4U,  's',
+        'a',   'm', 'u', 0xa3U, 8U, 4U,    6U,  'G', 'S', 'S', 'A', 'P', 'I',
+    };
+    static const uint8_t plain[] = {
+        0x30U, 19U,   2U, 1U, 2U, 0x60U, 14U, 2U,  1U,  3U,  4U,
+        0U,    0xa3U, 7U, 4U, 5U, 'P',   'L', 'A', 'I', 'N',
+    };
+    uint8_t reply[sizeof(response)];
+    memcpy(reply, response, sizeof(reply));
+    reply[9] = 14U;
+    assert_int_equal(auth_feed(f.session, &f.meta, 0U, gssapi, sizeof(gssapi)), PROTO_PARSE_OK);
+    assert_int_equal(auth_feed(f.session, &f.meta, 1U, reply, sizeof(reply)), PROTO_PARSE_OK);
+    f.meta.timestamp_tsc = 10U;
+    assert_int_equal(auth_feed(f.session, &f.meta, 0U, plain, sizeof(plain)), PROTO_PARSE_OK);
+    assert_int_equal(f.records, 1U);
+    reply[4] = 2U;
+    reply[9] = 0U;
+    f.meta.timestamp_tsc = 15U;
+    assert_int_equal(auth_feed(f.session, &f.meta, 1U, reply, sizeof(reply)), PROTO_PARSE_OK);
+    assert_int_equal(f.records, 2U);
+    close_fixture(&f);
+}
+
 static void test_overflow_gap_pool(void **state)
 {
     (void)state;
@@ -210,6 +262,7 @@ int main(void)
         cmocka_unit_test(test_ber),
         cmocka_unit_test(test_ldap_byte_splits),
         cmocka_unit_test(test_ldap_skip_large_frame),
+        cmocka_unit_test(test_ldap_change_sasl_mechanism),
         cmocka_unit_test(test_overflow_gap_pool),
         cmocka_unit_test(test_radius_recover),
     };
