@@ -32,7 +32,7 @@
 | 21 | T37 | 已合入 | #39 | 1/1 | SSH/Telnet/RDP/VNC 解析；双调度 PCAP 逐字段一致，x86 与鲲鹏原生全量门禁均 0 FAIL |
 | 22 | T39 | 已完成 | 第 1 部分：#42；第 2 部分：本 PR | 2/2 | LDAP/Kerberos/NTLM/RADIUS 与公共有界 BER；DHCP/ARP/ICMP/NTP/SNMP |
 | 23 | T38 | 已合入 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
-| 24 | T3A | 进行中 | 本 PR | 1 | HTTP/2 解析、HPACK、流事务和双调度回归已实现；双架构门禁及长测见交接 |
+| 24 | T3A | 待评审 | 本 PR | 1 | HTTP/2 帧、HPACK、流事务；双架构门禁均 0 FAIL，一小时 fuzz 通过 |
 | 25 | T40 | 未开始 | — | 0 | |
 | 26 | T41 | 未开始 | — | 0 | |
 | 27 | T42 | 未开始 | — | 0 | |
@@ -67,8 +67,10 @@
 
 - **任务**：T3A（`feature/T3A-http2`，基于 `origin/main` 的 `57a58cf`）。
 - **完成内容**：有界 HTTP/2 帧解析、HPACK 静态表/Huffman/按 SETTINGS 协商的方向动态表、prior knowledge 与 h2c Upgrade、流事务、`http.*` 检测缓冲区、话单和缺口降级。新增 cmocka、可再分发的自造 PCAP 与 JSONL 期望、libFuzzer、微基准。
-- **验证**：x86_64 `tools/ci_local.sh` 通过 33 / 跳过 5 / 失败 0（`df2009f`，日志 `build/logs/ci-local-20261203-082810.log`）；代码行覆盖率 83.51%。三个样本在 RTC 与 pipeline3 下均为 4 条话单、60/60 字段匹配；x86_64 上下文 342080 B，微基准 92.4 ns/包。鲲鹏原生门禁和一小时 libFuzzer 最终结果待补。
-- **未完成事项**：鲲鹏原生门禁、长时 fuzz 与生产分发、重组生命周期、检测/话单接线。
+- **验证**：x86_64 `tools/ci_local.sh` 通过 33 / 跳过 5 / 失败 0，退出码 0（`df2009f`，日志 `build/logs/ci-local-20261203-082810.log`）；鲲鹏 79 原生通过 32 / 跳过 3 / 失败 0，退出码 0（`9a3b32e`，日志 `/home/probe-t3a/build/logs/ci-local-20261203-163746.log`）。鲲鹏跳过 aarch64 Meson configure（原生构建覆盖）、T71 热路径性能基准及 Suricata 夜间对照。
+- **回归与性能**：代码行覆盖率 83.51%；三个样本在 RTC 与 pipeline3 下均为 4 条话单、60/60 字段匹配。x86_64 上下文 342080 B、92.4 ns/包；鲲鹏 79 上下文 342144 B、226.4 ns/包。
+- **x86 长时模糊测试**：`fuzz-http2` 退出码 0，日志 `build/logs/t3a-fuzz-1h.log`，输出 `Done 213689449 runs in 3601 second(s)`；无崩溃或 ASan/UBSan 报错。
+- **未完成事项**：生产分发、重组生命周期、检测/话单接线待接口评审。
 - **接口变更申请**：[T3A HTTP/2 解析器接线](interface-change/T3A-HTTP2解析器接线.md)；未更改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：T3A 合入后开始 **T40 规则解析器第 1 部分**（`feature/T40-part1`），见 [AI 开发提示词](AI开发提示词.md#t40-规则解析器)。
 

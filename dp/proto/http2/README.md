@@ -59,13 +59,26 @@
 `.http2.jsonl` 基线。x86_64 的 RTC 与 pipeline3 均为 **4 条话单，60/60 字段
 匹配（100%）**。准确率只代表该回归样本集。
 
-x86_64 本地全量门禁：通过 33 / 跳过 5 / 失败 0；包含 ASan/UBSan 与
-libFuzzer 冒烟。cmocka 与双调度回归覆盖模块实现的 **1129/1352 行（83.51%）**。
+`tools/ci_local.sh` 全量门禁：
 
-`sizeof(struct http2_session)` 在 x86_64 为 **342080 B**。微基准
+| 平台 | 提交 | 通过 / 跳过 / 失败 | 退出码 | 日志 |
+|---|---|---|---|---|
+| x86_64 | `df2009f` | 33 / 5 / 0 | 0 | `build/logs/ci-local-20261203-082810.log` |
+| 鲲鹏 79 原生 | `9a3b32e` | 32 / 3 / 0 | 0 | `/home/probe-t3a/build/logs/ci-local-20261203-163746.log` |
+
+鲲鹏跳过 aarch64 Meson configure（原生构建已覆盖）、T71 热路径性能基准和
+Suricata 夜间对照。cmocka 与双调度回归覆盖模块实现的 **1129/1352 行（83.51%）**。
+x86_64 `fuzz-http2` 连续运行一小时（`build/logs/t3a-fuzz-1h.log`），
+退出码 0，无崩溃或 ASan/UBSan 报错：
+
+```text
+Done 213689449 runs in 3601 second(s)
+```
+
+`sizeof(struct http2_session)` 在 x86_64 为 **342080 B**，在鲲鹏 79 为 **342144 B**。微基准
 `build/native/dp/proto/http2/bench-http2` 重放前言、双向 SETTINGS、
 Huffman 请求和响应（一组 5 个输入片段），包含事务回调，不含 DPDK 收包及 JSONL
-序列化；x86_64 门禁实测 **92.4 ns/包**。可选 T31 解压池为独立的每 Worker 内存，
+序列化；x86_64 门禁实测 **92.4 ns/包**，鲲鹏 79 实测 **226.4 ns/包**。可选 T31 解压池为独立的每 Worker 内存，
 不是每会话开销。
 
 ```sh
@@ -78,7 +91,7 @@ build/fuzz/dp/proto/http2/fuzz-http2 -max_total_time=3600 build/fuzz/corpus-http
 ## 进度
 
 - 已完成：有界流式分帧、HPACK（含 Huffman/动态表）、明文双入口、并发流话单、
-  检测缓冲区，及 cmocka、双调度回归、libFuzzer 入口和微基准。
-- 未完成：鲲鹏原生门禁及一小时模糊测试结果待记录；生产分发接线待接口评审。
-- 下一步：完成双架构验证并合入 T3A，随后开始 T40 规则解析器第 1 部分，
+  检测缓冲区，及 cmocka、双调度回归、双架构门禁、一小时 libFuzzer 和微基准。
+- 未完成：生产分发接线待接口评审。
+- 下一步：T3A 合入后开始 T40 规则解析器第 1 部分，
   见 [开发提示词](../../../docs/AI开发提示词.md#t40-规则解析器)。
