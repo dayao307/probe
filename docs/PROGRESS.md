@@ -67,8 +67,9 @@
 
 - **任务/分片**：T39 第 1 部分（feature/T39-part1，基于 origin/main d8b3058；T38 #41 已合入）。
 - **完成内容**：新增公共有界 BER 读取器（固定栈、12 层深度与节点预算）；LDAP simple/SASL Bind、Kerberos AS/TGS 请求响应与 KRB-ERROR、etype/主体名、NTLMSSP over SMB2/3 Session Setup、RADIUS Access-Request/Accept/Reject/Challenge。新增固定会话池、4 条事务上限、任意字节流式输入、gap/关闭冲刷、字段截断、检测缓冲区和 auth 话单编码；补充各协议合成 PCAP、JSONL 期望、cmocka、模糊测试入口与微基准。
-- **验证**：4 个协议共 6 个 PCAP、12 条话单；RTC/pipeline3 各自逐字段一致，LDAP 67/67、Kerberos 55/55、NTLM 33/33、RADIUS 48/48（合计 203/203，100%）。cmocka 4/4 通过；cmocka 与 PCAP 回归覆盖协议与公共层生产代码 666/784 行（84.95%）。x86_64 每会话固定 39552 B，四协议微基准分别为 119.14、754.23、60.09、39.82 ns/包。四个 x86 ASan/UBSan libFuzzer 入口各运行 3601 秒，分别执行 26445883、26879220、118421152、40846975 次，均退出 0，无崩溃或 sanitizer 报告。
-- **x86 全量门禁**：`tools/ci_local.sh` 通过 32 / 跳过 5 / 失败 0，退出码 0（日志 `build/logs/ci-local-20261203-011847.log`）；包含 ASan/UBSan 单测及 PCAP 回归、aarch64 Meson 配置检查。跳过 protoc、clickhouse-local、鲲鹏原生运行、T71 热路径性能门禁及 Suricata 夜间对照。
+- **验证（`fe2e0c0`）**：4 个协议共 9 个合成 PCAP、18 条话单；RTC 和 pipeline3 各自逐字段一致，LDAP 67/67、Kerberos 106/106、NTLM 50/50、RADIUS 79/79（合计 302/302，100%）。cmocka 6/6 通过。x86_64 每会话固定 39616 B，四协议微基准分别为 186.16、1187.50、145.23、43.09 ns/包。评审前覆盖率（`8df5c0c`）为 666/784 行（84.95%），未重新测量。
+- **x86 全量门禁（`fe2e0c0`）**：`tools/ci_local.sh` 通过 32 / 跳过 5 / 失败 0，退出码 0（日志 `build/logs/ci-local-20261203-025932.log`）；包含 ASan/UBSan 单测及 PCAP 回归、aarch64 Meson 配置检查。跳过 protoc、clickhouse-local、鲲鹏原生运行、T71 热路径性能门禁及 Suricata 夜间对照。
+- **x86 长时模糊测试（`fe2e0c0`）**：四个 ASan/UBSan libFuzzer 入口各运行 3601 秒。LDAP 29,071,163 次、Kerberos 22,146,155 次、NTLM 60,531,108 次、RADIUS 35,565,361 次；均退出 0，无崩溃或 sanitizer 报告。
 - **未完成事项**：鲲鹏原生门禁待执行；生产 T23/T28/T30/T36/T40/T41 接线待接口评审；本分片未实现 DHCP/ARP/ICMP/NTP/SNMP。
 - **接口变更申请**：[T39 认证解析器接线](interface-change/T39-认证解析器接线.md)，未修改冻结的 dp/include/、schema/。
 - **下一步**：本分片合入后，开始 **T39 第 2 部分**（DHCP、ARP、ICMP、NTP、SNMP，feature/T39-part2）；提示词见 docs/AI开发提示词.md「T39 认证与基础协议」→「续接提示词（第 2 个会话）」。

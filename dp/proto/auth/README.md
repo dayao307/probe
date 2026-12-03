@@ -11,6 +11,7 @@
 ## 验证
 
 - 单测及 PCAP 回归：`meson test -C build/native --print-errorlogs auth-unit auth-pcap-regression`。
+- 提交 `fe2e0c0` 的 6 项 cmocka 单测通过；9 个合成 PCAP 共 18 条话单，RTC 和 pipeline3 各自匹配 302/302 字段（100%）：LDAP 67/67、Kerberos 106/106、NTLM 50/50、RADIUS 79/79。
 - 样本由 `python3 tests/pcap/gen/generate_auth.py` 生成；期望话单按协议场景独立编写，清单记录来源、许可证与哈希。
 - 生成模糊测试种子：`python3 tests/pcap/gen/generate_auth.py --fuzz-corpus build/auth-seeds`。以 Clang、`-Dfuzzing=true` 编译，分别运行 `build/fuzz/dp/proto/auth/fuzz-<协议> -max_total_time=3600 -max_len=65536 build/auth-seeds/<协议>`。
 - 微基准：`build/native/dp/proto/auth/bench-auth build/auth-seeds`；统计加载到内存后的解析及事务回调，不包含抓包、重组、XDR 序列化或落盘。一个计数单位是一个完整 TCP 载荷或 UDP 数据报输入。
