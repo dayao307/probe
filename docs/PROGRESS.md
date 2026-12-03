@@ -67,7 +67,7 @@
 
 - **任务**：T3A（`feature/T3A-http2`，基于 `origin/main` 的 `57a58cf`）。
 - **完成内容**：有界 HTTP/2 帧解析、HPACK 静态表/Huffman/按 SETTINGS 协商的方向动态表、prior knowledge 与 h2c Upgrade、流事务、`http.*` 检测缓冲区、话单和缺口降级。新增 cmocka、可再分发的自造 PCAP 与 JSONL 期望、libFuzzer、微基准。
-- **验证**：三个样本在 RTC 与 pipeline3 下均为 4 条话单、60/60 字段匹配；x86_64 会话上下文 342080 B。全量双架构门禁、一小时 libFuzzer 和微基准最终结果待补。
+- **验证**：x86_64 `tools/ci_local.sh` 通过 33 / 跳过 5 / 失败 0（`df2009f`，日志 `build/logs/ci-local-20261203-082810.log`）；代码行覆盖率 83.51%。三个样本在 RTC 与 pipeline3 下均为 4 条话单、60/60 字段匹配；x86_64 上下文 342080 B，微基准 92.4 ns/包。鲲鹏原生门禁和一小时 libFuzzer 最终结果待补。
 - **未完成事项**：鲲鹏原生门禁、长时 fuzz 与生产分发、重组生命周期、检测/话单接线。
 - **接口变更申请**：[T3A HTTP/2 解析器接线](interface-change/T3A-HTTP2解析器接线.md)；未更改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：T3A 合入后开始 **T40 规则解析器第 1 部分**（`feature/T40-part1`），见 [AI 开发提示词](AI开发提示词.md#t40-规则解析器)。
