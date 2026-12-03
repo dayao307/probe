@@ -195,6 +195,17 @@ static void test_quoted_reference(void **state)
             "expected reference type and value");
 }
 
+static void test_reference_escapes(void **state)
+{
+    (void)state;
+    struct rule *rule =
+        parse(HEADER "reference:url,\"a\\;b\\:\\\"c\\\\d\"; reference:url,a\\;b; sid:1;)");
+    span(rule, rule->options[0].data.reference.value, "a;b:\"c\\d");
+    span(rule, rule->options[1].data.reference.value, "a\\;b");
+    rule_free(rule);
+    rejects(HEADER "reference:url,\"a\\qb\"; sid:1;)", RULE_INVALID, "invalid quoted escape");
+}
+
 static void test_flow_and_unsupported(void **state)
 {
     (void)state;
@@ -339,7 +350,7 @@ int main(void)
         cmocka_unit_test(test_buffers),          cmocka_unit_test(test_flow_and_unsupported),
         cmocka_unit_test(test_invalid),          cmocka_unit_test(test_limits),
         cmocka_unit_test(test_keyword_case),     cmocka_unit_test(test_pcre_delimiter),
-        cmocka_unit_test(test_quoted_reference),
+        cmocka_unit_test(test_quoted_reference), cmocka_unit_test(test_reference_escapes),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

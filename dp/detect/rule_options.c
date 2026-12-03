@@ -465,10 +465,13 @@ static enum rule_status apply_option(struct rule_parser *p, struct option_state 
     case RULE_KW_REFERENCE: {
         const struct rule_slice type = split(p, &value, ',');
         value = rule_trim(p, value);
-        (void)quoted(p, &value, NULL);
+        const bool is_quoted = quoted(p, &value, NULL);
         if (!rule_name(p, type) || value.start == value.end)
             return rule_fail(p, RULE_INVALID, type.start, "expected reference type and value");
-        opt->data.reference = (struct rule_pair){rule_span_of(type), rule_span_of(value)};
+        opt->data.reference.key = rule_span_of(type);
+        if (is_quoted)
+            return decode(p, value, &opt->data.reference.value, false);
+        opt->data.reference.value = rule_span_of(value);
         return RULE_OK;
     }
     case RULE_KW_METADATA:
