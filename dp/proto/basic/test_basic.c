@@ -8,6 +8,8 @@
 #include <cmocka.h>
 
 #include "basic.h"
+#include "event.h"
+#include "gen/xdr_fields.h"
 
 struct result {
     struct basic_record last;
@@ -159,6 +161,33 @@ static void icmp(void **unused)
     basic_worker_destroy(in.worker);
 }
 
+static void vlan(void **unused)
+{
+    (void)unused;
+    struct basic_record record = {.proto = BASIC_ARP, .vlan_count = 2, .vlan_ids = {257, 0}};
+    uint8_t event[256];
+    const size_t length = basic_record_event(&record, 0U, 0U, event, sizeof(event));
+    assert_true(length > DP_EVENT_HEADER_SIZE);
+    struct dp_event_tlv tlvs[24];
+    size_t count;
+    assert_int_equal(dp_event_tlvs_decode(event + DP_EVENT_HEADER_SIZE,
+                                          length - DP_EVENT_HEADER_SIZE, tlvs, RTE_DIM(tlvs),
+                                          &count),
+                     DP_EVENT_OK);
+    bool found = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (tlvs[i].field_id == DP_XDR_SESSION_FIELD_VLAN_ID) {
+            const uint8_t tags[] = {1, 1, 0, 0};
+            assert_int_equal(tlvs[i].length, sizeof(tags));
+            assert_memory_equal(tlvs[i].value, tags, sizeof(tags));
+            found = true;
+        }
+    }
+    assert_true(found);
+    record.vlan_count = BASIC_MAX_VLANS + 1U;
+    assert_int_equal(basic_record_event(&record, 0U, 0U, event, sizeof(event)), 0U);
+}
+
 static void ntp(void **unused)
 {
     (void)unused;
@@ -227,7 +256,7 @@ int main(void)
     }
     const struct CMUnitTest tests[] = {cmocka_unit_test(dhcp), cmocka_unit_test(arp),
                                        cmocka_unit_test(icmp), cmocka_unit_test(ntp),
-                                       cmocka_unit_test(snmp)};
+                                       cmocka_unit_test(snmp), cmocka_unit_test(vlan)};
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
     return rc;

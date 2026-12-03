@@ -43,22 +43,26 @@ size_t basic_record_event(const struct basic_record *r, uint64_t ts_ns, uint16_t
 {
     static const char *const names[] = {"dhcp", "arp", "icmp", "ntp", "snmp"};
     if (r == NULL || out == NULL || cap < DP_EVENT_HEADER_SIZE ||
-        (unsigned)r->proto >= RTE_DIM(names) ||
+        (unsigned)r->proto >= RTE_DIM(names) || r->vlan_count > BASIC_MAX_VLANS ||
         (r->addr_len != 0U && r->addr_len != 4U && r->addr_len != 16U)) {
         return 0U;
     }
     const bool dhcp = r->proto == BASIC_DHCP;
     struct dp_event_tlv tlvs[24];
     size_t count = 0U;
-    uint8_t ts[8], seq[4], latency[8], src[2], dst[2], lease[8], port[2], vlan[2];
+    uint8_t ts[8], seq[4], latency[8], src[2], dst[2], lease[8], port[2];
+    uint8_t vlan[2U * BASIC_MAX_VLANS];
     uint8_t oids[BASIC_OIDS * (BASIC_OID_TEXT + 2U)];
     const uint8_t yes = 1U;
     STR(ID(RECORD_TYPE), dhcp ? "dhcp" : "basic");
     NUM(ID(TS), ts, ts_ns);
     NUM(ID(TXN_SEQ), seq, r->txn_seq);
     NUM(ID(INGRESS_PORT), port, r->port);
-    if (r->vlan != 0U) {
-        NUM(ID(VLAN_ID), vlan, r->vlan);
+    if (r->vlan_count != 0U) {
+        for (unsigned i = 0U; i < r->vlan_count; ++i) {
+            little(vlan + 2U * i, r->vlan_ids[i], 2U);
+        }
+        TLV(ID(VLAN_ID), vlan, 2U * r->vlan_count);
     }
     if (r->addr_len != 0U) {
         TLV(ID(SRC_IP), r->src, r->addr_len);

@@ -2126,6 +2126,16 @@ samples:
   sha256: 47e881afe3f397dcb2040dcc439a5930d319203c6e49d89800a5d9c5e5f62e17
   size_bytes: 318
   expected_points: snmp_version, snmp_pdu_type, snmp_oids
+- file: tests/pcap/protocols/arp/qinq.pcap
+  kind: protocol
+  category: arp
+  name: T39 arp qinq
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 12287d1a3495d0e445d7cb32bb3e11048c10031f1e5290ada50a27dc8d730c6f
+  size_bytes: 90
+  expected_points: arp_ip, arp_mac, vlan_id
 - file: tests/pcap/protocols/snmp/v3-priv.pcap
   kind: protocol
   category: snmp

@@ -9,6 +9,7 @@
 #define BASIC_OIDS 16U
 #define BASIC_OID_TEXT 128U
 #define BASIC_MAX_PACKET 16384U
+#define BASIC_MAX_VLANS 8U
 
 enum basic_proto { BASIC_DHCP, BASIC_ARP, BASIC_ICMP, BASIC_NTP, BASIC_SNMP, BASIC_COUNT };
 enum basic_field {
@@ -30,7 +31,8 @@ struct basic_record {
     enum basic_proto proto;
     uint64_t tsc, session_id, resp_time_ms;
     uint32_t txn_seq;
-    uint16_t port, vlan, src_port, dst_port;
+    uint16_t port, src_port, dst_port, vlan_ids[BASIC_MAX_VLANS];
+    uint8_t vlan_count;
     uint8_t l4, addr_len, src[16], dst[16];
     uint8_t type, code, version, mode, stratum;
     uint8_t mac[6], prev_mac[6], ip[4];
@@ -69,7 +71,8 @@ size_t basic_session_bytes(void);
 struct basic_input {
     struct basic_worker *worker;
     uint64_t session_id, scope, scope_high;
-    uint16_t port, vlan;
+    uint16_t port, vlan_ids[BASIC_MAX_VLANS];
+    uint8_t vlan_count;
     uint8_t l4, addr_len, src[16], dst[16];
     uint16_t src_port, dst_port;
     uint64_t tsc;

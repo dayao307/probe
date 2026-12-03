@@ -307,6 +307,7 @@ enum proto_parse_status basic_feed(const struct basic_input *in, enum basic_prot
     static const basic_decode decoders[] = {basic_dhcp, basic_arp, basic_icmp, basic_ntp,
                                             basic_snmp};
     if (in == NULL || in->worker == NULL || (unsigned)proto >= RTE_DIM(decoders) ||
+        in->vlan_count > BASIC_MAX_VLANS ||
         (in->addr_len != 0U && in->addr_len != 4U && in->addr_len != 16U)) {
         return PROTO_PARSE_REJECT;
     }
@@ -319,7 +320,7 @@ enum proto_parse_status basic_feed(const struct basic_input *in, enum basic_prot
                                          .tsc = in->tsc,
                                          .session_id = in->session_id,
                                          .port = in->port,
-                                         .vlan = in->vlan,
+                                         .vlan_count = in->vlan_count,
                                          .l4 = in->l4,
                                          .addr_len = in->addr_len,
                                          .src_port = in->src_port,
@@ -328,6 +329,7 @@ enum proto_parse_status basic_feed(const struct basic_input *in, enum basic_prot
         ++w->stats.malformed;
         return PROTO_PARSE_REJECT;
     }
+    memcpy(m.record.vlan_ids, in->vlan_ids, in->vlan_count * sizeof(in->vlan_ids[0]));
     memcpy(m.record.src, m.response ? in->dst : in->src, in->addr_len);
     memcpy(m.record.dst, m.response ? in->src : in->dst, in->addr_len);
     if (m.response) {
@@ -424,16 +426,17 @@ static void packet(struct basic_worker *w, const struct rte_mbuf *m)
     uint32_t off = sizeof(header);
     uint16_t ether_type = basic_be16(p + 12U);
     struct basic_input in = {.worker = w, .port = meta->port_id, .tsc = meta->timestamp_tsc};
-    for (unsigned i = 0U; i < 8U && vlan_tag(ether_type); ++i) {
+    for (unsigned i = 0U; i < BASIC_MAX_VLANS && vlan_tag(ether_type); ++i) {
         p = rte_pktmbuf_read(m, off, 4U, header);
         if (p == NULL) {
             return;
         }
-        in.vlan = basic_be16(p) & 4095U;
+        const uint16_t vlan = basic_be16(p) & 4095U;
+        in.vlan_ids[in.vlan_count++] = vlan;
         if (i < 4U) {
-            in.scope_high |= ((uint64_t)in.vlan | 4096U) << (i * 13U);
+            in.scope_high |= ((uint64_t)vlan | 4096U) << (i * 13U);
         } else {
-            in.scope |= ((uint64_t)in.vlan | 4096U) << ((i - 4U) * 13U);
+            in.scope |= ((uint64_t)vlan | 4096U) << ((i - 4U) * 13U);
         }
         ether_type = basic_be16(p + 2U);
         off += 4U;

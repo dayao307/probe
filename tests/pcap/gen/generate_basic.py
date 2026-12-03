@@ -80,6 +80,9 @@ def arp():
         (None, 0, dict(arp_ip=CLIENT, arp_mac=MAC)),
         (None, 2, dict(arp_ip=CLIENT, arp_mac=ALT_MAC, arp_prev_mac=MAC)),
     ]
+    yield "qinq", False, [(0, arp_msg(MAC))], [
+        (None, 0, dict(arp_ip=CLIENT, arp_mac=MAC, vlan_id=[257, 0])),
+    ], dict(vlans=(257, 0))
 
 
 def icmp():
@@ -181,14 +184,21 @@ def generate(corpus, manifest):
                     expected = [expected_record(proto, 1, None, 0,
                                 dict(arp_ip=f"192.0.2.{9+n}", arp_mac=MAC), False)]
                 jsonl(out / f"sample-{n:02d}.basic.jsonl", expected)
-        for name, v6, messages, records in example():
+        for name, v6, messages, records, *options in example():
             if corpus:
                 seed = bytes([PROTOS.index(proto)]) + b"".join(
                     struct.pack("!BH", direction, len(data)) + data for direction, data in messages)
                 (corpus / f"{proto}-{name}").write_bytes(seed)
                 continue
             path = capture / f"{name}.pcap"
-            write_pcap(path, [frame(proto, direction, data, v6) for direction, data in messages])
+            vlans = options[0].get("vlans", ()) if options else ()
+            packets = []
+            for direction, data in messages:
+                packet = frame(proto, direction, data, v6)
+                for vlan in reversed(vlans):
+                    packet = packet[:12] + struct.pack("!HH", 0x8100, vlan) + packet[12:]
+                packets.append(packet)
+            write_pcap(path, packets)
             jsonl(out / f"{name}.pcap.jsonl", generic(proto, len(messages), v6))
             jsonl(out / f"{name}.basic.jsonl", [
                 expected_record(proto, seq, req, rsp, fields, v6)
