@@ -411,6 +411,10 @@ fuzzer_check() {
     local http2_corpus_dir="build/fuzz/corpus-http2-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_http2.py --fuzz-corpus "$http2_corpus_dir" || return 1
     build/fuzz/dp/proto/http2/fuzz-http2 -runs=1000 "$http2_corpus_dir" || fuzz_status=1
+    local rule_corpus_dir="build/fuzz/corpus-rule-ci-$(date +%s)"
+    mkdir -p "$rule_corpus_dir" || return 1
+    cp dp/detect/rule_seed_*.rules "$rule_corpus_dir/" || return 1
+    build/fuzz/dp/detect/fuzz-rule -runs=1000 "$rule_corpus_dir" || fuzz_status=1
     local mail_corpus_dir="build/fuzz/corpus-mail-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_mail.py --fuzz-corpus "$mail_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-mail-libfuzzer" \
