@@ -2,6 +2,7 @@
 
 #define SMB_HDR 64U
 #define SMB_SESSION_SETUP 1U
+#define SMB_SESSION_FLAG_IS_GUEST 1U
 #define SMB_MORE_PROCESSING UINT32_C(0xc0000016)
 
 static bool signature(struct ber_view v)
@@ -102,13 +103,22 @@ bool ntlm_message(struct auth_session *s, struct ber_view v, uint8_t dir)
         struct auth_txn *t = auth_find(s, mid);
         const uint32_t status = (uint32_t)auth_le(v.data + 8U, 4U);
         if (t != NULL && status != SMB_MORE_PROCESSING && status != 0x103U) {
+            if (status == 0U) {
+                if (v.len < SMB_HDR + 8U || auth_le(v.data + SMB_HDR, 2U) != 9U) {
+                    return false;
+                }
+                const bool guest =
+                    (auth_le(v.data + SMB_HDR + 2U, 2U) & SMB_SESSION_FLAG_IS_GUEST) != 0U;
+                auth_finish(s, t, guest ? AUTH_FAILED : AUTH_SUCCESS,
+                            guest ? "guest_fallback" : NULL);
+                return true;
+            }
             const char *reason = status == 0xc000006dU   ? "logon_failure"
                                  : status == 0xc0000072U ? "account_disabled"
                                  : status == 0xc0000234U ? "account_locked_out"
                                  : status == 0xc0000022U ? "access_denied"
                                                          : "smb_session_setup_error";
-            auth_finish(s, t, status == 0U ? AUTH_SUCCESS : AUTH_FAILED,
-                        status == 0U ? NULL : reason);
+            auth_finish(s, t, AUTH_FAILED, reason);
         }
         return true;
     }

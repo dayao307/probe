@@ -129,6 +129,14 @@ def ntlm():
     ]
 
 
+    yield "smb-guest-fallback", True, [
+        (0, nb(setup(1, ntlm_negotiate())), 0),
+        (1, nb(setup_rsp(1, 7, 0xc0000016, token=ntlm_challenge())), 0),
+        (0, nb(setup(2, token, 7)), 0), (1, nb(setup_rsp(2, 7, flags=1)), 0),
+    ], [(2, 3, dict(auth_user="张三", auth_domain="LAB", auth_result="failed",
+                    auth_fail_reason="guest_fallback"))]
+
+
 def avp(kind, value):
     return bytes([kind, len(value) + 2]) + value
 

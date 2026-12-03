@@ -2006,6 +2006,16 @@ samples:
   sha256: ddb12f7b02ee3233a8f867090e51be3b6dfb543557bdd26ffe8dcdeb4773af84
   size_bytes: 10275
   expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/ntlm/smb-guest-fallback.pcap
+  kind: protocol
+  category: ntlm
+  name: T39 ntlm smb-guest-fallback
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: 511d94d37df222b89d4ec44cec94af2f24bdf6c9190de3b521cc15299d1ad0e6
+  size_bytes: 1158
+  expected_points: SMB guest 回落不视为请求账号认证成功
 - file: tests/pcap/protocols/radius/access.pcap
   kind: protocol
   category: radius
