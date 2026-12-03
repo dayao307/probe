@@ -26,6 +26,7 @@ bool http2_equal(const uint8_t *p, uint32_t n, const char *str);
 int http2_b64(uint8_t c, bool url);
 bool http2_decimal(const uint8_t *p, uint32_t n, uint64_t *v);
 bool http2_setting_read(struct http2_setting *s, const uint8_t *p);
+bool http2_upgrade_interim(const uint8_t *p, uint32_t n);
 bool http2_upgrade(const uint8_t *p, uint32_t n, struct http2_fields *f,
                    struct http2_setting *settings, uint32_t *body, bool response);
 bool http2_probe(const uint8_t *data, uint32_t length);

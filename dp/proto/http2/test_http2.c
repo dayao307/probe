@@ -188,6 +188,38 @@ static void test_upgrade(void **state)
     assert_int_equal(o.body, 2U);
 }
 
+static void test_upgrade_interim(void **state)
+{
+    (void)state;
+    static const uint8_t req[] = "POST / HTTP/1.1\r\nHost: example.org\r\n"
+                                 "Connection: HTTP2-Settings, Upgrade\r\nUpgrade: h2c\r\n"
+                                 "HTTP2-Settings: AAEAAAAA\r\nExpect: 100-continue\r\n"
+                                 "Content-Length: 2\r\n\r\n";
+    static const uint8_t interim[] = "HTTP/1.1 100 Continue\r\n\r\n";
+    static const uint8_t switched[] = "HTTP/1.1 103 Early Hints\r\nLink: </asset>\r\n\r\n"
+                                      "HTTP/1.1 101 Switching Protocols\r\n"
+                                      "Connection: Upgrade\r\nUpgrade: h2c\r\n\r\n"
+                                      "\0\0\0\4\0\0\0\0\0";
+    struct http2_session s;
+    struct observed o = {0};
+    const struct http2_config c = {.emit = emit, .detect = observe, .arg = &o};
+    http2_init(&s, &c, 1U);
+    feed(&s, 0U, req, sizeof(req) - 1U, true);
+    feed(&s, 1U, interim, sizeof(interim) - 1U, true);
+    assert_false(s.upgrade_response);
+    assert_int_equal(o.n, 0U);
+    feed(&s, 0U, (const uint8_t *)"ok", 2U, false);
+    feed(&s, 1U, switched, sizeof(switched) - 1U, false);
+    feed(&s, 0U, http2_preface, sizeof(http2_preface), true);
+    feed(&s, 0U, settings, sizeof(settings), true);
+    const uint8_t ok[] = {0x20U, 0x88U};
+    frame(&s, 1U, 1U, 5U, 1U, ok, sizeof(ok), true);
+    assert_int_equal(o.n, 1U);
+    assert_int_equal(o.records[0].state, HTTP_TXN_COMPLETE);
+    assert_int_equal(o.records[0].status, 200U);
+    assert_int_equal(o.body, 2U);
+}
+
 static void test_gap_eviction(void **state)
 {
     (void)state;
@@ -276,8 +308,9 @@ static void test_deflate(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_multiplex),        cmocka_unit_test(test_hpack),
-        cmocka_unit_test(test_upgrade),          cmocka_unit_test(test_gap_eviction),
-        cmocka_unit_test(test_push_rst_and_bad), cmocka_unit_test(test_deflate)};
+        cmocka_unit_test(test_multiplex),    cmocka_unit_test(test_hpack),
+        cmocka_unit_test(test_upgrade),      cmocka_unit_test(test_upgrade_interim),
+        cmocka_unit_test(test_gap_eviction), cmocka_unit_test(test_push_rst_and_bad),
+        cmocka_unit_test(test_deflate)};
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

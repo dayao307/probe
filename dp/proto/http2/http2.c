@@ -477,6 +477,11 @@ static enum proto_parse_status entry(struct http2_session *s, const uint8_t **in
                 memcmp(f->upgrade + f->upgrade_len - 4U, "\r\n\r\n", 4U) != 0) {
                 continue;
             }
+            if (d == PKT_DIR_S2C && s->upgrade_request &&
+                http2_upgrade_interim(f->upgrade, f->upgrade_len)) {
+                f->upgrade_len = 0U;
+                continue;
+            }
             struct http2_setting settings;
             uint32_t body;
             if (!http2_upgrade(f->upgrade, f->upgrade_len, NULL, &settings, &body, d != 0U)) {

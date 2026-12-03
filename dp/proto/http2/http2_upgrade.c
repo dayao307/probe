@@ -86,10 +86,22 @@ static uint32_t line_len(const uint8_t *p, uint32_t n)
     return UINT32_MAX;
 }
 
+static bool response_line(const uint8_t *p, uint32_t n)
+{
+    return n >= 12U && memcmp(p, "HTTP/1.1 ", 9U) == 0 && (n == 12U || p[12] == ' ');
+}
+
+bool http2_upgrade_interim(const uint8_t *p, uint32_t n)
+{
+    const uint32_t first = line_len(p, n);
+    return first != UINT32_MAX && response_line(p, first) && p[9] == '1' && p[10] >= '0' &&
+           p[10] <= '9' && p[11] >= '0' && p[11] <= '9' && (p[10] != '0' || p[11] != '1');
+}
+
 static bool start_line(const uint8_t *p, uint32_t n, struct http2_fields *f, bool response)
 {
     if (response) {
-        return n >= 12U && memcmp(p, "HTTP/1.1 101", 12U) == 0 && (n == 12U || p[12] == ' ');
+        return response_line(p, n) && memcmp(p + 9U, "101", 3U) == 0;
     }
     const uint8_t *sp = memchr(p, ' ', n);
     if (sp == NULL || sp == p) {
