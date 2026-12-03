@@ -19,7 +19,7 @@ struct basic_key {
 struct basic_pending {
     uint64_t tsc, id;
     uint32_t context;
-    bool used, finished, discovered;
+    bool used, finished, discovered, inform;
     struct basic_text text[2];
 };
 
@@ -249,6 +249,10 @@ static void transaction(const struct basic_input *in, struct basic_message *m)
             p->tsc = in->tsc;
         }
         if (dhcp) {
+            p->inform = r->type == 8U;
+            if (p->inform) {
+                return;
+            }
             for (unsigned i = 0U; i < 2U; ++i) {
                 if (r->text[i].len != 0U || r->text[i].truncated) {
                     p->text[i] = r->text[i];
@@ -257,6 +261,10 @@ static void transaction(const struct basic_input *in, struct basic_message *m)
         } else if (r->proto == BASIC_SNMP) {
             p->text[0] = r->text[BASIC_USERNAME];
         }
+        return;
+    }
+    if (matched != NULL && matched->inform) {
+        matched->finished = true;
         return;
     }
     if (matched == NULL) {

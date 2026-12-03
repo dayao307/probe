@@ -2053,8 +2053,8 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
   license: 项目自有
-  sha256: 32c0b82015fec2c53885c9f05533459920732d14969d65443d5e8b3dcfcbeb51
-  size_bytes: 1252
+  sha256: 76dcf363f62f6c5bbaa4514f7450badca2de5fe1d1734bf2a794ae3f57d935ba
+  size_bytes: 2158
   expected_points: dhcp_msg_type, dhcp_client_mac, dhcp_assigned_ip, dhcp_hostname, dhcp_vendor_class, dhcp_lease_s
 - file: tests/pcap/protocols/arp/mapping-change.pcap
   kind: protocol

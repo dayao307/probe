@@ -43,13 +43,15 @@ def frame(proto, response, data, v6):
     return ethernet(header + data)
 
 
-def dhcp_msg(kind, xid, opts=b""):
+def dhcp_msg(kind, xid, opts=b"", *, info=False):
     hdr = bytearray(240)
     hdr[:3] = bytes((2 if kind in (5, 6) else 1, 1, 6))
     hdr[4:8] = struct.pack("!I", xid)
     hdr[28:34] = bytes.fromhex(MAC.replace(":", ""))
     hdr[236:240] = bytes.fromhex("63825363")
-    if kind == 5:
+    if info:
+        hdr[12:16] = ip(CLIENT)
+    elif kind == 5:
         hdr[16:20] = ip("203.0.113.11")
     return bytes(hdr) + bytes((53, 1, kind)) + opts + b"\xff"
 
@@ -59,6 +61,8 @@ def dhcp():
         (0, dhcp_msg(3, 1, b"\x0c\x06sensor\x3c\x04test")),
         (1, dhcp_msg(5, 1, b"\x33\x04\0\0\x0e\x10")),
         (0, dhcp_msg(3, 2)), (1, dhcp_msg(6, 2)),
+        (0, dhcp_msg(8, 3, info=True)), (1, dhcp_msg(5, 3, info=True)),
+        (1, dhcp_msg(5, 3, info=True)),
     ], [
         (0, 1, dict(dhcp_msg_type="ACK", dhcp_client_mac=MAC, dhcp_assigned_ip="203.0.113.11",
                     dhcp_hostname="sensor", dhcp_vendor_class="test", dhcp_lease_s=3600)),

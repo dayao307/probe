@@ -87,6 +87,20 @@ static void dhcp(void **unused)
     uint8_t event[2048];
     assert_true(basic_record_event(&out.last, in.tsc, 0U, event, sizeof(event)) > 0U);
     assert_int_equal(basic_record_event(&out.last, in.tsc, 0U, event, 1U), 0U);
+    reverse(&in);
+    p[0] = 1U;
+    p[7] = 6U;
+    p[242] = 8U;
+    p[243] = 255U;
+    memset(p + 16U, 0, 4U);
+    memcpy(p + 12U, in.src, 4U);
+    assert_int_equal(basic_feed(&in, BASIC_DHCP, p, 244U), PROTO_PARSE_OK);
+    reverse(&in);
+    p[0] = 2U;
+    p[242] = 5U;
+    assert_int_equal(basic_feed(&in, BASIC_DHCP, p, 244U), PROTO_PARSE_OK);
+    assert_int_equal(basic_feed(&in, BASIC_DHCP, p, 244U), PROTO_PARSE_OK);
+    assert_int_equal(out.count, 1U);
     basic_worker_destroy(in.worker);
 }
 
