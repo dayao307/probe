@@ -372,13 +372,50 @@ static void test_deflate(void **state)
     http_worker_fini(&worker);
 }
 
+static void test_split_content_encoding(void **state)
+{
+    (void)state;
+    struct http2_session s;
+    struct http_worker worker;
+    struct observed o = {0};
+    const struct http_config inflate_cfg = {0};
+    assert_true(http_worker_init(&worker, &inflate_cfg));
+    const struct http2_config c = {
+        .detect = observe, .arg = &o, .inflate_worker = &worker, .request_body_max = 32U};
+    http2_init(&s, &c, 1U);
+    start(&s, false);
+    const uint8_t post[] = {0x83U, 0x86U, 0x84U};
+    const uint8_t br[] = {0x0fU, 0x0bU, 2U, 'b', 'r'};
+    const uint8_t deflate[] = {0x0fU, 0x0bU, 7U, 'd', 'e', 'f', 'l', 'a', 't', 'e'};
+    const uint8_t identity[] = {0x0fU, 0x0bU, 8U, 'i', 'd', 'e', 'n', 't', 'i', 't', 'y'};
+    const uint8_t z[] = {0x78U, 0x9cU, 0x4bU, 0x4cU, 0x4aU, 0x06U, 0U, 0x02U, 0x4dU, 0x01U, 0x27U};
+    frame(&s, 0U, 1U, 0U, 1U, post, sizeof(post), false);
+    frame(&s, 0U, 9U, 0U, 1U, br, sizeof(br), false);
+    frame(&s, 0U, 9U, 4U, 1U, deflate, sizeof(deflate), false);
+    frame(&s, 0U, 0U, 1U, 1U, z, sizeof(z), false);
+    frame(&s, 0U, 1U, 0U, 3U, post, sizeof(post), false);
+    frame(&s, 0U, 9U, 0U, 3U, deflate, sizeof(deflate), false);
+    frame(&s, 0U, 9U, 4U, 3U, identity, sizeof(identity), false);
+    frame(&s, 0U, 0U, 1U, 3U, z, sizeof(z), false);
+    assert_int_equal(o.body, 0U);
+    for (unsigned i = 0U; i < 2U; ++i) {
+        assert_int_equal(s.streams[i].body_len[0], sizeof(z));
+        assert_int_equal(s.streams[i].decoded_len[0], 0U);
+        assert_int_equal(s.streams[i].body_saved, 0U);
+    }
+    assert_int_equal(s.stats.limited, 2U);
+    assert_int_equal(worker.free_count, HTTP_INFLATE_SLOTS);
+    http2_end(&s, HTTP_TXN_INCOMPLETE);
+    http_worker_fini(&worker);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_multiplex),       cmocka_unit_test(test_hpack),
-        cmocka_unit_test(test_upgrade),         cmocka_unit_test(test_upgrade_interim),
-        cmocka_unit_test(test_gap_eviction),    cmocka_unit_test(test_push_rst_and_bad),
-        cmocka_unit_test(test_deflate),         cmocka_unit_test(test_split_cookie),
-        cmocka_unit_test(test_header_json_utf8)};
+        cmocka_unit_test(test_multiplex),        cmocka_unit_test(test_hpack),
+        cmocka_unit_test(test_upgrade),          cmocka_unit_test(test_upgrade_interim),
+        cmocka_unit_test(test_gap_eviction),     cmocka_unit_test(test_push_rst_and_bad),
+        cmocka_unit_test(test_deflate),          cmocka_unit_test(test_split_cookie),
+        cmocka_unit_test(test_header_json_utf8), cmocka_unit_test(test_split_content_encoding)};
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

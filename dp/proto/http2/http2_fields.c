@@ -436,11 +436,13 @@ void http2_field(void *ctx, const uint8_t *name, uint32_t nn, const uint8_t *v, 
     if (http2_equal(name, nn, "content-type")) {
         http2_save(f, request ? HTTP_F_REQ_CONTENT_TYPE : HTTP_F_RESP_CONTENT_TYPE, v, nv);
     } else if (http2_equal(name, nn, "content-encoding")) {
-        const enum http_encoding encoding = iequal(v, nv, "gzip") || iequal(v, nv, "x-gzip")
+        const enum http_encoding encoding = f->encoding_seen ? HTTP_ENC_UNSUPPORTED
+                                            : iequal(v, nv, "gzip") || iequal(v, nv, "x-gzip")
                                                 ? HTTP_ENC_GZIP
                                             : iequal(v, nv, "deflate")  ? HTTP_ENC_DEFLATE
                                             : iequal(v, nv, "identity") ? HTTP_ENC_NONE
                                                                         : HTTP_ENC_UNSUPPORTED;
+        f->encoding_seen = true;
         t->encoding[f->dir] = (uint8_t)encoding;
     } else if (http2_equal(name, nn, "content-length")) {
         uint64_t len;

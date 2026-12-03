@@ -11,7 +11,7 @@ struct http2_fields {
     uint32_t header_bytes;
     uint8_t dir;
     uint8_t pseudo;
-    bool ordinary, trailer, bad, interim, limited;
+    bool ordinary, trailer, bad, interim, limited, encoding_seen;
 };
 
 void http2_field(void *ctx, const uint8_t *name, uint32_t name_len, const uint8_t *value,
