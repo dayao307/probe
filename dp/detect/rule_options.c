@@ -465,6 +465,7 @@ static enum rule_status apply_option(struct rule_parser *p, struct option_state 
     case RULE_KW_REFERENCE: {
         const struct rule_slice type = split(p, &value, ',');
         value = rule_trim(p, value);
+        (void)quoted(p, &value, NULL);
         if (!rule_name(p, type) || value.start == value.end)
             return rule_fail(p, RULE_INVALID, type.start, "expected reference type and value");
         opt->data.reference = (struct rule_pair){rule_span_of(type), rule_span_of(value)};
