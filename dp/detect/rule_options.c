@@ -175,26 +175,30 @@ static enum rule_status parse_pcre(const struct rule_parser *p, struct rule_slic
     if (!quoted(p, &s, &opt->data.pcre.negated) || s.start == s.end || bytes[s.start] != '/')
         return rule_fail(p, RULE_INVALID, s.start, "expected quoted /pattern/flags");
     const size_t start = s.start + 1U;
-    size_t write = start;
-    size_t end = start;
-    for (; end < s.end; end++) {
-        if (bytes[end] == '/')
-            break;
-        if (bytes[end] == '\\' && end + 1U < s.end) {
-            if (bytes[end + 1U] != '"' && bytes[end + 1U] != ';')
-                bytes[write++] = '\\';
-            end++;
-        }
-        bytes[write++] = bytes[end];
+    size_t end = s.end;
+    for (size_t i = start; i < s.end; i++) {
+        if (bytes[i] == '\\')
+            i++;
+        else if (bytes[i] == '/')
+            end = i;
     }
     if (end == s.end)
         return rule_fail(p, RULE_INVALID, end, "unterminated PCRE pattern");
-    if (write == start)
+    if (end == start)
         return rule_fail(p, RULE_INVALID, start, "empty PCRE pattern");
     for (size_t i = end + 1U; i < s.end; i++) {
         const uint8_t c = bytes[i];
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
             return rule_fail(p, RULE_INVALID, i, "invalid PCRE flag");
+    }
+    size_t write = start;
+    for (size_t i = start; i < end; i++) {
+        if (bytes[i] == '\\' && i + 1U < end) {
+            if (bytes[i + 1U] != '"' && bytes[i + 1U] != ';')
+                bytes[write++] = '\\';
+            i++;
+        }
+        bytes[write++] = bytes[i];
     }
     opt->data.pcre.pattern = rule_span_of((struct rule_slice){start, write});
     opt->data.pcre.flags = rule_span_of((struct rule_slice){end + 1U, s.end});
