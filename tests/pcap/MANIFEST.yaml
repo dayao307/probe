@@ -2026,3 +2026,13 @@ samples:
   sha256: c0aae7d3410715428fdb8ec2598864476d4823ed8ac5422cfa106d284895ae8b
   size_bytes: 671
   expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/radius/challenge-id-reuse.pcap
+  kind: protocol
+  category: radius
+  name: T39 radius challenge-id-reuse
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: eda2d74a2915cc64788b421ebedd4c3c909e48e84be13f2b95a74c3c0ac4c216
+  size_bytes: 625
+  expected_points: Identifier 复用不影响等待 State 续接的事务

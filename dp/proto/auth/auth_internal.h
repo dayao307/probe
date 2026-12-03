@@ -67,6 +67,7 @@ static inline uint64_t auth_le(const uint8_t *p, unsigned width)
 struct auth_txn *auth_find(struct auth_session *, uint64_t);
 struct auth_txn *auth_begin(struct auth_session *, uint64_t);
 void auth_finish(struct auth_session *, struct auth_txn *, enum auth_result, const char *);
+void auth_abandon(struct auth_session *, struct auth_txn *);
 void auth_set(struct auth_session *, struct auth_txn *, enum auth_field, struct ber_view, bool);
 void auth_qualified(struct auth_session *, struct auth_txn *, struct ber_view);
 void auth_inspect(struct auth_session *, const struct auth_txn *, uint8_t);

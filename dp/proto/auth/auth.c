@@ -306,7 +306,8 @@ static struct auth_txn *oldest(struct auth_session *s)
 struct auth_txn *auth_find(struct auth_session *s, uint64_t id)
 {
     for (unsigned i = 0U; i < AUTH_TXN_MAX; ++i) {
-        if (s->tx[i].active && s->tx[i].id == id) {
+        if (s->tx[i].active && s->tx[i].id == id &&
+            !(s->proto == AUTH_RADIUS && s->tx[i].continuation)) {
             return &s->tx[i];
         }
     }
@@ -345,6 +346,11 @@ void auth_finish(struct auth_session *s, struct auth_txn *t, enum auth_result re
                  const char *reason)
 {
     emit(s, t, AUTH_COMPLETE, result, reason);
+}
+
+void auth_abandon(struct auth_session *s, struct auth_txn *t)
+{
+    emit(s, t, AUTH_INCOMPLETE, AUTH_UNKNOWN, NULL);
 }
 
 static void clear_frame(struct auth_frame *f)

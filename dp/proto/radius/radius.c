@@ -66,26 +66,34 @@ bool radius_message(struct auth_session *s, struct ber_view v, uint8_t dir)
         i += width;
     }
     if (dir == 0U) {
+        const uint8_t *authenticator = v.data + 4U;
         struct auth_txn *t = NULL;
-        for (unsigned i = 0U; state.len != 0U && i < AUTH_TXN_MAX; ++i) {
+        for (unsigned i = 0U; i < AUTH_TXN_MAX; ++i) {
             struct auth_txn *candidate = &s->tx[i];
-            if (candidate->active && candidate->continuation && candidate->state_len == state.len &&
+            if (!candidate->active) {
+                continue;
+            }
+            if (candidate->id == id && memcmp(candidate->request_authenticator, authenticator,
+                                              sizeof(candidate->request_authenticator)) == 0) {
+                return true;
+            }
+            if (t == NULL && candidate->continuation && state.len != 0U &&
+                candidate->state_len == state.len &&
                 memcmp(candidate->state_token, state.data, state.len) == 0) {
                 t = candidate;
-                t->id = id;
-                t->continuation = false;
-                break;
             }
         }
         if (t == NULL) {
-            t = auth_find(s, id);
-            if (t != NULL && memcmp(t->request_authenticator, v.data + 4U,
-                                    sizeof(t->request_authenticator)) == 0) {
-                return true;
-            }
             t = auth_begin(s, id);
+        } else {
+            struct auth_txn *pending = auth_find(s, id);
+            if (pending != NULL) {
+                auth_abandon(s, pending);
+            }
+            t->id = id;
+            t->continuation = false;
         }
-        memcpy(t->request_authenticator, v.data + 4U, sizeof(t->request_authenticator));
+        memcpy(t->request_authenticator, authenticator, sizeof(t->request_authenticator));
         if (user.len != 0U) {
             auth_qualified(s, t, user);
         }

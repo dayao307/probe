@@ -141,8 +141,8 @@ def avp(kind, value):
     return bytes([kind, len(value) + 2]) + value
 
 
-def rad(code, ident, *avps):
-    body = bytes(16) + b"".join(avps)
+def rad(code, ident, *avps, authenticator=bytes(16)):
+    body = authenticator + b"".join(avps)
     return struct.pack("!BBH", code, ident, 4 + len(body)) + body
 
 
@@ -159,6 +159,19 @@ def radius():
                     auth_framed_ip="203.0.113.10", auth_result="success")),
         (4, 5, dict(auth_user="bob", auth_domain="LAB", auth_result="failed", auth_fail_reason="access_reject")),
         (6, None, dict(auth_user="pending")),
+    ]
+
+
+    alice = rad(1, 5, avp(1, b"alice"), authenticator=b"\x01" * 16)
+    yield "challenge-id-reuse", False, [
+        (0, alice, 0), (1, rad(11, 5, state), 0), (0, alice, 0),
+        (0, rad(1, 5, avp(1, b"bob"), authenticator=b"\x02" * 16), 0),
+        (1, rad(3, 5), 0),
+        (0, rad(1, 5, state, authenticator=b"\x03" * 16), 0),
+        (1, rad(2, 5), 0),
+    ], [
+        (3, 4, dict(auth_user="bob", auth_result="failed", auth_fail_reason="access_reject")),
+        (0, 6, dict(auth_user="alice", auth_result="success")),
     ]
 
 
