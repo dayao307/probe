@@ -1,0 +1,1 @@
+{"basic_proto": "icmp", "dst_ip": "198.51.100.20", "icmp_code": 0, "icmp_type": 0, "ingress_port": 0, "proto": 1, "record_type": "basic", "resp_time_ms": 2, "schema_version": "1.0.0", "src_ip": "192.0.2.10", "ts": 1700000000002000000, "txn_seq": 1, "txn_state": "complete"}

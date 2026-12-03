@@ -1,0 +1,1 @@
+{"arp_ip": "192.0.2.14", "arp_mac": "02:00:00:00:00:02", "basic_proto": "arp", "ingress_port": 0, "record_type": "basic", "schema_version": "1.0.0", "ts": 1700000000000000000, "txn_seq": 1, "txn_state": "complete"}
