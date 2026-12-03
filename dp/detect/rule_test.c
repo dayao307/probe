@@ -156,6 +156,20 @@ static void test_buffers(void **state)
     rule_free(rule);
 }
 
+static void test_keyword_case(void **state)
+{
+    (void)state;
+    struct rule *rule = parse(HEADER "HTTP.URI; CONTENT:\"Ab\"; NoCase; SID:11;)");
+    assert_false(rule->has_unsupported);
+    assert_int_equal(rule->sid, 11);
+    assert_int_equal(rule->options[1].kind, RULE_KW_CONTENT);
+    assert_int_equal(rule->options[1].data.content.buffer, RULE_BUFFER_HTTP_URI);
+    span(rule, rule->options[1].data.content.bytes, "Ab");
+    assert_int_equal(rule->options[2].kind, RULE_KW_NOCASE);
+    rule_free(rule);
+    rejects(HEADER "FLOW:Established; SID:11;)", RULE_INVALID, "invalid flow flags");
+}
+
 static void test_flow_and_unsupported(void **state)
 {
     (void)state;
@@ -296,9 +310,10 @@ static void test_limits(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_header),  cmocka_unit_test(test_content_and_metadata),
-        cmocka_unit_test(test_buffers), cmocka_unit_test(test_flow_and_unsupported),
-        cmocka_unit_test(test_invalid), cmocka_unit_test(test_limits),
+        cmocka_unit_test(test_header),       cmocka_unit_test(test_content_and_metadata),
+        cmocka_unit_test(test_buffers),      cmocka_unit_test(test_flow_and_unsupported),
+        cmocka_unit_test(test_invalid),      cmocka_unit_test(test_limits),
+        cmocka_unit_test(test_keyword_case),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

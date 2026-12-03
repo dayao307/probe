@@ -58,6 +58,20 @@ struct option_state {
     uint32_t modifiers;
 };
 
+static bool keyword_equal(const struct rule_parser *p, struct rule_slice key, const char *name)
+{
+    if (key.end - key.start != strlen(name))
+        return false;
+    for (size_t i = key.start; i < key.end; i++) {
+        uint8_t c = p->rule->bytes[i];
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+        if (c != (uint8_t)name[i - key.start])
+            return false;
+    }
+    return true;
+}
+
 static bool flag_only(enum rule_keyword kind)
 {
     return kind == RULE_KW_NOCASE || kind == RULE_KW_BUFFER || kind == RULE_KW_LEGACY_BUFFER;
@@ -533,7 +547,7 @@ enum rule_status rule_parse_options(struct rule_parser *p)
         }
         const struct keyword *kw = NULL;
         for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {
-            if (rule_equal(p, key, keywords[i].name)) {
+            if (keyword_equal(p, key, keywords[i].name)) {
                 kw = &keywords[i];
                 break;
             }
