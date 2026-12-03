@@ -1,6 +1,6 @@
 # LDAP 认证
 
-- **性能**：x86_64 每会话固定 39552 B，LDAP 解析微基准 119.14 ns/包（[测试方法](../auth/README.md#验证)）。
+- **性能**：x86_64 每会话固定 39616 B，LDAP 解析微基准 186.16 ns/包（[测试方法](../auth/README.md#验证)）。
 
 - **设计决策**：依据 RFC 4511 和 RFC 4514，按 LDAPMessage BER 边界还原 TCP 流，按 messageID 关联 BindRequest/BindResponse。支持 simple Bind、SASL 多轮 Bind（结果码 14 继续）。保留完整 Bind DN 视图；从 CN/UID、DC、UPN 或 `域\\账号` 提取账号和域。只输出协议返回的结果与映射后的失败原因。
 - **已知限制**：SASL 内的安全令牌不解析，匿名或未提供明文标识时用户字段可为空。DN 不展开十六进制 BER 形式的属性值。TLS/StartTLS 后不解密；LDAP 搜索等非认证操作不生成 auth 记录。

@@ -181,15 +181,16 @@ def radius():
 
 
     alice = rad(1, 5, avp(1, b"alice"), authenticator=b"\x01" * 16)
+    challenge = rad(11, 5, state, authenticator=b"\x11" * 16)
     yield "challenge-id-reuse", False, [
-        (0, alice, 0), (1, rad(11, 5, state), 0), (0, alice, 0),
+        (0, alice, 0), (1, challenge, 0), (0, alice, 0),
         (0, rad(1, 5, avp(1, b"bob"), authenticator=b"\x02" * 16), 0),
-        (1, rad(3, 5), 0),
+        (1, challenge, 0), (1, rad(3, 5), 0),
         (0, rad(1, 5, state, authenticator=b"\x03" * 16), 0),
         (1, rad(2, 5), 0),
     ], [
-        (3, 4, dict(auth_user="bob", auth_result="failed", auth_fail_reason="access_reject")),
-        (0, 6, dict(auth_user="alice", auth_result="success")),
+        (3, 5, dict(auth_user="bob", auth_result="failed", auth_fail_reason="access_reject")),
+        (0, 7, dict(auth_user="alice", auth_result="success")),
     ]
 
 

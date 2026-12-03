@@ -17,6 +17,28 @@ bool radius_probe(const uint8_t *p, uint32_t n, uint8_t dir)
     return len >= RADIUS_HEADER && len <= RADIUS_MAX;
 }
 
+static bool seen_challenge(const struct auth_session *s, uint8_t id, const uint8_t *authenticator)
+{
+    for (unsigned i = 0U; i < s->radius_challenge_count; ++i) {
+        const struct auth_radius_challenge *c = &s->radius_challenges[i];
+        if (c->id == id && memcmp(c->authenticator, authenticator, sizeof(c->authenticator)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void remember_challenge(struct auth_session *s, uint8_t id, const uint8_t *authenticator)
+{
+    struct auth_radius_challenge *c = &s->radius_challenges[s->radius_challenge_next];
+    c->id = id;
+    memcpy(c->authenticator, authenticator, sizeof(c->authenticator));
+    s->radius_challenge_next = (s->radius_challenge_next + 1U) % AUTH_RADIUS_CHALLENGES;
+    if (s->radius_challenge_count < AUTH_RADIUS_CHALLENGES) {
+        ++s->radius_challenge_count;
+    }
+}
+
 bool radius_message(struct auth_session *s, struct ber_view v, uint8_t dir)
 {
     if (v.len < RADIUS_HEADER || v.len > RADIUS_MAX || auth_be(v.data + 2U, 2U) != v.len) {
@@ -103,12 +125,16 @@ bool radius_message(struct auth_session *s, struct ber_view v, uint8_t dir)
         auth_inspect(s, t, dir);
         return true;
     }
+    if (code == 11U && seen_challenge(s, id, v.data + 4U)) {
+        return true;
+    }
     struct auth_txn *t = auth_find(s, id);
     if (t == NULL) {
         return true;
     }
     if (code == 11U) {
-        if (state.len != 0U && !t->continuation) {
+        if (state.len != 0U) {
+            remember_challenge(s, id, v.data + 4U);
             memcpy(t->state_token, state.data, state.len);
             t->state_len = (uint8_t)state.len;
             t->continuation = true;

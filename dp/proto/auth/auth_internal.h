@@ -9,6 +9,7 @@
 #include "../common/ber.h"
 
 #define AUTH_FRAME_MAX 16384U
+#define AUTH_RADIUS_CHALLENGES 4U
 
 struct auth_txn {
     uint64_t id, tsc, order;
@@ -36,6 +37,10 @@ struct auth_worker {
     struct rte_mempool *pool;
 };
 
+struct auth_radius_challenge {
+    uint8_t id, authenticator[16];
+};
+
 struct auth_session {
     struct auth_worker *worker;
     struct dp_flow *flow;
@@ -44,8 +49,10 @@ struct auth_session {
     bool stopped, tcp;
     uint8_t src[16], dst[16], addr_len;
     uint16_t src_port, dst_port;
+    uint8_t radius_challenge_next, radius_challenge_count;
     struct auth_txn tx[AUTH_TXN_MAX];
     struct auth_frame frame[2];
+    struct auth_radius_challenge radius_challenges[AUTH_RADIUS_CHALLENGES];
 } __rte_cache_aligned;
 
 static inline uint32_t auth_be(const uint8_t *p, unsigned width)

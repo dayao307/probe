@@ -14,7 +14,7 @@
 - 样本由 `python3 tests/pcap/gen/generate_auth.py` 生成；期望话单按协议场景独立编写，清单记录来源、许可证与哈希。
 - 生成模糊测试种子：`python3 tests/pcap/gen/generate_auth.py --fuzz-corpus build/auth-seeds`。以 Clang、`-Dfuzzing=true` 编译，分别运行 `build/fuzz/dp/proto/auth/fuzz-<协议> -max_total_time=3600 -max_len=65536 build/auth-seeds/<协议>`。
 - 微基准：`build/native/dp/proto/auth/bench-auth build/auth-seeds`；统计加载到内存后的解析及事务回调，不包含抓包、重组、XDR 序列化或落盘。一个计数单位是一个完整 TCP 载荷或 UDP 数据报输入。
-- x86_64 Intel Xeon 虚拟机，绑单核、Meson `debugoptimized`：固定 39552 B/会话；LDAP 119.14、Kerberos 754.23、NTLM 60.09、RADIUS 39.82 ns/包。数值仅代表对应合成样本和该测试环境。
+- x86_64 Intel Xeon 虚拟机，绑单核、Meson `debugoptimized`：固定 39616 B/会话；LDAP 186.16、Kerberos 1187.50、NTLM 145.23、RADIUS 43.09 ns/包。数值仅代表对应合成样本和该测试环境。
 
 ## 进度
 

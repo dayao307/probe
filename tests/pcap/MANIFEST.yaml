@@ -2043,6 +2043,6 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
   license: 项目自有
-  sha256: eda2d74a2915cc64788b421ebedd4c3c909e48e84be13f2b95a74c3c0ac4c216
-  size_bytes: 625
-  expected_points: Identifier 复用不影响等待 State 续接的事务
+  sha256: 39e1d71fbd54497f59fbc4beaaca6c6a0d2895fa0145d916437cb80f58b81b55
+  size_bytes: 721
+  expected_points: Identifier 复用不影响 State 续接，迟到的重复挑战不影响新事务
