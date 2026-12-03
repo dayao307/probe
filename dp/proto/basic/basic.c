@@ -20,6 +20,7 @@ struct basic_pending {
     uint64_t tsc, id;
     uint32_t context;
     bool used, finished, discovered, inform;
+    uint8_t dhcp_client[4];
     struct basic_text text[2];
 };
 
@@ -253,6 +254,7 @@ static void transaction(const struct basic_input *in, struct basic_message *m)
             if (p->inform) {
                 return;
             }
+            memcpy(p->dhcp_client, r->src, sizeof(p->dhcp_client));
             for (unsigned i = 0U; i < 2U; ++i) {
                 if (r->text[i].len != 0U || r->text[i].truncated) {
                     p->text[i] = r->text[i];
@@ -280,6 +282,11 @@ static void transaction(const struct basic_input *in, struct basic_message *m)
     }
     if (dhcp) {
         if (matched != NULL) {
+            static const uint8_t broadcast[] = {255U, 255U, 255U, 255U};
+            if (r->addr_len == sizeof(broadcast) &&
+                memcmp(r->src, broadcast, sizeof(broadcast)) == 0) {
+                memcpy(r->src, matched->dhcp_client, sizeof(matched->dhcp_client));
+            }
             for (unsigned i = 0U; i < 2U; ++i) {
                 if (r->text[i].len == 0U && !r->text[i].truncated) {
                     r->text[i] = matched->text[i];

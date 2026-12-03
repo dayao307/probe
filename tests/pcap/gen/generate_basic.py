@@ -24,11 +24,14 @@ def ip(text):
     return ipaddress.ip_address(text).packed
 
 
-def frame(proto, response, data, v6):
+def frame(proto, response, data, v6, broadcast_replies=False):
     if proto == "arp":
         return ethernet(data, 0x0806)
     a, b = (CLIENT6, SERVER6) if v6 else (CLIENT, SERVER)
     src, dst = (b, a) if response else (a, b)
+    broadcast = response and broadcast_replies
+    if broadcast:
+        dst = "255.255.255.255"
     if proto == "icmp":
         l4 = 58 if v6 else 1
     else:
@@ -40,7 +43,8 @@ def frame(proto, response, data, v6):
         return ethernet(header + data, 0x86DD)
     header = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(data), 1, 0x4000, 64, l4, 0,
                          ip(src), ip(dst))
-    return ethernet(header + data)
+    packet = ethernet(header + data)
+    return b"\xff" * 6 + packet[6:] if broadcast else packet
 
 
 def dhcp_msg(kind, xid, opts=b"", *, info=False):
@@ -68,6 +72,14 @@ def dhcp():
                     dhcp_hostname="sensor", dhcp_vendor_class="test", dhcp_lease_s=3600)),
         (2, 3, dict(dhcp_msg_type="NAK", dhcp_client_mac=MAC)),
     ]
+    yield "broadcast-replies", False, [
+        (0, dhcp_msg(3, 1)), (1, dhcp_msg(5, 1, b"\x33\x04\0\0\x0e\x10")),
+        (0, dhcp_msg(3, 2)), (1, dhcp_msg(6, 2)),
+    ], [
+        (0, 1, dict(dhcp_msg_type="ACK", dhcp_client_mac=MAC, dhcp_assigned_ip="203.0.113.11",
+                    dhcp_lease_s=3600)),
+        (2, 3, dict(dhcp_msg_type="NAK", dhcp_client_mac=MAC)),
+    ], dict(broadcast_replies=True)
 
 
 def arp_msg(mac):
@@ -160,11 +172,18 @@ def expected_record(proto, seq, req, rsp, fields, v6):
     return row
 
 
-def generic(proto, n, v6):
+def generic(proto, n, v6, broadcast_replies):
     if proto == "arp":
         return []
     ports = PORT.get(proto, (0, 0))
     src, dst = sorted((CLIENT6, SERVER6) if v6 else (CLIENT, SERVER))
+    if broadcast_replies:
+        return [
+            dict(src_ip=src, dst_ip=dst, src_port=ports[0], dst_port=ports[1],
+                 packets=n // 2, protocol="UDP"),
+            dict(src_ip=dst, dst_ip="255.255.255.255", src_port=ports[1], dst_port=ports[0],
+                 packets=n // 2, protocol="UDP"),
+        ]
     return [dict(src_ip=src, dst_ip=dst,
                  src_port=ports[0], dst_port=ports[1], packets=n,
                  protocol=("ICMPv6" if v6 else "ICMP") if proto == "icmp" else "UDP")]
@@ -184,22 +203,24 @@ def generate(corpus, manifest):
                     expected = [expected_record(proto, 1, None, 0,
                                 dict(arp_ip=f"192.0.2.{9+n}", arp_mac=MAC), False)]
                 jsonl(out / f"sample-{n:02d}.basic.jsonl", expected)
-        for name, v6, messages, records, *options in example():
+        for name, v6, messages, records, *fixture_options in example():
             if corpus:
                 seed = bytes([PROTOS.index(proto)]) + b"".join(
                     struct.pack("!BH", direction, len(data)) + data for direction, data in messages)
                 (corpus / f"{proto}-{name}").write_bytes(seed)
                 continue
             path = capture / f"{name}.pcap"
-            vlans = options[0].get("vlans", ()) if options else ()
+            options = fixture_options[0] if fixture_options else {}
+            vlans = options.get("vlans", ())
+            broadcast_replies = options.get("broadcast_replies", False)
             packets = []
             for direction, data in messages:
-                packet = frame(proto, direction, data, v6)
+                packet = frame(proto, direction, data, v6, broadcast_replies)
                 for vlan in reversed(vlans):
                     packet = packet[:12] + struct.pack("!HH", 0x8100, vlan) + packet[12:]
                 packets.append(packet)
             write_pcap(path, packets)
-            jsonl(out / f"{name}.pcap.jsonl", generic(proto, len(messages), v6))
+            jsonl(out / f"{name}.pcap.jsonl", generic(proto, len(messages), v6, broadcast_replies))
             jsonl(out / f"{name}.basic.jsonl", [
                 expected_record(proto, seq, req, rsp, fields, v6)
                 for seq, (req, rsp, fields) in enumerate(records, 1)])

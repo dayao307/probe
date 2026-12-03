@@ -103,6 +103,19 @@ static void dhcp(void **unused)
     assert_int_equal(basic_feed(&in, BASIC_DHCP, p, 244U), PROTO_PARSE_OK);
     assert_int_equal(basic_feed(&in, BASIC_DHCP, p, 244U), PROTO_PARSE_OK);
     assert_int_equal(out.count, 1U);
+    reverse(&in);
+    p[0] = 1U;
+    p[7] = 7U;
+    p[242] = 3U;
+    assert_int_equal(basic_feed(&in, BASIC_DHCP, p, 244U), PROTO_PARSE_OK);
+    reverse(&in);
+    memset(in.dst, 255, 4U);
+    p[0] = 2U;
+    p[242] = 6U;
+    assert_int_equal(basic_feed(&in, BASIC_DHCP, p, 244U), PROTO_PARSE_OK);
+    assert_int_equal(out.count, 2U);
+    const uint8_t client[] = {192U, 0U, 2U, 1U};
+    assert_memory_equal(out.last.src, client, sizeof(client));
     basic_worker_destroy(in.worker);
 }
 
