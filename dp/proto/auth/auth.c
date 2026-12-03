@@ -75,7 +75,7 @@ static struct auth_session *session_init(struct auth_worker *w, enum auth_proto 
         s->tx[i].active = false;
     }
     for (unsigned i = 0U; i < 2U; ++i) {
-        s->frame[i].used = s->frame[i].need = 0U;
+        s->frame[i].used = s->frame[i].need = s->frame[i].skip = 0U;
     }
     s->worker = w;
     s->flow = f;
