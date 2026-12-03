@@ -146,6 +146,34 @@ static void test_split_cookie(void **state)
     assert_int_equal(t->arena[t->fields[HTTP_F_REFERER].off], 'r');
 }
 
+static void emit_utf8(void *arg, const struct http2_txn *t)
+{
+    static const char expected[] = "{\"user-agent\":\"caf\xc3\xa9\""
+                                   ",\"x-note\":\"\xe2\x82\xac\xf0\x9f\x99\x82\\u00c3(\"}";
+    const struct http_str json = t->header_json[0];
+    assert_int_equal(json.length, sizeof(expected) - 1U);
+    assert_false(json.truncated);
+    assert_memory_equal(json.data, expected, json.length);
+    emit(arg, t);
+}
+
+static void test_header_json_utf8(void **state)
+{
+    (void)state;
+    struct http2_session s;
+    struct observed o = {0};
+    const struct http2_config c = {.emit = emit_utf8, .arg = &o, .header_max = 128U};
+    http2_init(&s, &c, 1U);
+    start(&s, false);
+    const uint8_t get[] = {0x82U, 0x86U, 0x84U, 0x0fU, 0x2bU, 5U,    'c',   'a',   'f', 0xc3U,
+                           0xa9U, 0U,    6U,    'x',   '-',   'n',   'o',   't',   'e', 9U,
+                           0xe2U, 0x82U, 0xacU, 0xf0U, 0x9fU, 0x99U, 0x82U, 0xc3U, '('};
+    frame(&s, 0U, 1U, 5U, 1U, get, sizeof(get), false);
+    const uint8_t ok[] = {0x88U};
+    frame(&s, 1U, 1U, 5U, 1U, ok, sizeof(ok), false);
+    assert_int_equal(o.n, 1U);
+}
+
 struct decoded {
     unsigned count;
     char name[32];
@@ -347,9 +375,10 @@ static void test_deflate(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_multiplex),    cmocka_unit_test(test_hpack),
-        cmocka_unit_test(test_upgrade),      cmocka_unit_test(test_upgrade_interim),
-        cmocka_unit_test(test_gap_eviction), cmocka_unit_test(test_push_rst_and_bad),
-        cmocka_unit_test(test_deflate),      cmocka_unit_test(test_split_cookie)};
+        cmocka_unit_test(test_multiplex),       cmocka_unit_test(test_hpack),
+        cmocka_unit_test(test_upgrade),         cmocka_unit_test(test_upgrade_interim),
+        cmocka_unit_test(test_gap_eviction),    cmocka_unit_test(test_push_rst_and_bad),
+        cmocka_unit_test(test_deflate),         cmocka_unit_test(test_split_cookie),
+        cmocka_unit_test(test_header_json_utf8)};
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

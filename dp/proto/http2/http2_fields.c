@@ -119,17 +119,50 @@ static void append_cookie(struct http2_fields *f, const uint8_t *p, uint32_t n)
     t->used += (uint16_t)add;
 }
 
+static uint32_t utf8_width(uint8_t c)
+{
+    return c < 0x80U                    ? 1U
+           : (c >= 0xc2U && c <= 0xdfU) ? 2U
+           : (c >= 0xe0U && c <= 0xefU) ? 3U
+           : (c >= 0xf0U && c <= 0xf4U) ? 4U
+                                        : 0U;
+}
+
+static bool utf8_valid(const uint8_t *p, uint32_t len, uint32_t remaining)
+{
+    if (len == 0U || len > remaining) {
+        return false;
+    }
+    for (uint32_t i = 1U; i < len; ++i) {
+        if ((p[i] & 0xc0U) != 0x80U) {
+            return false;
+        }
+    }
+    return len < 3U || !((p[0] == 0xe0U && p[1] < 0xa0U) || (p[0] == 0xedU && p[1] > 0x9fU) ||
+                         (p[0] == 0xf0U && p[1] < 0x90U) || (p[0] == 0xf4U && p[1] > 0x8fU));
+}
+
 static uint32_t escape(uint8_t *out, uint32_t cap, const uint8_t *p, uint32_t n)
 {
     static const uint8_t hex[] = "0123456789abcdef";
+    if (n > HPACK_CAPTURE_CAP) {
+        return UINT32_MAX;
+    }
     uint32_t len = 0U;
-    for (uint32_t i = 0U; i < n && i < HPACK_CAPTURE_CAP; ++i) {
+    for (uint32_t i = 0U; i < n;) {
         const uint8_t c = p[i];
-        const uint32_t need = c < 32U || c >= 127U ? 6U : c == '"' || c == '\\' ? 2U : 1U;
+        const uint32_t width = c >= 0x80U ? utf8_width(c) : 0U;
+        const bool multibyte = width > 1U && utf8_valid(p + i, width, n - i);
+        const uint32_t need = multibyte               ? width
+                              : c < 32U || c >= 127U  ? 6U
+                              : c == '"' || c == '\\' ? 2U
+                                                      : 1U;
         if (need > cap - len) {
             return UINT32_MAX;
         }
-        if (need == 6U) {
+        if (multibyte) {
+            memcpy(out + len, p + i, width);
+        } else if (need == 6U) {
             memcpy(out + len, "\\u00", 4U);
             out[len + 4U] = hex[c >> 4U];
             out[len + 5U] = hex[c & 15U];
@@ -140,8 +173,9 @@ static uint32_t escape(uint8_t *out, uint32_t cap, const uint8_t *p, uint32_t n)
             out[len + need - 1U] = c;
         }
         len += need;
+        i += multibyte ? width : 1U;
     }
-    return n <= HPACK_CAPTURE_CAP ? len : UINT32_MAX;
+    return len;
 }
 
 static void json_header(struct http2_fields *f, const uint8_t *name, uint32_t nn, const uint8_t *v,
@@ -633,24 +667,11 @@ static struct http_str utf8(struct http_str original, uint8_t *out)
     uint32_t i = 0U, o = 0U;
     for (; i < original.length;) {
         const uint8_t *p = original.data + i;
-        const uint8_t c = *p;
-        const uint32_t len = c < 0x80U                    ? 1U
-                             : (c >= 0xc2U && c <= 0xdfU) ? 2U
-                             : (c >= 0xe0U && c <= 0xefU) ? 3U
-                             : (c >= 0xf0U && c <= 0xf4U) ? 4U
-                                                          : 0U;
+        const uint32_t len = utf8_width(*p);
         if (len > original.length - i && original.truncated) {
             break;
         }
-        bool valid = len != 0U && len <= original.length - i;
-        for (uint32_t j = 1U; valid && j < len; ++j) {
-            valid = (p[j] & 0xc0U) == 0x80U;
-        }
-        if (valid && len >= 3U) {
-            valid = !((c == 0xe0U && p[1] < 0xa0U) || (c == 0xedU && p[1] > 0x9fU) ||
-                      (c == 0xf0U && p[1] < 0x90U) || (c == 0xf4U && p[1] > 0x8fU));
-        }
-        if (valid) {
+        if (utf8_valid(p, len, original.length - i)) {
             memcpy(out + o, p, len);
             o += len;
             i += len;
