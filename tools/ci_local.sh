@@ -408,6 +408,9 @@ fuzzer_check() {
     python3 dp/proto/http/fuzz_seed.py "$http_uri_corpus_dir" --uri || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-http-uri-libfuzzer" \
         build/fuzz/dp/proto/http/fuzz-http-uri -runs=1000 "$http_uri_corpus_dir" || fuzz_status=1
+    local http2_corpus_dir="build/fuzz/corpus-http2-ci-$(date +%s)"
+    python3 tests/pcap/gen/generate_http2.py --fuzz-corpus "$http2_corpus_dir" || return 1
+    build/fuzz/dp/proto/http2/fuzz-http2 -runs=1000 "$http2_corpus_dir" || fuzz_status=1
     local mail_corpus_dir="build/fuzz/corpus-mail-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_mail.py --fuzz-corpus "$mail_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-mail-libfuzzer" \
@@ -477,6 +480,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "TCP 重组按序与乱序微基准" \
         build/native/dp/flow/bench-reasm tests/pcap/reasm/part1.pcap
     run_gate "DNS 解析微基准" build/native/dp/proto/dns/bench-dns
+    run_gate "HTTP/2 解析微基准" build/native/dp/proto/http2/bench-http2
     run_gate "邮件协议解析微基准" build/native/dp/proto/smtp/bench-mail
     run_gate "FTP/TFTP 协议解析微基准" build/native/dp/proto/ftp/bench-ftp
     run_gate "SMB2/3 协议解析微基准" build/native/dp/proto/smb/bench-smb
