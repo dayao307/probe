@@ -25,6 +25,8 @@ struct auth_txn {
 
 struct auth_frame {
     uint32_t used, need, skip;
+    uint8_t skip_tag;
+    bool skip_tag_pending;
     uint8_t data[AUTH_FRAME_MAX];
 };
 
@@ -80,5 +82,6 @@ AUTH_HANDLER(kerberos);
 AUTH_HANDLER(ntlm);
 AUTH_HANDLER(radius);
 #undef AUTH_HANDLER
+void kerberos_skip_reply(struct auth_session *, uint8_t);
 
 #endif

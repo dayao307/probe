@@ -76,6 +76,7 @@ static struct auth_session *session_init(struct auth_worker *w, enum auth_proto 
     }
     for (unsigned i = 0U; i < 2U; ++i) {
         s->frame[i].used = s->frame[i].need = s->frame[i].skip = 0U;
+        s->frame[i].skip_tag_pending = false;
     }
     s->worker = w;
     s->flow = f;
@@ -357,6 +358,7 @@ static void clear_frame(struct auth_frame *f)
 {
     memset(f->data, 0, f->used);
     f->used = f->need = f->skip = 0U;
+    f->skip_tag_pending = false;
 }
 
 static void flush(struct auth_session *s, enum auth_state state, uint64_t now)
@@ -468,10 +470,17 @@ static enum proto_parse_status parse(struct proto_parse_ctx *ctx, const uint8_t 
     enum proto_parse_status rc = n > PROTO_PARSER_MAX_INPUT ? PROTO_PARSE_LIMIT : PROTO_PARSE_OK;
     while (n != 0U && rc == PROTO_PARSE_OK) {
         if (f->skip != 0U) {
+            if (f->skip_tag_pending) {
+                f->skip_tag = *data;
+                f->skip_tag_pending = false;
+            }
             const uint32_t take = RTE_MIN(n, f->skip);
             data += take;
             n -= take;
             f->skip -= take;
+            if (f->skip == 0U && s->proto == AUTH_KERBEROS && dir == 1U) {
+                kerberos_skip_reply(s, f->skip_tag);
+            }
             continue;
         }
         if (f->need == 0U) {
@@ -487,6 +496,7 @@ static enum proto_parse_status parse(struct proto_parse_ctx *ctx, const uint8_t 
                 break;
             }
             if (f->skip != 0U) {
+                f->skip_tag_pending = s->proto == AUTH_KERBEROS && dir == 1U;
                 ++s->worker->stats.input_limit;
                 continue;
             }

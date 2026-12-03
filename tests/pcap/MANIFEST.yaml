@@ -1996,6 +1996,16 @@ samples:
   sha256: 241c387ae0a20c0c2643f5fa2f866ad0b2948782dcaa57021221e57e7ce07910
   size_bytes: 486
   expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/kerberos/oversized-tgs-reply.pcap
+  kind: protocol
+  category: kerberos
+  name: T39 kerberos oversized-tgs-reply
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: 7baef072803613350c90aaec9c0f5681d7d08e40e988b57db83e6b26c3960f7a
+  size_bytes: 19029
+  expected_points: 超长 TGS 回复只结束最旧的待决 TGS 请求
 - file: tests/pcap/protocols/ntlm/smb-session-setup.pcap
   kind: protocol
   category: ntlm

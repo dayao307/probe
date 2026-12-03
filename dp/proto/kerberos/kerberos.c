@@ -168,6 +168,18 @@ static struct auth_txn *match(struct auth_session *s, uint8_t type, const struct
     return same != NULL ? same : first;
 }
 
+void kerberos_skip_reply(struct auth_session *s, uint8_t tag)
+{
+    const uint8_t type = tag & 31U;
+    if ((tag & 0xe0U) == 0x60U && message_type(type, 1U)) {
+        const struct principal unknown = {0};
+        struct auth_txn *t = match(s, type, &unknown);
+        if (t != NULL) {
+            auth_abandon(s, t);
+        }
+    }
+}
+
 bool kerberos_message(struct auth_session *s, struct ber_view wire, uint8_t dir)
 {
     if (wire.len == 0U || (wire.data[0] & 0xe0U) != 0x60U) {

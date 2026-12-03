@@ -74,8 +74,8 @@ def krb_request(kind, service, user=None):
     return tlv(0x60 + kind, tlv(0x30, ctx(1, integer(5)), ctx(2, integer(kind)), ctx(4, body)))
 
 
-def krb_reply(kind, service, user, etype=18):
-    enc = tlv(0x30, ctx(0, integer(etype)), ctx(2, tlv(4, bytes(48))))
+def krb_reply(kind, service, user, etype=18, cipher_size=48):
+    enc = tlv(0x30, ctx(0, integer(etype)), ctx(2, tlv(4, bytes(cipher_size))))
     ticket = tlv(0x61, tlv(0x30, ctx(0, integer(5)), ctx(1, krb_str("EXAMPLE.ORG")),
                            ctx(2, principal(*service)), ctx(3, enc)))
     return tlv(0x60 + kind, tlv(0x30, ctx(0, integer(5)), ctx(1, integer(kind)),
@@ -112,6 +112,24 @@ def kerberos():
     yield "tgs-udp", False, [(0, krb_request(12, http), 0), (1, krb_reply(13, http, "bob", 19), 0)], [
         (0, 1, dict(real, auth_user="bob", auth_service="HTTP/app.example.org",
                     auth_etype="aes128-cts-hmac-sha256-128", auth_result="success")),
+    ]
+
+
+    ldap_service = ("ldap", "app.example.org")
+    yield "oversized-tgs-reply", True, [
+        (0, krb_tcp(krb_request(10, tgt, "carol")), 0),
+        (0, krb_tcp(krb_request(12, http)), 0),
+        (0, krb_tcp(krb_request(12, ldap_service)), 0),
+        (1, krb_tcp(krb_reply(13, http, "alice", cipher_size=8192)), 1200),
+        (1, krb_tcp(krb_reply(13, ldap_service, "bob", 19)), 0),
+        (1, krb_tcp(krb_reply(11, tgt, "carol")), 0),
+    ], [
+        (1, 3, dict(real, txn_state="incomplete", auth_service="HTTP/app.example.org",
+                    auth_etype="aes256-cts-hmac-sha1-96")),
+        (2, 4, dict(real, auth_user="bob", auth_service="ldap/app.example.org",
+                    auth_etype="aes128-cts-hmac-sha256-128", auth_result="success")),
+        (0, 5, dict(real, auth_user="carol", auth_service="krbtgt/EXAMPLE.ORG",
+                    auth_etype="aes256-cts-hmac-sha1-96", auth_result="success")),
     ]
 
 
@@ -232,7 +250,7 @@ def generate(corpus, manifest):
                            txn_seq=i, txn_state="incomplete" if reply is None else "complete",
                            ts=BASE + end * 1000000, auth_proto=proto, src_ip=CLIENT, dst_ip=SERVER,
                            src_port=41000, dst_port=PORT[proto], proto=6 if tcp else 17)
-                if reply is not None:
+                if reply is not None and "auth_result" in fields:
                     row["resp_time_ms"] = end - ends[request]
                 row.update(fields)
                 rows.append(row)
