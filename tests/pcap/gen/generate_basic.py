@@ -92,13 +92,17 @@ def ntp_msg(reply, mark):
     msg[0] = 0x24 if reply else 0x23
     msg[1] = 2 if reply else 0
     struct.pack_into("!Q", msg, 24 if reply else 40, mark)
+    if reply:
+        struct.pack_into("!QQ", msg, 32, 2 << 32, 3 << 32)
     return bytes(msg)
 
 
 def ntp():
     yield "client-server", False, [
-        (0, ntp_msg(False, 1)), (1, ntp_msg(True, 2)), (1, ntp_msg(True, 1))
-    ], [(0, 2, dict(ntp_version=4, ntp_mode=4, ntp_stratum=2))]
+        (0, ntp_msg(False, 1)), (1, ntp_msg(True, 2)), (1, ntp_msg(True, 1)),
+        (0, ntp_msg(False, 0)), (1, ntp_msg(True, 0)),
+    ], [(0, 2, dict(ntp_version=4, ntp_mode=4, ntp_stratum=2)),
+        (3, 4, dict(ntp_version=4, ntp_mode=4, ntp_stratum=2))]
 
 
 def snmp_pdu(response, oid_count=1):

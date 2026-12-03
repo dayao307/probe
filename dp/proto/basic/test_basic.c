@@ -163,6 +163,15 @@ static void ntp(void **unused)
     assert_int_equal(out.last.version, 4U);
     assert_int_equal(out.last.mode, 4U);
     assert_int_equal(out.last.stratum, 2U);
+    rsp[31] = 0U;
+    assert_int_equal(basic_feed(&in, BASIC_NTP, rsp, 48U), PROTO_PARSE_OK);
+    assert_int_equal(out.count, 1U);
+    reverse(&in);
+    req[47] = 0U;
+    assert_int_equal(basic_feed(&in, BASIC_NTP, req, 48U), PROTO_PARSE_OK);
+    reverse(&in);
+    assert_int_equal(basic_feed(&in, BASIC_NTP, rsp, 48U), PROTO_PARSE_OK);
+    assert_int_equal(out.count, 2U);
     basic_worker_destroy(in.worker);
 }
 

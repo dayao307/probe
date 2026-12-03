@@ -26,6 +26,6 @@ bool basic_ntp(const struct basic_config *cfg, uint8_t l4, const uint8_t *p, uin
     m->record.mode = mode;
     m->record.stratum = p[1];
     m->response = mode == 4U;
-    m->terminal = m->id != 0U;
+    m->terminal = true;
     return true;
 }

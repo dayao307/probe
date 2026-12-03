@@ -2093,8 +2093,8 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
   license: 项目自有
-  sha256: 8194c858613d8c1bce154034765ad184d2a991e5942583dbbf44bb7c96ae91b5
-  size_bytes: 342
+  sha256: 16ec6750135268370e43a70c9676ee38ac8d0c07553850eb83ef113e26e0098c
+  size_bytes: 554
   expected_points: ntp_version, ntp_mode, ntp_stratum
 - file: tests/pcap/protocols/snmp/v1.pcap
   kind: protocol
