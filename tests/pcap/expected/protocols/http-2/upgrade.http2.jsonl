@@ -1,0 +1,1 @@
+{"record_type":"http","schema_version":"1.0.0","session_id":"0000000000000001","ts":1700000000017000000,"txn_seq":1,"txn_state":"complete","http_version":"2","http_method":"GET","http_uri":"/upgrade","http_uri_path":"/upgrade","http_req_body_len":0,"http_host":"example.test","http_status":200,"http_resp_body_len":0,"http_req_headers":"{\"host\":\"example.test\"}"}
