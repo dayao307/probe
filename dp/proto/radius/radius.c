@@ -1,0 +1,116 @@
+#include "../auth/auth_internal.h"
+
+#define RADIUS_HEADER 20U
+#define RADIUS_MAX 4096U
+
+static bool valid_code(uint8_t code, uint8_t dir)
+{
+    return dir == 0U ? code == 1U : code == 2U || code == 3U || code == 11U;
+}
+
+bool radius_probe(const uint8_t *p, uint32_t n, uint8_t dir)
+{
+    if (p == NULL || n < 4U || dir > 1U || !valid_code(p[0], dir)) {
+        return false;
+    }
+    const uint32_t len = auth_be(p + 2U, 2U);
+    return len >= RADIUS_HEADER && len <= RADIUS_MAX;
+}
+
+bool radius_message(struct auth_session *s, struct ber_view v, uint8_t dir)
+{
+    if (v.len < RADIUS_HEADER || v.len > RADIUS_MAX || auth_be(v.data + 2U, 2U) != v.len) {
+        return false;
+    }
+    const uint8_t code = v.data[0], id = v.data[1];
+    if (!valid_code(code, dir)) {
+        return true;
+    }
+    struct ber_view user = {0}, calling = {0}, ip = {0}, state = {0};
+    for (uint32_t i = RADIUS_HEADER; i < v.len;) {
+        if (v.len - i < 2U) {
+            return false;
+        }
+        const uint8_t kind = v.data[i], width = v.data[i + 1U];
+        if (width < 2U || width > v.len - i) {
+            return false;
+        }
+        const struct ber_view value = {v.data + i + 2U, width - 2U};
+        switch (kind) {
+        case 1U:
+            if (user.data == NULL) {
+                user = value;
+            }
+            break;
+        case 8U:
+            if (value.len != 4U) {
+                return false;
+            }
+            if (ip.data == NULL) {
+                ip = value;
+            }
+            break;
+        case 24U:
+            if (state.data == NULL) {
+                state = value;
+            }
+            break;
+        case 31U:
+            if (calling.data == NULL) {
+                calling = value;
+            }
+            break;
+        default:
+            break;
+        }
+        i += width;
+    }
+    if (dir == 0U) {
+        struct auth_txn *t = NULL;
+        for (unsigned i = 0U; state.len != 0U && i < AUTH_TXN_MAX; ++i) {
+            struct auth_txn *candidate = &s->tx[i];
+            if (candidate->active && candidate->continuation && candidate->state_len == state.len &&
+                memcmp(candidate->state_token, state.data, state.len) == 0) {
+                t = candidate;
+                t->id = id;
+                t->continuation = false;
+                break;
+            }
+        }
+        if (t == NULL) {
+            t = auth_find(s, id);
+            if (t != NULL && memcmp(t->request_authenticator, v.data + 4U,
+                                    sizeof(t->request_authenticator)) == 0) {
+                return true;
+            }
+            t = auth_begin(s, id);
+        }
+        memcpy(t->request_authenticator, v.data + 4U, sizeof(t->request_authenticator));
+        if (user.len != 0U) {
+            auth_qualified(s, t, user);
+        }
+        if (calling.len != 0U) {
+            auth_set(s, t, AUTH_CALLING, calling, false);
+        }
+        auth_inspect(s, t, dir);
+        return true;
+    }
+    struct auth_txn *t = auth_find(s, id);
+    if (t == NULL) {
+        return true;
+    }
+    if (code == 11U) {
+        if (state.len != 0U && !t->continuation) {
+            memcpy(t->state_token, state.data, state.len);
+            t->state_len = (uint8_t)state.len;
+            t->continuation = true;
+        }
+        return true;
+    }
+    if (code == 2U && ip.data != NULL && auth_be(ip.data, 4U) < UINT32_MAX - 1U) {
+        memcpy(t->framed_ip, ip.data, sizeof(t->framed_ip));
+        t->has_ip = true;
+    }
+    auth_finish(s, t, code == 2U ? AUTH_SUCCESS : AUTH_FAILED, code == 2U ? NULL : "access_reject");
+    return true;
+}
