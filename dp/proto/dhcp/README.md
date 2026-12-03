@@ -1,3 +1,5 @@
 # DHCP
 
-**进度**：T39 第 1 部分未实现；第 2 部分交付。设计目标（待实现）：事务按 ACK/NAK 或关闭状态输出，准确提取分配 IP、客户端 MAC 和主机名。需求：3.7 DP-META-01/03、3.16 DHCP、附录 A.4。当前限制：没有解析器、测试或性能数据。
+**进度（T39 第 2 部分）**：已实现 DHCPv4 Ethernet BOOTP 校验、Option 12/51/52/53/60、同一接入域按 xid/客户端 MAC 匹配租约。ACK/NAK 输出话单，ACK 可使用 yiaddr 或续约的 ciaddr；未见请求的 ACK/NAK 也输出，但不推断时延。保留 Discover 中的主机信息，按有界窗口去除重复应答。未实现 DHCPv6 和 BOOTP。
+
+需求：3.7 DP-META-01/03、3.16 dhcp、附录 A.4。容量、验证与生产接线下一步见[公共层](../basic/README.md)。

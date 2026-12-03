@@ -2046,3 +2046,93 @@ samples:
   sha256: 39e1d71fbd54497f59fbc4beaaca6c6a0d2895fa0145d916437cb80f58b81b55
   size_bytes: 721
   expected_points: Identifier 复用不影响 State 续接，迟到的重复挑战不影响新事务
+- file: tests/pcap/protocols/dhcp/lease.pcap
+  kind: protocol
+  category: dhcp
+  name: T39 dhcp lease
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 32c0b82015fec2c53885c9f05533459920732d14969d65443d5e8b3dcfcbeb51
+  size_bytes: 1252
+  expected_points: dhcp_msg_type, dhcp_client_mac, dhcp_assigned_ip, dhcp_hostname, dhcp_vendor_class, dhcp_lease_s
+- file: tests/pcap/protocols/arp/mapping-change.pcap
+  kind: protocol
+  category: arp
+  name: T39 arp mapping-change
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: dddfe0836f5a11602ac2adb501c07471ead764704e79c918b417206625d803e8
+  size_bytes: 198
+  expected_points: arp_ip, arp_mac
+- file: tests/pcap/protocols/icmp/echo4.pcap
+  kind: protocol
+  category: icmp
+  name: T39 icmp echo4
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 45f63aba8396e146f17d8c34186ee72997f88ab700f1fc6a8552d7251121ef5e
+  size_bytes: 198
+  expected_points: icmp_type, icmp_code
+- file: tests/pcap/protocols/icmp/echo6.pcap
+  kind: protocol
+  category: icmp
+  name: T39 icmp echo6
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 8738df21a575bb05b6da1c30d5d139952fbb84f8f1f326e0b87177b3c204f61a
+  size_bytes: 258
+  expected_points: icmp_type, icmp_code
+- file: tests/pcap/protocols/ntp/client-server.pcap
+  kind: protocol
+  category: ntp
+  name: T39 ntp client-server
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 8194c858613d8c1bce154034765ad184d2a991e5942583dbbf44bb7c96ae91b5
+  size_bytes: 342
+  expected_points: ntp_version, ntp_mode, ntp_stratum
+- file: tests/pcap/protocols/snmp/v1.pcap
+  kind: protocol
+  category: snmp
+  name: T39 snmp v1
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 97ef5b83714f5a8c06f6e6a557f9f201fbee5c0fd057cd86731b6d49454e0032
+  size_bytes: 226
+  expected_points: snmp_version, snmp_community, snmp_pdu_type, snmp_oids
+- file: tests/pcap/protocols/snmp/v2c.pcap
+  kind: protocol
+  category: snmp
+  name: T39 snmp v2c
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: fcfd07b7e71a3f8db30a66021148910b378fab18f9e6d277f16d07e6e4f60bfe
+  size_bytes: 682
+  expected_points: snmp_version, snmp_community, snmp_pdu_type, snmp_oids, snmp_oids_truncated
+- file: tests/pcap/protocols/snmp/v3.pcap
+  kind: protocol
+  category: snmp
+  name: T39 snmp v3
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 47e881afe3f397dcb2040dcc439a5930d319203c6e49d89800a5d9c5e5f62e17
+  size_bytes: 318
+  expected_points: snmp_version, snmp_pdu_type, snmp_oids
+- file: tests/pcap/protocols/snmp/v3-priv.pcap
+  kind: protocol
+  category: snmp
+  name: T39 snmp v3-priv
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part2/tests/pcap/gen/generate_basic.py
+  license: 项目自有
+  sha256: 98ca582c0c3a3ffa4da4342e66cde5f02cce4349198890c48ac55e423d88b424
+  size_bytes: 416
+  expected_points: snmp_version, snmp_pdu_type, snmp_oids

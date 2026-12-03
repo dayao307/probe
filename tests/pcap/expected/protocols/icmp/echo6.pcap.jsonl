@@ -1,0 +1,1 @@
+{"dst_ip": "2001:db8::10", "dst_port": 0, "packets": 3, "protocol": "ICMPv6", "src_ip": "2001:db8:1::20", "src_port": 0}
