@@ -67,8 +67,9 @@
 
 - **任务/分片**：T39 第 2 部分（`feature/T39-part2`，基于 `origin/main` 的 `a07a444`；第 1 部分 #42 已合入）。
 - **完成内容**：实现 DHCPv4 租约话单、ARP 首次映射及变化话单、ICMPv4/v6 Echo 和 NTP 请求/应答匹配，以及复用公共有界 BER 的 SNMP 解析（v1/v2c community 掩码、v3 USM 用户名）。新增有界工作核状态、模块局部注册表及处理阶段、话单编码、cmocka、合成 PCAP、JSONL 基线、模糊测试入口和微基准。
-- **验证（`6646e90`）**：`tools/ci_local.sh`：x86 0 FAIL；鲲鹏原生：待补。x86 通过 32 项、跳过 5 项，退出码 0（日志 `build/logs/ci-local-20261203-055451.log`）。RTC 和 pipeline3 对 34 个样本的 16 条话单、205 个字段逐字段一致；9 个新增 PCAP 均有对应的 `.pcap.jsonl` 基线。
-- **未完成事项**：`fuzz-basic` 的 x86 1 小时 ASan/UBSan 模糊测试正在运行，最终结果待补；生产分流、会话生命周期和检测接线待接口评审。SNMPv3 用户名暂仅通过模块局部接口提供，未写入冻结 XDR。
+- **验证**：`tools/ci_local.sh`：x86 通过 32 / 跳过 5 / 失败 0，退出码 0（`6646e90`，日志 `build/logs/ci-local-20261203-055451.log`）；鲲鹏 79 原生通过 31 / 跳过 3 / 失败 0，退出码 0（跳过 aarch64 Meson configure：原生 ARM 构建覆盖；热路径性能基准：T71 未实现；Suricata 夜间对照）。RTC 和 pipeline3 对 34 个样本的 16 条话单、205 个字段逐字段一致；9 个新增 PCAP 均有对应的 `.pcap.jsonl` 基线。
+- **x86 长时模糊测试**：`fuzz-basic` 运行 1 小时，输出 `Done 320064069 runs in 3601 second(s)`，无崩溃或 ASan/UBSan 报错。
+- **未完成事项**：生产分流、会话生命周期和检测接线待接口评审。SNMPv3 用户名暂仅通过模块局部接口提供，未写入冻结 XDR。
 - **接口变更申请**：[T39 基础协议解析器接线](interface-change/T39-基础协议解析器接线.md)，未修改冻结的 `dp/include/`、`schema/`。
 - **下一步**：本分片合入后开始 **T3A HTTP/2**；提示词见 [`docs/AI开发提示词.md`「T3A HTTP/2」](AI开发提示词.md#t3a-http2)。
 
