@@ -1886,3 +1886,73 @@ samples:
   sha256: 6001c24d7a79f4077d0d5326ae7c8e2e04a5b96c132058fcf611a61ac90a17c5
   size_bytes: 2521
   expected_points: 逐字节切分的 PRELOGIN；仅输出加密握手话单
+- file: tests/pcap/protocols/tns/queries.pcap
+  kind: protocol
+  category: tns
+  name: T38 Oracle TNS 连接、认证与 TTC 调用
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: ef4c96017597331383598c07974b6b6cf199b0dccd4e2081d9d4fe92b24777d8
+  size_bytes: 14615
+  expected_points: CONNECT 服务名、大 SDU 头、ANO 明文协商、OSESSKEY/OAUTH 用户、跨包长结果、CLR 分块长 SQL、ORA 错误、COMMIT 与关闭冲刷
+- file: tests/pcap/protocols/tns/tls.pcap
+  kind: protocol
+  category: tns
+  name: T38 Oracle TCPS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 10c3c513069992f85d32ffa9b0482406e3708e08a9843817b108aeb3dc119bec
+  size_bytes: 383
+  expected_points: TCPS TLS 首包；仅输出加密握手话单
+- file: tests/pcap/protocols/redis/queries.pcap
+  kind: protocol
+  category: redis
+  name: T38 Redis RESP 认证、切库与管线命令
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 0ce2a095eddbeaa00de6c92a27a0063a3d02a42022ce10be7a42343b02a23953
+  size_bytes: 4673
+  expected_points: AUTH 口令脱敏、SELECT 切库、管线应答配对、嵌套数组、inline 命令错误、HELLO AUTH 与关闭冲刷
+- file: tests/pcap/protocols/redis/tls.pcap
+  kind: protocol
+  category: redis
+  name: T38 Redis TLS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 18340a20a705fb993478240c578ef65df069f5446fb210193c6433aea2f3699b
+  size_bytes: 383
+  expected_points: TLS 首包；仅输出加密握手话单
+- file: tests/pcap/protocols/mongodb/queries.pcap
+  kind: protocol
+  category: mongodb
+  name: T38 MongoDB OP_MSG 认证与 CRUD
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 096d7de344c372b879f737e09a97ce3a415eeefb4ef53702a77d0d062a5b225e
+  size_bytes: 6293
+  expected_points: SCRAM 用户名、$db 库名、OP_MSG 文档序列、影响行数、命令错误与关闭冲刷
+- file: tests/pcap/protocols/mongodb/tls.pcap
+  kind: protocol
+  category: mongodb
+  name: T38 MongoDB TLS
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 6131bb982453ada16734d7ffa8f8134abae9aa6bda68fe8e8c9b49ca2a0b6434
+  size_bytes: 390
+  expected_points: TLS 首包；仅输出加密握手话单
+- file: tests/pcap/protocols/mongodb/legacy.pcap
+  kind: protocol
+  category: mongodb
+  name: T38 MongoDB OP_QUERY/OP_REPLY 兼容
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T38-part2/tests/pcap/gen/generate_db.py
+  license: 项目自有
+  sha256: 7b2563e12a2921c5264ffa958486306ec38de3e6de3cb2a44566e5eb9769a403
+  size_bytes: 3346
+  expected_points: PLAIN 用户名、集合全名库名、扩展 JSON 类型渲染、writeErrors 错误码与影响行数

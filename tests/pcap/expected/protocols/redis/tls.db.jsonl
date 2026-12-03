@@ -1,0 +1,1 @@
+{"db_encrypted": true, "db_type": "redis", "record_type": "db", "schema_version": "1.0.0", "session_id": "0000000000000001", "ts": 1700000000002000000, "txn_seq": 1, "txn_state": "complete"}

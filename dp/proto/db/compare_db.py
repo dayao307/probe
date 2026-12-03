@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 replay, root = map(Path, sys.argv[1:])
-for proto in ("mysql", "pgsql", "tds"):
+for proto in ("mysql", "pgsql", "tds", "tns", "redis", "mongodb"):
     samples = records = fields = 0
     for capture in sorted((root / "protocols" / proto).glob("*.pcap")):
         baseline = root / "expected" / "protocols" / proto / f"{capture.stem}.db.jsonl"
