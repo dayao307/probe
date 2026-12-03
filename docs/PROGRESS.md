@@ -30,8 +30,8 @@
 | 19 | T35 | 已合入 | #36 | 1 | FTP/TFTP、预期会话与文件还原钩子已实现；双平台门禁 0 失败，1 小时 fuzz 通过 |
 | 20 | T36 | 已合入 | #37、#38 | 2/2 | SMB2/3 协商/登录/Tree Connect、文件操作跟踪与 FileId + 偏移还原钩子；双平台门禁 0 失败，1 小时 fuzz 通过 |
 | 21 | T37 | 已合入 | #39 | 1/1 | SSH/Telnet/RDP/VNC 解析；双调度 PCAP 逐字段一致，x86 与鲲鹏原生全量门禁均 0 FAIL |
-| 22 | T39 | 未开始 | — | 0 | |
-| 23 | T38 | 待评审 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
+| 22 | T39 | 进行中 | 第 1 部分：本分片；第 2 部分：待本分片合入 | 1/2 | LDAP/Kerberos/NTLM/RADIUS 与公共有界 BER 已实现；x86 门禁 0 失败 |
+| 23 | T38 | 已合入 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
 | 24 | T3A | 未开始 | — | 0 | |
 | 25 | T40 | 未开始 | — | 0 | |
 | 26 | T41 | 未开始 | — | 0 | |
@@ -62,6 +62,17 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-03｜T39 第 1 部分认证协议交接
+
+- **任务/分片**：T39 第 1 部分（feature/T39-part1，基于 origin/main d8b3058；T38 #41 已合入）。
+- **完成内容**：新增公共有界 BER 读取器（固定栈、12 层深度与节点预算）；LDAP simple/SASL Bind、Kerberos AS/TGS 请求响应与 KRB-ERROR、etype/主体名、NTLMSSP over SMB2/3 Session Setup、RADIUS Access-Request/Accept/Reject/Challenge。新增固定会话池、4 条事务上限、任意字节流式输入、gap/关闭冲刷、字段截断、检测缓冲区和 auth 话单编码；补充各协议合成 PCAP、JSONL 期望、cmocka、模糊测试入口与微基准。
+- **验证（`fe2e0c0`）**：4 个协议共 9 个合成 PCAP、18 条话单；RTC 和 pipeline3 各自逐字段一致，LDAP 67/67、Kerberos 106/106、NTLM 50/50、RADIUS 79/79（合计 302/302，100%）。cmocka 6/6 通过。x86_64 每会话固定 39616 B，四协议微基准分别为 186.16、1187.50、145.23、43.09 ns/包。评审前覆盖率（`8df5c0c`）为 666/784 行（84.95%），未重新测量。
+- **x86 全量门禁（`fe2e0c0`）**：`tools/ci_local.sh` 通过 32 / 跳过 5 / 失败 0，退出码 0（日志 `build/logs/ci-local-20261203-025932.log`）；包含 ASan/UBSan 单测及 PCAP 回归、aarch64 Meson 配置检查。跳过 protoc、clickhouse-local、鲲鹏原生运行、T71 热路径性能门禁及 Suricata 夜间对照。
+- **x86 长时模糊测试（`fe2e0c0`）**：四个 ASan/UBSan libFuzzer 入口各运行 3601 秒。LDAP 29,071,163 次、Kerberos 22,146,155 次、NTLM 60,531,108 次、RADIUS 35,565,361 次；均退出 0，无崩溃或 sanitizer 报告。
+- **未完成事项**：鲲鹏原生门禁待执行；生产 T23/T28/T30/T36/T40/T41 接线待接口评审；本分片未实现 DHCP/ARP/ICMP/NTP/SNMP。
+- **接口变更申请**：[T39 认证解析器接线](interface-change/T39-认证解析器接线.md)，未修改冻结的 dp/include/、schema/。
+- **下一步**：本分片合入后，开始 **T39 第 2 部分**（DHCP、ARP、ICMP、NTP、SNMP，feature/T39-part2）；提示词见 docs/AI开发提示词.md「T39 认证与基础协议」→「续接提示词（第 2 个会话）」。
 
 ### 2026-12-02｜T38 第 2 部分数据库协议交接
 

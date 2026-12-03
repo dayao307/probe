@@ -1956,3 +1956,93 @@ samples:
   sha256: 7b2563e12a2921c5264ffa958486306ec38de3e6de3cb2a44566e5eb9769a403
   size_bytes: 3346
   expected_points: PLAIN 用户名、集合全名库名、扩展 JSON 类型渲染、writeErrors 错误码与影响行数
+- file: tests/pcap/protocols/ldap/bind.pcap
+  kind: protocol
+  category: ldap
+  name: T39 ldap bind
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: aad2c0171838f410ac87679ec19a8591e84481affd9c77aaa38f993278a08611
+  size_bytes: 6133
+  expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/ldap/sasl.pcap
+  kind: protocol
+  category: ldap
+  name: T39 ldap sasl
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: ef9807d6bd1f3013273b1feea4d45ee79dc6fcef1cddb6b72be3809099627295
+  size_bytes: 715
+  expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/kerberos/as-tcp.pcap
+  kind: protocol
+  category: kerberos
+  name: T39 kerberos as-tcp
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: b6e272d1d2ea8153cb730d9f7e742181eb1cb79e0bd0c10d318ebe3a0389b6b0
+  size_bytes: 6719
+  expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/kerberos/tgs-udp.pcap
+  kind: protocol
+  category: kerberos
+  name: T39 kerberos tgs-udp
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: 241c387ae0a20c0c2643f5fa2f866ad0b2948782dcaa57021221e57e7ce07910
+  size_bytes: 486
+  expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/kerberos/oversized-tgs-reply.pcap
+  kind: protocol
+  category: kerberos
+  name: T39 kerberos oversized-tgs-reply
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: 7baef072803613350c90aaec9c0f5681d7d08e40e988b57db83e6b26c3960f7a
+  size_bytes: 19029
+  expected_points: 超长 TGS 回复只结束最旧的待决 TGS 请求
+- file: tests/pcap/protocols/ntlm/smb-session-setup.pcap
+  kind: protocol
+  category: ntlm
+  name: T39 ntlm smb-session-setup
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: ddb12f7b02ee3233a8f867090e51be3b6dfb543557bdd26ffe8dcdeb4773af84
+  size_bytes: 10275
+  expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/ntlm/smb-guest-fallback.pcap
+  kind: protocol
+  category: ntlm
+  name: T39 ntlm smb-guest-fallback
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: 511d94d37df222b89d4ec44cec94af2f24bdf6c9190de3b521cc15299d1ad0e6
+  size_bytes: 1158
+  expected_points: SMB guest 回落不视为请求账号认证成功
+- file: tests/pcap/protocols/radius/access.pcap
+  kind: protocol
+  category: radius
+  name: T39 radius access
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: c0aae7d3410715428fdb8ec2598864476d4823ed8ac5422cfa106d284895ae8b
+  size_bytes: 671
+  expected_points: 认证身份、事务状态与应答结果
+- file: tests/pcap/protocols/radius/challenge-id-reuse.pcap
+  kind: protocol
+  category: radius
+  name: T39 radius challenge-id-reuse
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T39-part1/tests/pcap/gen/generate_auth.py
+  license: 项目自有
+  sha256: 39e1d71fbd54497f59fbc4beaaca6c6a0d2895fa0145d916437cb80f58b81b55
+  size_bytes: 721
+  expected_points: Identifier 复用不影响 State 续接，迟到的重复挑战不影响新事务
