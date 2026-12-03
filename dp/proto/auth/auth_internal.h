@@ -24,7 +24,7 @@ struct auth_txn {
 };
 
 struct auth_frame {
-    uint32_t used, need;
+    uint32_t used, need, skip;
     uint8_t data[AUTH_FRAME_MAX];
 };
 

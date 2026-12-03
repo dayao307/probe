@@ -350,7 +350,7 @@ void auth_finish(struct auth_session *s, struct auth_txn *t, enum auth_result re
 static void clear_frame(struct auth_frame *f)
 {
     memset(f->data, 0, f->used);
-    f->used = f->need = 0U;
+    f->used = f->need = f->skip = 0U;
 }
 
 static void flush(struct auth_session *s, enum auth_state state, uint64_t now)
@@ -385,8 +385,7 @@ static void session_free(struct auth_session *s, enum auth_state state, uint64_t
     }
 }
 
-static enum proto_parse_status frame_size(const struct auth_session *s, const struct auth_frame *f,
-                                          uint32_t *size)
+static enum proto_parse_status frame_size(const struct auth_session *s, struct auth_frame *f)
 {
     uint32_t hdr, body;
     if (s->proto == AUTH_LDAP || (s->proto == AUTH_KERBEROS && !s->tcp)) {
@@ -417,9 +416,14 @@ static enum proto_parse_status frame_size(const struct auth_session *s, const st
         }
     }
     if (body > AUTH_FRAME_MAX - hdr) {
+        if (s->tcp) {
+            clear_frame(f);
+            f->skip = body;
+            return PROTO_PARSE_OK;
+        }
         return PROTO_PARSE_LIMIT;
     }
-    *size = hdr + body;
+    f->need = hdr + body;
     return PROTO_PARSE_OK;
 }
 
@@ -457,10 +461,17 @@ static enum proto_parse_status parse(struct proto_parse_ctx *ctx, const uint8_t 
     struct auth_frame *f = &s->frame[dir];
     enum proto_parse_status rc = n > PROTO_PARSER_MAX_INPUT ? PROTO_PARSE_LIMIT : PROTO_PARSE_OK;
     while (n != 0U && rc == PROTO_PARSE_OK) {
+        if (f->skip != 0U) {
+            const uint32_t take = RTE_MIN(n, f->skip);
+            data += take;
+            n -= take;
+            f->skip -= take;
+            continue;
+        }
         if (f->need == 0U) {
             f->data[f->used++] = *data++;
             --n;
-            rc = frame_size(s, f, &f->need);
+            rc = frame_size(s, f);
             if (rc == PROTO_PARSE_NEED_MORE) {
                 rc = PROTO_PARSE_OK;
                 continue;
@@ -468,6 +479,10 @@ static enum proto_parse_status parse(struct proto_parse_ctx *ctx, const uint8_t 
             if (rc != PROTO_PARSE_OK || f->used > f->need) {
                 rc = rc == PROTO_PARSE_OK ? PROTO_PARSE_REJECT : rc;
                 break;
+            }
+            if (f->skip != 0U) {
+                ++s->worker->stats.input_limit;
+                continue;
             }
         }
         const uint32_t take = RTE_MIN(n, f->need - f->used);
@@ -496,7 +511,7 @@ static enum proto_parse_status parse(struct proto_parse_ctx *ctx, const uint8_t 
         }
         return rc;
     }
-    return f->used == 0U ? PROTO_PARSE_OK : PROTO_PARSE_NEED_MORE;
+    return f->used == 0U && f->skip == 0U ? PROTO_PARSE_OK : PROTO_PARSE_NEED_MORE;
 }
 
 static void reset(struct proto_parse_ctx *ctx)

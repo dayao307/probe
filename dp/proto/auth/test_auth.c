@@ -130,6 +130,29 @@ static void test_ldap_byte_splits(void **state)
     close_fixture(&f);
 }
 
+static void test_ldap_skip_large_frame(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    start(&f, AUTH_LDAP);
+    static const uint8_t extended[] = {
+        0x30U, 0x82U, 0x40U, 0x12U, 2U,  1U,  2U,  0x77U, 0x82U, 0x40U, 0x0bU,
+        0x80U, 5U,    '1',   '.',   '2', '.', '3', 0x81U, 0x82U, 0x40U, 0U,
+    };
+    assert_int_equal(auth_feed(f.session, &f.meta, 0U, extended, 3U), PROTO_PARSE_NEED_MORE);
+    assert_int_equal(auth_feed(f.session, &f.meta, 0U, extended + 3U, sizeof(extended) - 3U),
+                     PROTO_PARSE_NEED_MORE);
+    uint8_t payload[8192U + sizeof(bind)] = {0};
+    memcpy(payload, bind, sizeof(bind));
+    assert_int_equal(auth_feed(f.session, &f.meta, 0U, payload, 8192U), PROTO_PARSE_NEED_MORE);
+    memcpy(payload + 8192U, bind, sizeof(bind));
+    assert_int_equal(auth_feed(f.session, &f.meta, 0U, payload, sizeof(payload)), PROTO_PARSE_OK);
+    assert_int_equal(auth_feed(f.session, &f.meta, 1U, response, sizeof(response)), PROTO_PARSE_OK);
+    assert_int_equal(f.records, 1U);
+    assert_int_equal(auth_worker_stats(f.worker)->input_limit, 1U);
+    close_fixture(&f);
+}
+
 static void test_overflow_gap_pool(void **state)
 {
     (void)state;
@@ -186,6 +209,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_ber),
         cmocka_unit_test(test_ldap_byte_splits),
+        cmocka_unit_test(test_ldap_skip_large_frame),
         cmocka_unit_test(test_overflow_gap_pool),
         cmocka_unit_test(test_radius_recover),
     };
