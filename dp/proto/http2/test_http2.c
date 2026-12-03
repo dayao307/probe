@@ -107,6 +107,45 @@ static void test_multiplex(void **state)
     assert_int_equal(o.records[1].state, HTTP_TXN_COMPLETE);
 }
 
+static void test_split_cookie(void **state)
+{
+    (void)state;
+    struct http2_session s;
+    const struct http2_config c = {.field_max = {[HTTP_F_COOKIE] = 1900U}};
+    http2_init(&s, &c, 1U);
+    start(&s, false);
+    const uint8_t get[] = {0x82U, 0x86U, 0x84U};
+    const uint8_t agent[] = {0x0fU, 0x2bU, 1U, 'u'};
+    const uint8_t referer[] = {0x0fU, 0x24U, 1U, 'r'};
+    uint8_t cookie[67] = {0x0fU, 0x11U, 64U};
+    uint8_t expected[30U * 66U - 2U];
+    uint32_t len = 0U;
+    frame(&s, 0U, 1U, 1U, 1U, get, sizeof(get), false);
+    for (unsigned i = 0U; i < 30U; ++i) {
+        const int ch = 'a' + (int)(i % 26U);
+        memset(cookie + 3U, ch, 64U);
+        frame(&s, 0U, 9U, 0U, 1U, cookie, sizeof(cookie), false);
+        if (i == 0U) {
+            frame(&s, 0U, 9U, 0U, 1U, agent, sizeof(agent), false);
+        } else {
+            memcpy(expected + len, "; ", 2U);
+            len += 2U;
+        }
+        memset(expected + len, ch, 64U);
+        len += 64U;
+    }
+    frame(&s, 0U, 9U, 4U, 1U, referer, sizeof(referer), false);
+    const struct http2_stream *t = &s.streams[0];
+    const struct http2_field field = t->fields[HTTP_F_COOKIE];
+    assert_int_equal(field.len, 1900U);
+    assert_true(field.truncated);
+    assert_memory_equal(t->arena + field.off, expected, field.len);
+    assert_int_equal(t->fields[HTTP_F_USER_AGENT].len, 1U);
+    assert_int_equal(t->arena[t->fields[HTTP_F_USER_AGENT].off], 'u');
+    assert_int_equal(t->fields[HTTP_F_REFERER].len, 1U);
+    assert_int_equal(t->arena[t->fields[HTTP_F_REFERER].off], 'r');
+}
+
 struct decoded {
     unsigned count;
     char name[32];
@@ -311,6 +350,6 @@ int main(void)
         cmocka_unit_test(test_multiplex),    cmocka_unit_test(test_hpack),
         cmocka_unit_test(test_upgrade),      cmocka_unit_test(test_upgrade_interim),
         cmocka_unit_test(test_gap_eviction), cmocka_unit_test(test_push_rst_and_bad),
-        cmocka_unit_test(test_deflate)};
+        cmocka_unit_test(test_deflate),      cmocka_unit_test(test_split_cookie)};
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

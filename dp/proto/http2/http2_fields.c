@@ -58,16 +58,20 @@ static struct http_str string_at(const struct http2_stream *stream, enum http_fi
     return (struct http_str){stream->arena + v->off, v->len, v->truncated};
 }
 
+static uint32_t field_max(const struct http2_fields *f, enum http_field id)
+{
+    const uint32_t schema_max = id == HTTP_F_COOKIE ? 4096U : defaults[id];
+    return f->s->cfg->field_max[id] == 0U
+               ? defaults[id]
+               : RTE_MIN(f->s->cfg->field_max[id], RTE_MIN(schema_max, HPACK_CAPTURE_CAP));
+}
+
 void http2_save(struct http2_fields *f, enum http_field id, const uint8_t *p, uint32_t n)
 {
     struct http2_stream *t = f->stream;
     struct http2_field *v = &t->fields[id];
-    const uint32_t schema_max = id == HTTP_F_COOKIE ? 4096U : defaults[id];
-    const uint32_t max = f->s->cfg->field_max[id] == 0U
-                             ? defaults[id]
-                             : RTE_MIN(f->s->cfg->field_max[id], schema_max);
     const uint32_t len =
-        RTE_MIN(RTE_MIN(n, RTE_MIN(max, HPACK_CAPTURE_CAP)), HTTP2_FIELD_ARENA - (uint32_t)t->used);
+        RTE_MIN(RTE_MIN(n, field_max(f, id)), HTTP2_FIELD_ARENA - (uint32_t)t->used);
     v->off = t->used;
     v->len = (uint16_t)len;
     v->truncated = len != n;
@@ -75,6 +79,44 @@ void http2_save(struct http2_fields *f, enum http_field id, const uint8_t *p, ui
         memcpy(t->arena + t->used, p, len);
     }
     t->used += (uint16_t)len;
+}
+
+static void append_cookie(struct http2_fields *f, const uint8_t *p, uint32_t n)
+{
+    struct http2_stream *t = f->stream;
+    struct http2_field *cookie = &t->fields[HTTP_F_COOKIE];
+    if (cookie->truncated) {
+        return;
+    }
+    if (cookie->len == 0U) {
+        http2_save(f, HTTP_F_COOKIE, p, n);
+        return;
+    }
+    const uint32_t cap =
+        RTE_MIN(field_max(f, HTTP_F_COOKIE) - cookie->len, HTTP2_FIELD_ARENA - (uint32_t)t->used);
+    const uint32_t add = RTE_MIN(n + 2U, cap);
+    cookie->truncated = add != n + 2U;
+    if (add == 0U) {
+        return;
+    }
+    const uint32_t end = (uint32_t)cookie->off + cookie->len;
+    uint8_t *at = t->arena + end;
+    if (end < t->used) {
+        memmove(at + add, at, t->used - end);
+        for (unsigned id = 0U; id < HTTP_F_COUNT; ++id) {
+            struct http2_field *v = &t->fields[id];
+            if (v->len != 0U && v->off >= end) {
+                v->off += (uint16_t)add;
+            }
+        }
+    }
+    const uint32_t sep = RTE_MIN(add, 2U);
+    memcpy(at, "; ", sep);
+    if (add > sep) {
+        memcpy(at + sep, p, add - sep);
+    }
+    cookie->len += (uint16_t)add;
+    t->used += (uint16_t)add;
 }
 
 static uint32_t escape(uint8_t *out, uint32_t cap, const uint8_t *p, uint32_t n)
@@ -393,21 +435,7 @@ void http2_field(void *ctx, const uint8_t *name, uint32_t nn, const uint8_t *v, 
     } else if (http2_equal(name, nn, "x-forwarded-for")) {
         http2_save(f, HTTP_F_XFF, v, nv);
     } else if (http2_equal(name, nn, "cookie")) {
-        const struct http_str old = string_at(t, HTTP_F_COOKIE);
-        if (old.length == 0U) {
-            http2_save(f, HTTP_F_COOKIE, v, nv);
-        } else if (!old.truncated) {
-            uint8_t joined[HPACK_CAPTURE_CAP];
-            const uint32_t prefix = old.length;
-            if (prefix > HPACK_CAPTURE_CAP - 2U) {
-                t->fields[HTTP_F_COOKIE].truncated = true;
-                return;
-            }
-            memcpy(joined, old.data, prefix);
-            memcpy(joined + prefix, "; ", 2U);
-            memcpy(joined + prefix + 2U, v, RTE_MIN(nv, HPACK_CAPTURE_CAP - prefix - 2U));
-            http2_save(f, HTTP_F_COOKIE, joined, old.length + 2U + nv);
-        }
+        append_cookie(f, v, nv);
     }
 }
 
