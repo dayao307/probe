@@ -67,7 +67,7 @@
 
 - **任务**：T40 第 2 部分（`feature/T40-part2`，基于 `origin/main` 的 `7172642`）。
 - **完成内容**：按物理文件行号报告语法错误和不支持关键字，支持续行；含不支持关键字的规则自动设为 T3，否则按 classtype/metadata 建议 tier；新增 `rule-convert` 的 JSONL 导入与支持率汇总。ET Open 全量规则包 54 个文件、53,138 条候选记录，12,247 条由当前子集支持（23.05%），40,771 条因不支持关键字自动设为 T3，120 条被子集校验拒绝。统计口径与复跑方法见 [rule-convert README](../tools/rule-convert/README.md)。
-- **验证**：规则 cmocka 11 项及 rule-convert 端到端测试通过；x86 和鲲鹏原生 `tools/ci_local.sh` 汇总见 PR 描述（鲲鹏待补录）。
+- **验证**：x86_64 `tools/ci_local.sh` 通过 33 / 跳过 5 / 失败 0；规则 cmocka 11 项及 rule-convert 端到端测试通过，ASan/UBSan libFuzzer 额外运行 601 秒、3,522,451 次。鲲鹏原生 `tools/ci_local.sh`：待补录。
 - **未完成事项**：鲲鹏原生验证待补录；规则编译、生产检测缓冲区接线、规则管理与离线回扫不在本分片范围。
 - **接口变更申请**：无；建议级别、文件诊断和本工具输出为 T40 模块内/工具接口，未修改冻结的 `dp/include/`、`schema/`。
 - **下一步**：本 PR 合入后开始 **T41 mpm 封装与编译第 1 部分**（`feature/T41-part1`），见 [AI 开发提示词](AI开发提示词.md#t41-mpm-封装与编译)「T41 mpm 封装与编译」→「提示词（第 1 个会话）」。
