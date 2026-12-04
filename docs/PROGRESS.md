@@ -72,7 +72,7 @@
   - 控制面 `ctl/rulecomp`：cgo 直接编译同一份 `dp/detect` C 源，提供 `Compile` / `Inspect` / `Verify` / `Scan` / `Backend`，产物带架构、后端、版本与 CRC32 校验，Go 单测覆盖率 90.8%。
   - x86/ARM 一致性 `mpm_consistency.c` + `mpm_rulegen.h`：1,200 条确定性规则、64 会话、7 个缓冲区；块扫描与随机分段流扫描逐条一致，两侧摘要均为 `0xe2b5c9fcd4726f54`（2,545 条命中），已纳入 `meson test`。
   - 3 万条规则报告 `mpm_report.c`：x86 编译 622 ms / 峰值 RSS 47.6 MiB，鲲鹏 972 ms / 47.6 MiB，库 5.09 MiB，每会话流状态 88 B；`tools/ci_local.sh` 新增门禁（≤ 30 s、≤ 1024 MiB）。`fuzz-mpm` 新增规则文本 + 双会话流扫描路径。新增 cmocka 4 组（共 10 组）。
-- **验证**：x86_64 `tools/ci_local.sh`（Hyperscan 5.4.0，日志 `build/logs/ci-local-20261204-053357.log`）通过 35 / 跳过 5 / 失败 0；鲲鹏 ARM64 原生 `tools/ci_local.sh`（Vectorscan 5.4.11，日志 `/home/probe-t41-part2/build/logs/ci-local-20261204-133149.log`）通过 34 / 跳过 3 / 失败 0；x86 开发机 DPDK 曾为 AVX-512 构建导致 SIGILL，已按 `-Dplatform=generic` 重建后复跑。
+- **验证**：x86_64 `tools/ci_local.sh`（`199fb85`，Hyperscan 5.4.0，日志 `build/logs/ci-local-20261204-064437.log`）通过 35 / 跳过 5 / 失败 0；鲲鹏 ARM64 原生 `tools/ci_local.sh`（`ecd0352`，之后仅调整门禁脚本跳过判定；Vectorscan 5.4.11，日志 `/home/probe-t41-part2/build/logs/ci-local-20261204-142535.log`）通过 34 / 跳过 3 / 失败 0；x86 开发机 DPDK 曾为 AVX-512 构建导致 SIGILL，已按 `-Dplatform=generic` 重建后复跑。
 - **未完成事项**：`mpm_engine.h` 扩展提升至 `dp/include/mpm.h` 待接口评审；RCU 装配、规则下发通道与真实规则集（含 pcre）复测随 T42 进行。
 - **接口变更申请**：更新 [T41 MPM 接口扩展](interface-change/T41-MPM接口扩展.md)（流模式、会话挂接、规则文本编译、`ctl/rulecomp`）；未修改冻结的 `dp/include/` 与 `schema/`。
 - **下一步**：本 PR 合入后开始 **T42 检测运行时**，见 [AI 开发提示词](AI开发提示词.md#t42-检测运行时)「T42 检测运行时」→「提示词（第 1 个会话）」。
