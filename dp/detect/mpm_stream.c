@@ -316,16 +316,22 @@ enum mpm_status mpm_stream_scan(struct mpm_session_stream *ss, struct mpm_worker
     if (len == 0U || (ss->terminated_mask & (1U << lane_id)) != 0U) {
         return MPM_OK;
     }
-    /* 深度限制：只扫描剩余深度内的字节 */
+    /*
+     * 深度限制：只扫描剩余深度内的字节；一旦截断即标记终止，release 不再上报流尾命中，
+     * 避免把截断点误当作真实流结束（如 `$` 锚定）。
+     * Depth limit: once truncated the lane is terminated so release skips EOD matches.
+     */
     if (pool->max_stream_bytes != 0U) {
         uint64_t used = ss->bytes[lane_id];
         if (used >= pool->max_stream_bytes) {
             pool->depth_truncated++;
+            ss->terminated_mask = (uint8_t)(ss->terminated_mask | (1U << lane_id));
             return MPM_OK;
         }
         if ((uint64_t)scan_len > pool->max_stream_bytes - used) {
             scan_len = (size_t)(pool->max_stream_bytes - used);
             pool->depth_truncated++;
+            ss->terminated_mask = (uint8_t)(ss->terminated_mask | (1U << lane_id));
         }
     }
 
