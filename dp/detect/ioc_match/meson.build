@@ -1,0 +1,32 @@
+ioc_sources = files('ioc_key.c', 'ioc_table.c', 'ioc_stage.c')
+ioc_lib = static_library('probe-dp-ioc', ioc_sources,
+  include_directories: [dp_include_dirs, http_includes],
+  dependencies: dpdk_dep, c_args: ['-D_DEFAULT_SOURCE'], install: false)
+
+if not cross_configure_only
+  ioc_dep = declare_dependency(link_with: ioc_lib, dependencies: http_dep)
+  ioc_unit = executable('test-ioc', 'ioc_test.c',
+    dependencies: [ioc_dep, cmocka_dep], c_args: ['-D_GNU_SOURCE'])
+  test('ioc-unit', ioc_unit, timeout: 120)
+
+  ioc_replay = executable('probe-ioc-pcap', 'ioc_pcap.c',
+    include_directories: dp_include_dirs, dependencies: [ioc_dep, decode_dep, pcap_dep],
+    c_args: ['-D_GNU_SOURCE'])
+  ioc_fixtures = meson.project_source_root() / 'tests' / 'pcap'
+  ioc_capture = ioc_fixtures / 'protocols' / 'ioc' / 't43-ioc.pcap'
+  ioc_python = import('python').find_installation('python3')
+  foreach mode : ['rtc', 'pipeline']
+    test('ioc-pcap-' + mode, ioc_python,
+      args: [files('../../decode/compare_pcap.py'), ioc_replay, mode, ioc_capture,
+             ioc_fixtures / 'expected' / 'protocols' / 'ioc' / 't43-ioc.ioc.jsonl'])
+  endforeach
+  benchmark('ioc', ioc_replay, args: ['bench', ioc_capture])
+
+  if get_option('fuzzing')
+    ioc_fuzz_flags = ['-fsanitize=fuzzer,address,undefined', '-fno-sanitize-recover=all']
+    executable('fuzz-ioc', ['ioc_fuzz.c', 'ioc_key.c', '../../proto/http/http_uri.c'],
+      include_directories: [dp_include_dirs, http_includes], dependencies: dpdk_dep,
+      c_args: ioc_fuzz_flags + ['-D_DEFAULT_SOURCE', '-fno-pie'],
+      link_args: ioc_fuzz_flags + ['-no-pie'])
+  endif
+endif
