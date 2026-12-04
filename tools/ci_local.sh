@@ -157,6 +157,12 @@ native_build_and_tests() {
 
 go_checks() (
     cd "$ROOT/ctl" || exit 1
+    # ctl/rulecomp 经 #include 编译 dp/ 下 C 源，Go 构建缓存不跟踪这些文件；
+    # 以其内容摘要作为 CGO_CPPFLAGS，源码变化即强制重编。
+    local c_src_hash
+    c_src_hash="$(find "$ROOT/dp/detect" "$ROOT/dp/include" -type f \( -name '*.c' -o -name '*.h' \) \
+        -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-16)"
+    export CGO_CPPFLAGS="${CGO_CPPFLAGS:-} -DPROBE_C_SRC_HASH=0x$c_src_hash"
     go test -cover ./... || return 1
     go build ./... || return 1
     golangci-lint run --config "$ROOT/.golangci.yml" --timeout=3m ./...
