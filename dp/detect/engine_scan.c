@@ -1,0 +1,301 @@
+/* author : devin_ai */
+
+#include "engine_internal.h"
+#include "pkt_meta.h"
+
+#include <rte_malloc.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ENGINE_LITERAL_WORK (4U * DETECT_BUF_MAX_SIZE)
+#define ENGINE_REGEX_WORK 256U
+#define ENGINE_TERM_WORK 16384U
+
+struct engine_frame {
+    uint32_t from, to, next;
+    bool initialized;
+};
+
+struct engine_worker {
+    const struct engine_db *db;
+    struct mpm_scratch_pool *pool;
+    struct mpm_worker_scratch *mpm;
+    struct engine_regex_scratch *regex;
+    uint32_t candidates, ready, literal_work, regex_work, term_work;
+    bool hugepages, candidate_limit, work_limit;
+    struct engine_stats stats;
+    struct engine_frame frames[RULE_MAX_OPTIONS];
+    struct engine_hit hits[RULE_MAX_OPTIONS];
+    uint32_t ids[ENGINE_MAX_CANDIDATES];
+} __rte_cache_aligned;
+
+struct engine_worker *engine_worker_create(const struct engine_db *db, int socket_id,
+                                           bool hugepages)
+{
+    if (db == NULL)
+        return NULL;
+    struct engine_worker *w =
+        hugepages ? rte_zmalloc_socket("detect-worker", sizeof(*w), RTE_CACHE_LINE_SIZE, socket_id)
+                  : aligned_alloc(RTE_CACHE_LINE_SIZE, sizeof(*w));
+    if (w == NULL)
+        return NULL;
+    memset(w, 0, sizeof(*w));
+    w->hugepages = hugepages;
+    w->db = db;
+    if (db->mpm != NULL) {
+        if (mpm_scratch_pool_create(db->mpm, 1, &w->pool) != MPM_OK)
+            goto fail;
+        w->mpm = mpm_scratch_pool_get(w->pool, 0);
+    }
+    if (db->regex_count != 0) {
+        w->regex = mpm_pcre_scratch_create();
+        if (w->regex == NULL)
+            goto fail;
+    }
+    return w;
+
+fail:
+    engine_worker_destroy(w);
+    return NULL;
+}
+
+void engine_worker_destroy(struct engine_worker *w)
+{
+    if (w != NULL) {
+        mpm_scratch_pool_destroy(w->pool);
+        mpm_pcre_scratch_destroy(w->regex);
+        if (w->hugepages)
+            rte_free(w);
+        else
+            free(w);
+    }
+}
+
+const struct engine_stats *engine_worker_stats(const struct engine_worker *w)
+{
+    return w == NULL ? NULL : &w->stats;
+}
+
+static int collect_candidate(const struct mpm_match *match, void *arg)
+{
+    struct engine_worker *w = arg;
+    if (match->id >= w->db->count) {
+        w->stats.scan_errors++;
+        return 1;
+    }
+    const uint32_t required = w->db->programs[match->id].buffers;
+    if ((w->ready & required) != required)
+        return 0;
+    if (w->candidates == ENGINE_MAX_CANDIDATES) {
+        w->candidate_limit = true;
+        return 1;
+    }
+    w->ids[w->candidates++] = match->id;
+    return 0;
+}
+
+static bool find_literal(struct engine_worker *w, const struct engine_term *t, const uint8_t *data,
+                         uint32_t len, struct engine_frame *f)
+{
+    if (f->next > len || t->length > len - f->next)
+        return false;
+    uint16_t matched = 0;
+    for (uint32_t i = f->next; i < len; i++) {
+        if (w->literal_work == 0) {
+            w->work_limit = true;
+            return false;
+        }
+        w->literal_work--;
+        const uint8_t c = t->nocase ? engine_fold(data[i]) : data[i];
+        while (matched > 0 && c != (t->nocase ? engine_fold(t->bytes[matched]) : t->bytes[matched]))
+            matched = t->prefix[matched - 1U];
+        if (c == (t->nocase ? engine_fold(t->bytes[matched]) : t->bytes[matched]))
+            matched++;
+        if (matched == t->length) {
+            f->to = i + 1U;
+            f->from = f->to - matched;
+            f->next = f->from + 1U;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool test_term(struct engine_worker *w, const struct engine_term *t,
+                      const struct detect_buf *b, struct engine_frame *f)
+{
+    uint32_t limit = b->length;
+    const uint32_t prev = t->relative ? w->frames[t->previous].to : 0;
+    const int64_t start = t->relative ? (int64_t)prev + t->distance : t->offset;
+    if (!f->initialized) {
+        f->next = start > 0 ? (uint32_t)start : 0;
+        f->initialized = true;
+    }
+    if ((t->positions & ENGINE_DEPTH) != 0 && (uint64_t)t->offset + t->depth < limit)
+        limit = (uint32_t)t->offset + (uint32_t)t->depth;
+    if ((t->positions & ENGINE_WITHIN) != 0 && (uint64_t)prev + t->within < limit)
+        limit = prev + (uint32_t)t->within;
+
+    bool found = false;
+    if (t->regex == NULL) {
+        found = find_literal(w, t, b->data, limit, f);
+    } else if (f->next <= limit) {
+        if (w->regex_work == 0) {
+            w->work_limit = true;
+            return false;
+        }
+        w->regex_work--;
+        const uint8_t *data = limit != 0 ? b->data : (const uint8_t *)"";
+        const enum engine_regex_result rc =
+            mpm_pcre_match(t->regex, w->regex, data, limit, f->next, &f->from, &f->to);
+        if (rc == ENGINE_REGEX_LIMIT || rc == ENGINE_REGEX_ERROR) {
+            if (rc == ENGINE_REGEX_LIMIT)
+                w->stats.work_limits++;
+            else
+                w->stats.scan_errors++;
+            return false;
+        }
+        found = rc == ENGINE_REGEX_HIT;
+        if (found)
+            f->next = f->from + 1U;
+    }
+
+    return !w->work_limit && found != t->negated;
+}
+
+static bool verify(struct engine_worker *w, const struct engine_program *p,
+                   const struct detect_buf *const *views)
+{
+    int i = 0;
+    w->frames[0].initialized = false;
+    /* 只回溯作为相对锚点的正项；迭代次数受本次扫描预算约束。 */
+    while (i >= 0 && i < p->count) {
+        if (w->term_work == 0) {
+            w->work_limit = true;
+            return false;
+        }
+        w->term_work--;
+        const struct engine_term *t = &p->terms[i];
+        if (test_term(w, t, views[t->buffer], &w->frames[i])) {
+            i++;
+            if (i < p->count)
+                w->frames[i].initialized = false;
+            continue;
+        }
+        if (w->work_limit)
+            return false;
+        for (i--; i >= 0 && !p->terms[i].retry; i--)
+            ;
+    }
+    return i == p->count;
+}
+
+static void report(struct engine_worker *w, const struct engine_program *p,
+                   const struct pkt_meta *meta, engine_match_fn match, void *arg)
+{
+    uint8_t hit_count = 0;
+    for (uint8_t i = 0; i < p->count; i++) {
+        const struct engine_term *t = &p->terms[i];
+        if (!t->negated)
+            w->hits[hit_count++] =
+                (struct engine_hit){w->frames[i].from, w->frames[i].to, t->buffer, t->option};
+    }
+    match(arg, meta, p->rule, w->hits, hit_count);
+}
+
+void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint32_t count,
+                 const struct pkt_meta *meta, engine_match_fn match, void *arg)
+{
+    if (w == NULL || match == NULL)
+        return;
+    if (count > ENGINE_BUFFER_COUNT || (count != 0 && buffers == NULL)) {
+        w->stats.invalid_buffers++;
+        return;
+    }
+    if (count == 0)
+        return;
+
+    const struct detect_buf *views[ENGINE_BUFFER_COUNT] = {0};
+    uint32_t seen = 0, ready = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const struct detect_buf *b = &buffers[i];
+        if (b->buffer_id >= ENGINE_BUFFER_COUNT || !detect_buf_valid(b)) {
+            w->stats.invalid_buffers++;
+            continue;
+        }
+        const uint32_t bit = UINT32_C(1) << b->buffer_id;
+        if ((seen & bit) != 0) {
+            w->stats.invalid_buffers++;
+            return;
+        }
+        seen |= bit;
+        if ((b->flags & DETECT_BUF_F_TRUNCATED) != 0) {
+            w->stats.truncated_buffers++;
+            continue;
+        }
+        ready |= bit;
+        views[b->buffer_id] = b;
+    }
+    if (ready == 0)
+        return;
+    w->candidates = 0;
+    w->ready = ready;
+    w->literal_work = ENGINE_LITERAL_WORK;
+    w->regex_work = ENGINE_REGEX_WORK;
+    w->term_work = ENGINE_TERM_WORK;
+    w->candidate_limit = false;
+    w->work_limit = false;
+
+    if (w->mpm != NULL) {
+        for (uint16_t i = 0; i < ENGINE_BUFFER_COUNT && !w->candidate_limit; i++) {
+            const struct detect_buf *b = views[i];
+            if (b == NULL || b->length == 0)
+                continue;
+            const uint32_t before = w->candidates;
+            if (mpm_group_scan_buf(w->db->mpm, w->mpm, b, collect_candidate, w, NULL) != MPM_OK) {
+                w->stats.scan_errors++;
+                w->candidates = before;
+            }
+        }
+    }
+    for (uint32_t i = 0; i < w->db->fallback_count && !w->candidate_limit; i++) {
+        const uint32_t id = w->db->fallback[i];
+        if ((w->db->programs[id].buffers & ready) == w->db->programs[id].buffers) {
+            const struct mpm_match candidate = {.id = id};
+            collect_candidate(&candidate, w);
+        }
+    }
+    for (uint32_t i = 0; i < w->candidates && !w->work_limit; i++) {
+        const struct engine_program *p = &w->db->programs[w->ids[i]];
+        if (verify(w, p, views))
+            report(w, p, meta, match, arg);
+    }
+    w->stats.candidate_limits += w->candidate_limit;
+    w->stats.work_limits += w->work_limit;
+}
+
+static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
+                              uint8_t *next)
+{
+    const struct engine_stage_ctx *cfg = ctx == NULL ? NULL : ctx->user_data;
+    if (count > DP_MAX_BURST || packets == NULL || next == NULL || cfg == NULL ||
+        cfg->worker == NULL || cfg->buffers == NULL || cfg->match == NULL)
+        return 0;
+    for (uint16_t i = 0; i < count; i++) {
+        next[i] = DP_NEXT_CONTINUE;
+        if (packets[i] == NULL || packets[i]->pool == NULL ||
+            rte_pktmbuf_priv_size(packets[i]->pool) < PKT_META_PRIV_SIZE)
+            continue;
+        const struct pkt_meta *meta = pkt_meta_from_mbuf_const(packets[i]);
+        struct detect_buf buffers[ENGINE_BUFFER_COUNT];
+        const uint32_t size =
+            cfg->buffers(cfg->arg, packets[i], meta, buffers, ENGINE_BUFFER_COUNT);
+        engine_scan(cfg->worker, buffers, size, meta, cfg->match, cfg->arg);
+    }
+    return count;
+}
+
+const struct dp_stage dp_detect_stage = {
+    .name = "detect",
+    .process = stage_process,
+};
