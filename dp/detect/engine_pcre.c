@@ -131,10 +131,11 @@ enum engine_regex_result mpm_pcre_match(const struct engine_pcre *regex,
     if (rc < 0)
         return ENGINE_REGEX_ERROR;
     const PCRE2_SIZE *range = pcre2_get_ovector_pointer(scratch->data);
-    if (range[0] < start || range[0] > range[1] || range[1] > len)
+    const PCRE2_SIZE match_start = pcre2_get_startchar(scratch->data);
+    if (match_start < start || match_start > range[0] || range[0] > range[1] || range[1] > len)
         return ENGINE_REGEX_ERROR;
     *from = (uint32_t)range[0];
     *to = (uint32_t)range[1];
-    *next = regex->anchored ? len + 1U : *from + 1U;
+    *next = regex->anchored ? len + 1U : (uint32_t)match_start + 1U;
     return ENGINE_REGEX_HIT;
 }

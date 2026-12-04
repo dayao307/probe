@@ -143,6 +143,19 @@ static void anchored_regex_retry(void **state)
     assert_int_equal(result.hits[1].start, 2);
 }
 
+static void reset_start_regex_retry(void **state)
+{
+    (void)state;
+    const struct detect_buf b = {(const uint8_t *)"aaaaZ", 5, RULE_BUFFER_PAYLOAD, 0};
+    const struct result result = run(
+        "alert tcp any any -> any any (pcre:\"/aa\\Ka/\"; pcre:\"/Z/AR\"; sid:1;)", &b, 1, NULL);
+    assert_int_equal(result.count, 1);
+    assert_int_equal(result.hit_count, 2);
+    assert_int_equal(result.hits[0].start, 3);
+    assert_int_equal(result.hits[0].end, 4);
+    assert_int_equal(result.hits[1].start, 4);
+}
+
 static void invalid_input(void **state)
 {
     (void)state;
@@ -220,9 +233,13 @@ static void budgets(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(positions),        cmocka_unit_test(backtrack_across_buffers),
-        cmocka_unit_test(jit_and_negation), cmocka_unit_test(anchored_regex_retry),
-        cmocka_unit_test(invalid_input),    cmocka_unit_test(reject_unimplemented),
+        cmocka_unit_test(positions),
+        cmocka_unit_test(backtrack_across_buffers),
+        cmocka_unit_test(jit_and_negation),
+        cmocka_unit_test(anchored_regex_retry),
+        cmocka_unit_test(reset_start_regex_retry),
+        cmocka_unit_test(invalid_input),
+        cmocka_unit_test(reject_unimplemented),
         cmocka_unit_test(budgets),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
