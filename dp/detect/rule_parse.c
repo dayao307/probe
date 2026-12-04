@@ -96,10 +96,12 @@ enum rule_status rule_parse(const uint8_t *input, size_t length, struct rule **o
     enum rule_status status = rule_parse_header(&p);
     if (status == RULE_OK)
         status = rule_parse_options(&p);
-    if (status == RULE_OK)
+    if (status == RULE_OK) {
+        p.rule->tier = rule_recommend_tier(p.rule);
         *out = p.rule;
-    else
+    } else {
         rule_free(p.rule);
+    }
     return status;
 }
 
