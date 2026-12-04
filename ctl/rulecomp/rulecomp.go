@@ -49,6 +49,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"runtime"
 	"time"
 	"unsafe"
@@ -321,6 +322,9 @@ func Inspect(image []byte) (ImageInfo, error) {
 	if err != nil {
 		return ImageInfo{}, err
 	}
+	if err := checkImageEnvelope(image, &info); err != nil {
+		return ImageInfo{}, err
+	}
 	return ImageInfo{
 		FormatVersion: uint16(info.format_version),
 		Arch:          archName(info.arch),
@@ -331,6 +335,32 @@ func Inspect(image []byte) (ImageInfo, error) {
 		PayloadBytes:  uint32(info.payload_bytes),
 		CRC32:         uint32(info.crc32),
 	}, nil
+}
+
+// checkImageEnvelope 校验魔数、格式版本、缓冲区数、总长度与 CRC32（与 mpm_group_deserialize 一致）。
+// checkImageEnvelope mirrors the host-independent checks of mpm_group_deserialize.
+func checkImageEnvelope(image []byte, info *C.struct_mpm_serial_info) error {
+	bad := func(msg string) error {
+		return &Error{Status: Status(C.MPM_ERR_ARGUMENT), PatternIndex: -1, Message: msg}
+	}
+	if uint32(info.magic) != uint32(C.MPM_SERIAL_MAGIC) {
+		return bad("invalid MPM serialization magic")
+	}
+	if uint16(info.format_version) != uint16(C.MPM_SERIAL_FORMAT_VERSION) {
+		return bad("unsupported MPM serialization format version")
+	}
+	count := uint64(info.buffer_count)
+	if count == 0 || count > uint64(C.MPM_GROUP_MAX_BUFFERS) {
+		return bad("invalid buffer_count in serialized header")
+	}
+	body := count*uint64(C.MPM_SERIAL_ENTRY_BYTES) + uint64(info.payload_bytes)
+	if uint64(C.MPM_SERIAL_HEADER_BYTES)+body != uint64(len(image)) {
+		return bad("serialized database length mismatch")
+	}
+	if crc32.ChecksumIEEE(image[C.MPM_SERIAL_HEADER_BYTES:]) != uint32(info.crc32) {
+		return bad("serialized database CRC32 checksum mismatch")
+	}
+	return nil
 }
 
 // Verify 在本机完整反序列化以确认数据面可加载（架构、后端、版本、CRC 均需匹配）。

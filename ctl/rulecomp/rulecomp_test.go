@@ -121,9 +121,19 @@ func TestTamperedAndInvalidImages(t *testing.T) {
 		t.Fatalf("tampered image accepted")
 	}
 	var e *Error
-	// Inspect 只校验头部；截断头部必须报错 / Inspect checks the header only
+	if _, err := Inspect(bad); !errors.As(err, &e) || !strings.Contains(e.Error(), "CRC32") {
+		t.Fatalf("expected CRC32 *Error, got %v", err)
+	}
 	if _, err := Inspect(bad[:10]); !errors.As(err, &e) {
 		t.Fatalf("expected *Error for truncated header, got %v", err)
+	}
+	badMagic := append([]byte(nil), db.Image...)
+	badMagic[0] ^= 0xFF
+	if _, err := Inspect(badMagic); !errors.As(err, &e) || !strings.Contains(e.Error(), "magic") {
+		t.Fatalf("expected magic *Error, got %v", err)
+	}
+	if _, err := Inspect(db.Image[:len(db.Image)-1]); !errors.As(err, &e) {
+		t.Fatalf("expected length *Error, got %v", err)
 	}
 	if !strings.Contains(e.Error(), "status") {
 		t.Fatalf("error text %q", e.Error())
