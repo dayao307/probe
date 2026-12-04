@@ -28,5 +28,6 @@ enum rule_status rule_fail(const struct rule_parser *p, enum rule_status status,
                            const char *reason);
 enum rule_status rule_parse_header(struct rule_parser *p);
 enum rule_status rule_parse_options(struct rule_parser *p);
+enum rule_tier rule_recommend_tier(const struct rule *rule);
 
 #endif
