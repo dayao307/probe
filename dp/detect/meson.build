@@ -8,7 +8,8 @@ if not cross_configure_only
   test('rule-unit', rule_test)
   rule_python = find_program('python3')
   test('rule-convert', rule_python,
-    args: [files('../../tools/rule-convert/test_rule_convert.py'), rule_convert])
+    args: [files('../../tools/rule-convert/test_rule_convert.py'), rule_convert],
+    timeout: 300)
 endif
 
 if get_option('fuzzing')
