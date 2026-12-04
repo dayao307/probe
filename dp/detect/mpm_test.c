@@ -250,6 +250,8 @@ static void test_compile_from_t40_rules(void **state)
                      MPM_OK);
     assert_int_equal(mcount, 1U);
     assert_int_equal(col.ids[0], 41001U);
+    assert_int_equal(col.froms[0], 3U);
+    assert_int_equal(col.tos[0], 10U);
 
     memset(&col, 0, sizeof(col));
     assert_int_equal(mpm_group_scan_block(db, ws, RULE_BUFFER_HTTP_HOST,

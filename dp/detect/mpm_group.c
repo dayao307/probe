@@ -425,7 +425,7 @@ static bool extract_rule_fast_pattern(const struct rule *r, struct mpm_pattern_s
         out->length = slice_len;
         out->id = r->sid;
         out->buffer_id = (uint16_t)c->data.content.buffer;
-        out->flags = nocase ? (uint16_t)MPM_PAT_F_CASELESS : 0U;
+        out->flags = (uint16_t)(MPM_PAT_F_SOM_LEFTMOST | (nocase ? MPM_PAT_F_CASELESS : 0U));
         return true;
     }
 }
