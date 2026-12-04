@@ -6,6 +6,7 @@
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cmocka.h>
@@ -119,6 +120,27 @@ static void test_mail_repository(void **state)
     file_restore_destroy(r);
     assert_int_equal(unlink(name), 0);
     assert_int_equal(rmdir(dir), 0);
+}
+
+static void test_repository_not_writable(void **state)
+{
+    (void)state;
+    if (geteuid() == 0U) {
+        skip();
+    }
+    char dir[] = "/tmp/probe-file-ro-XXXXXX";
+    assert_non_null(mkdtemp(dir));
+    assert_int_equal(chmod(dir, 0500), 0);
+    struct file_restore_config c = file_test_config();
+    c.directory = dir;
+    c.repository_bytes = 3U;
+    c.repository_files = 1U;
+    struct file_restore *r = file_restore_create(&c);
+    const bool opened = r != NULL;
+    file_restore_destroy(r);
+    assert_int_equal(chmod(dir, 0700), 0);
+    assert_int_equal(rmdir(dir), 0);
+    assert_false(opened);
 }
 
 static void http_range(struct file_restore *r, uint64_t from, uint64_t to, const uint8_t *data)
@@ -384,10 +406,15 @@ int main(void)
         return 1;
     }
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_mail_repository), cmocka_unit_test(test_http_ranges),
-        cmocka_unit_test(test_ftp_resume),      cmocka_unit_test(test_ftp_relative_resume),
-        cmocka_unit_test(test_smb_write),       cmocka_unit_test(test_limits),
-        cmocka_unit_test(test_magic),           cmocka_unit_test(test_http_multipart_upload),
+        cmocka_unit_test(test_mail_repository),
+        cmocka_unit_test(test_http_ranges),
+        cmocka_unit_test(test_ftp_resume),
+        cmocka_unit_test(test_ftp_relative_resume),
+        cmocka_unit_test(test_smb_write),
+        cmocka_unit_test(test_limits),
+        cmocka_unit_test(test_magic),
+        cmocka_unit_test(test_http_multipart_upload),
+        cmocka_unit_test(test_repository_not_writable),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

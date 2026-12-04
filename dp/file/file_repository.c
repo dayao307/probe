@@ -55,6 +55,11 @@ static bool repo_scan(struct file_repository *repo)
     return ok;
 }
 
+static int repo_open_temp(int dir)
+{
+    return openat(dir, FILE_REPO_TEMP, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+}
+
 bool file_repo_open(struct file_repository *repo, const struct file_restore_config *cfg)
 {
     repo->fd = -1;
@@ -70,7 +75,16 @@ bool file_repo_open(struct file_repository *repo, const struct file_restore_conf
     if (unlinkat(repo->fd, FILE_REPO_TEMP, 0) != 0 && errno != ENOENT) {
         return false;
     }
-    return repo_scan(repo);
+    if (!repo_scan(repo)) {
+        return false;
+    }
+    const int fd = repo_open_temp(repo->fd);
+    if (fd < 0) {
+        return false;
+    }
+    const bool closed = close(fd) == 0;
+    const bool removed = unlinkat(repo->fd, FILE_REPO_TEMP, 0) == 0;
+    return closed && removed;
 }
 
 static bool write_object(int fd, const uint8_t *data, uint32_t len)
@@ -104,8 +118,7 @@ enum file_repo_status file_repo_put(struct file_repository *repo, const uint8_t 
     if (repo->count >= repo->max_files || len > repo->max_bytes - repo->bytes) {
         return FILE_REPO_FULL;
     }
-    const int fd = openat(repo->fd, FILE_REPO_TEMP,
-                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    const int fd = repo_open_temp(repo->fd);
     if (fd < 0) {
         return FILE_REPO_ERROR;
     }
