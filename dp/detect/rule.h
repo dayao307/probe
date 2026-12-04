@@ -173,6 +173,9 @@ struct rule_option {
     } data;
 };
 
+/* 建议导入级别 / Recommended import tier. */
+enum rule_tier { RULE_T1 = 1, RULE_T2, RULE_T3 };
+
 struct rule {
     enum rule_action action;
     enum rule_direction direction;
@@ -180,6 +183,7 @@ struct rule {
     struct rule_expression src_addr, src_port, dst_addr, dst_port;
     uint32_t sid;
     uint32_t rev;
+    enum rule_tier tier;
     uint8_t option_count;
     uint8_t metadata_count;
     bool has_unsupported;

@@ -301,6 +301,33 @@ static void test_invalid(void **state)
     assert_int_equal(rule_parse(NULL, 0, NULL, NULL), RULE_INVALID);
 }
 
+static void test_tier(void **state)
+{
+    (void)state;
+    static const struct {
+        const char *input;
+        enum rule_tier tier;
+    } cases[] = {
+        {HEADER "sid:1;)", RULE_T1},
+        {HEADER "sid:1;classtype:custom;)", RULE_T1},
+        {HEADER "sid:1;classtype:Trojan-Activity;)", RULE_T1},
+        {HEADER "sid:1;classtype:network-scan;)", RULE_T2},
+        {HEADER "sid:1;classtype:policy-violation;)", RULE_T3},
+        {HEADER "sid:1;classtype:policy-violation;metadata:signature_severity Major;)", RULE_T1},
+        {HEADER "sid:1;classtype:network-scan;metadata:signature_severity Critical;)", RULE_T1},
+        {HEADER "sid:1;classtype:network-scan;metadata:tier bad;)", RULE_T2},
+        {HEADER "sid:1;metadata:tier T3, signature_severity Critical, TiEr t2;)", RULE_T2},
+        {HEADER "sid:1;metadata:tier T1;)", RULE_T1},
+        {HEADER "sid:1;metadata:tier T3;)", RULE_T3},
+        {HEADER "sid:1;metadata:tier T1;dsize:2;)", RULE_T3},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct rule *rule = parse(cases[i].input);
+        assert_int_equal(rule->tier, cases[i].tier);
+        rule_free(rule);
+    }
+}
+
 static void test_limits(void **state)
 {
     (void)state;
@@ -346,11 +373,17 @@ static void test_limits(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_header),           cmocka_unit_test(test_content_and_metadata),
-        cmocka_unit_test(test_buffers),          cmocka_unit_test(test_flow_and_unsupported),
-        cmocka_unit_test(test_invalid),          cmocka_unit_test(test_limits),
-        cmocka_unit_test(test_keyword_case),     cmocka_unit_test(test_pcre_delimiter),
-        cmocka_unit_test(test_quoted_reference), cmocka_unit_test(test_reference_escapes),
+        cmocka_unit_test(test_header),
+        cmocka_unit_test(test_content_and_metadata),
+        cmocka_unit_test(test_buffers),
+        cmocka_unit_test(test_flow_and_unsupported),
+        cmocka_unit_test(test_invalid),
+        cmocka_unit_test(test_limits),
+        cmocka_unit_test(test_keyword_case),
+        cmocka_unit_test(test_pcre_delimiter),
+        cmocka_unit_test(test_quoted_reference),
+        cmocka_unit_test(test_reference_escapes),
+        cmocka_unit_test(test_tier),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
