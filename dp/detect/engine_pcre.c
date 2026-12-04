@@ -132,7 +132,7 @@ enum engine_regex_result mpm_pcre_match(const struct engine_pcre *regex,
         return ENGINE_REGEX_ERROR;
     const PCRE2_SIZE *range = pcre2_get_ovector_pointer(scratch->data);
     const PCRE2_SIZE match_start = pcre2_get_startchar(scratch->data);
-    if (match_start < start || match_start > range[0] || range[0] > range[1] || range[1] > len)
+    if (match_start < start || match_start > len || range[0] > range[1] || range[1] > len)
         return ENGINE_REGEX_ERROR;
     *from = (uint32_t)range[0];
     *to = (uint32_t)range[1];
