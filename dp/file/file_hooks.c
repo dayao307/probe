@@ -41,16 +41,14 @@ uint64_t file_restore_http(void *arg, const struct http_file_event *e)
     if (r == NULL || e == NULL) {
         return 0U;
     }
-    struct file_msg m = {.source = FILE_HTTP,
-                         .id = e->file_id,
-                         .session = e->session_id,
-                         .txn = e->txn_seq,
-                         .flags = e->direction == 0U ? FILE_UPLOAD : 0U};
+    struct file_msg m = {
+        .source = FILE_HTTP, .id = e->file_id, .session = e->session_id, .txn = e->txn_seq};
     const unsigned bad = HTTP_FILE_F_LIMIT | HTTP_FILE_F_GAP | HTTP_FILE_F_ERROR |
                          HTTP_FILE_F_TRUNCATED | HTTP_FILE_F_UNDECODED;
     m.flags |= (e->flags & bad) != 0U ? FILE_BAD : 0U;
     switch (e->type) {
     case HTTP_FILE_BEGIN:
+        m.flags |= e->status == 0U ? FILE_UPLOAD : 0U;
         if ((m.flags & FILE_UPLOAD) != 0U && multipart_form(&e->content_type)) {
             (void)__atomic_fetch_add(&r->http_multipart_skipped, 1U, __ATOMIC_RELEASE);
             return 0U;

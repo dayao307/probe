@@ -227,6 +227,46 @@ static void test_http_multipart_upload(void **state)
     file_restore_destroy(r);
 }
 
+static void test_http_multipart_reversed(void **state)
+{
+    (void)state;
+    static const uint8_t type[] = "multipart/form-data; boundary=b";
+    static const uint8_t body[] = "--b\r\nContent-Disposition: form-data; name=\"f\"; "
+                                  "filename=\"a.txt\"\r\n\r\nabc\r\n--b--\r\n";
+    struct results res = {0};
+    const struct file_restore_config c = config(&res);
+    struct file_restore *r = file_restore_create(&c);
+    assert_non_null(r);
+    struct http_file_event e = {
+        .type = HTTP_FILE_BEGIN,
+        .session_id = 18U,
+        .txn_seq = 1U,
+        .direction = 1U,
+        .content_type = {type, sizeof(type) - 1U, false},
+    };
+    assert_int_equal(file_restore_http(r, &e), 0);
+    e.direction = 0U;
+    e.status = 200U;
+    e.file_id = file_restore_http(r, &e);
+    assert_true(e.file_id != 0U);
+    e.status = 0U;
+    e.type = HTTP_FILE_DATA;
+    e.data = body;
+    e.length = sizeof(body) - 1U;
+    (void)file_restore_http(r, &e);
+    e.type = HTTP_FILE_END;
+    e.size = e.length;
+    (void)file_restore_http(r, &e);
+    assert_int_equal(file_restore_drain(r, 8U, 0U), 3);
+    assert_int_equal(res.count, 1);
+    assert_false(res.last.upload);
+    assert_int_equal(res.last.size, sizeof(body) - 1U);
+    struct file_restore_stats stats;
+    file_restore_read_stats(r, &stats);
+    assert_int_equal(stats.http_multipart_skipped, 1);
+    file_restore_destroy(r);
+}
+
 static void ftp_part(struct file_restore *r, uint32_t seq, const char *name, uint64_t offset,
                      const uint8_t *data, uint32_t len, enum ftp_state end)
 {
@@ -414,6 +454,7 @@ int main(void)
         cmocka_unit_test(test_limits),
         cmocka_unit_test(test_magic),
         cmocka_unit_test(test_http_multipart_upload),
+        cmocka_unit_test(test_http_multipart_reversed),
         cmocka_unit_test(test_repository_not_writable),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
