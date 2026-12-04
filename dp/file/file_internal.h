@@ -64,7 +64,7 @@ struct file_repository {
 
 struct file_restore {
     struct rte_ring *ring;
-    uint64_t drops, next_id;
+    uint64_t drops, next_id, http_multipart_skipped;
     uint32_t max_bytes;
     struct file_restore_config cfg __rte_cache_aligned;
     struct file_restore_stats stats;

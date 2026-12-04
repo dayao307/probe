@@ -503,5 +503,6 @@ void file_restore_read_stats(const struct file_restore *r, struct file_restore_s
     if (r != NULL && out != NULL) {
         *out = r->stats;
         out->queue_drops = __atomic_load_n(&r->drops, __ATOMIC_ACQUIRE);
+        out->http_multipart_skipped = __atomic_load_n(&r->http_multipart_skipped, __ATOMIC_ACQUIRE);
     }
 }

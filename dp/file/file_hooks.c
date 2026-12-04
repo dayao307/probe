@@ -18,6 +18,23 @@ static uint16_t copy_text(uint8_t *dest, size_t cap, const void *src, uint16_t l
     return n;
 }
 
+static bool multipart_form(const struct http_str *type)
+{
+    static const uint8_t media[] = "multipart/form-data";
+    const size_t n = sizeof(media) - 1U;
+    if (type->data == NULL || type->length < n) {
+        return false;
+    }
+    for (size_t i = 0U; i < n; ++i) {
+        const uint8_t c = type->data[i];
+        if ((c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c) != media[i]) {
+            return false;
+        }
+    }
+    return type->length == n || type->data[n] == ';' || type->data[n] == ' ' ||
+           type->data[n] == '\t';
+}
+
 uint64_t file_restore_http(void *arg, const struct http_file_event *e)
 {
     struct file_restore *r = arg;
@@ -34,6 +51,10 @@ uint64_t file_restore_http(void *arg, const struct http_file_event *e)
     m.flags |= (e->flags & bad) != 0U ? FILE_BAD : 0U;
     switch (e->type) {
     case HTTP_FILE_BEGIN:
+        if ((m.flags & FILE_UPLOAD) != 0U && multipart_form(&e->content_type)) {
+            (void)__atomic_fetch_add(&r->http_multipart_skipped, 1U, __ATOMIC_RELEASE);
+            return 0U;
+        }
         if ((m.flags & FILE_BAD) != 0U) {
             return 0U;
         }
