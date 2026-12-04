@@ -23,6 +23,10 @@ extern "C" {
 #define MPM_MAX_WORKERS 128U
 #define MPM_ERR_MSG_MAX 128U
 
+/* 流模式容量上限 / Stream mode limits */
+#define MPM_STREAM_MAX_BUFFERS 8U
+#define MPM_STREAM_MAX_SESSIONS (1U << 20)
+
 /* 序列化格式标识与上限 / Serialization header constants */
 #define MPM_SERIAL_MAGIC 0x4D504D50U /* "PMPM" 小端 / little-endian */
 #define MPM_SERIAL_FORMAT_VERSION 1U
@@ -244,6 +248,120 @@ enum mpm_status mpm_group_scan_block(const struct mpm_group_db *db, struct mpm_w
 enum mpm_status mpm_group_scan_buf(const struct mpm_group_db *db, struct mpm_worker_scratch *ws,
                                    const struct detect_buf *buf, mpm_match_cb cb, void *user_ctx,
                                    uint32_t *match_count);
+
+/*
+ * 流状态池配置 / Stream state pool configuration.
+ * 每个 Worker 一个池，所有流状态在管理面预先打开，热路径只做 O(1) 取还。
+ */
+struct mpm_stream_pool_config {
+    uint32_t session_capacity; /* 同时持有流状态的会话上限 / max concurrent sessions */
+    uint32_t streams_per_buffer; /* 每个流缓冲区预开流数，0 表示等于会话上限 / 0 = capacity */
+    uint64_t max_stream_bytes; /* 每会话每缓冲区扫描深度，0 表示不限 / per-stream depth */
+};
+
+/*
+ * 流状态池统计 / Stream pool statistics.
+ * 计数仅由所属 Worker 写入，管理面读取为近似值。
+ */
+struct mpm_stream_stats {
+    uint32_t session_capacity;
+    uint32_t sessions_in_use;
+    uint32_t stream_buffers;
+    uint32_t streams_per_buffer;
+    uint64_t acquire_ok;
+    uint64_t acquire_fail;
+    uint64_t stream_exhausted;
+    uint64_t depth_truncated;
+    uint64_t scans;
+    uint64_t matches;
+    uint64_t flush_matches;
+    uint64_t scan_errors;
+    size_t stream_state_bytes; /* 单会话全部流缓冲区状态字节 / per-session stream state */
+    size_t total_bytes;        /* 池总内存 / total pool memory */
+};
+
+/* 每 Worker 预分配的流状态池 / Per-worker pre-opened stream state pool */
+struct mpm_stream_pool;
+
+/* 挂在会话上的流状态句柄 / Per-session stream state handle */
+struct mpm_session_stream;
+
+/*
+ * 为 db 中所有 MPM_MODE_STREAM 缓冲区预开流状态（管理面调用，可分配内存）。
+ * Pre-open stream states for every stream-mode buffer of db (control plane only).
+ */
+enum mpm_status mpm_stream_pool_create(const struct mpm_group_db *db,
+                                       const struct mpm_stream_pool_config *cfg,
+                                       struct mpm_stream_pool **out_pool);
+
+/* 销毁流状态池；调用前须确保无会话仍持有句柄 / Destroy pool after all sessions released */
+void mpm_stream_pool_destroy(struct mpm_stream_pool *pool);
+
+/* 流状态池绑定的数据库 / Database the pool was created for */
+const struct mpm_group_db *mpm_stream_pool_db(const struct mpm_stream_pool *pool);
+
+/* 查询流状态池统计 / Query stream pool statistics */
+void mpm_stream_pool_get_stats(const struct mpm_stream_pool *pool, struct mpm_stream_stats *stats);
+
+/*
+ * 为新会话取一个流状态句柄（热路径 O(1)，零分配）；池满返回 NULL 并计数。
+ * Acquire a session stream handle (hot-path O(1), zero-alloc); NULL when exhausted.
+ */
+struct mpm_session_stream *mpm_stream_acquire(struct mpm_stream_pool *pool);
+
+/*
+ * 热路径流式扫描：命中偏移相对于该会话该缓冲区的流起点；超过深度时截断并计数。
+ * Hot-path stream scan; offsets are relative to stream start, depth-limited.
+ */
+enum mpm_status mpm_stream_scan(struct mpm_session_stream *ss, struct mpm_worker_scratch *ws,
+                                uint16_t buffer_id, const uint8_t *data, size_t len,
+                                mpm_match_cb cb, void *user_ctx, uint32_t *match_count);
+
+/* 热路径流式扫描（T11 detect_buf 适配）/ Stream scan accepting a T11 detect_buf */
+enum mpm_status mpm_stream_scan_buf(struct mpm_session_stream *ss, struct mpm_worker_scratch *ws,
+                                    const struct detect_buf *buf, mpm_match_cb cb, void *user_ctx,
+                                    uint32_t *match_count);
+
+/*
+ * 会话结束：上报流尾（EOD）命中、重置流状态并归还到池（零分配）。
+ * Session end: report end-of-data matches, reset streams and return handle to pool.
+ */
+enum mpm_status mpm_stream_release(struct mpm_session_stream *ss, struct mpm_worker_scratch *ws,
+                                   mpm_match_cb cb, void *user_ctx, uint32_t *match_count);
+
+/* 句柄所属池与已扫描字节 / Owning pool and scanned bytes of a session stream */
+struct mpm_stream_pool *mpm_session_stream_pool(const struct mpm_session_stream *ss);
+uint64_t mpm_session_stream_bytes(const struct mpm_session_stream *ss, uint16_t buffer_id);
+
+/*
+ * 规则文本编译统计 / Statistics of compiling Suricata rule text.
+ */
+struct mpm_rules_stats {
+    uint64_t records;
+    uint64_t parsed;
+    uint64_t rejected;
+    uint64_t unsupported;
+    uint64_t no_fast_pattern;
+    uint64_t patterns;
+    uint64_t input_bytes;
+    uint64_t parse_ns;
+    uint64_t compile_ns;
+};
+
+/*
+ * 从单条 T40 规则提取 fast_pattern；out->bytes 指向规则对象内部。
+ * Extract the fast_pattern of one T40 rule; out->bytes points into the rule object.
+ */
+bool mpm_rule_fast_pattern(const struct rule *r, struct mpm_pattern_spec *out);
+
+/*
+ * 解析 Suricata 规则文本、提取 fast_pattern 并按缓冲区分组编译（控制面使用）。
+ * Parse rule text, extract fast patterns and compile them grouped by buffer (control plane).
+ */
+enum mpm_status mpm_rules_compile_text(const uint8_t *text, size_t len, const uint8_t *buffer_modes,
+                                       size_t buffer_modes_len, enum mpm_mode default_mode,
+                                       struct mpm_group_db **out_db, struct mpm_rules_stats *stats,
+                                       struct mpm_compile_error *err);
 
 #ifdef __cplusplus
 }

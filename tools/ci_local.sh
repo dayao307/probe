@@ -418,6 +418,7 @@ fuzzer_check() {
     local mpm_corpus_dir="build/fuzz/corpus-mpm-ci-$(date +%s)"
     mkdir -p "$mpm_corpus_dir" || return 1
     printf 'PMPM\x01\x00\x01\x00\x01\x00\x01\x00' > "$mpm_corpus_dir/hdr.bin"
+    printf '\x05\x01alert tcp any any -> any any (content:"attack"; sid:1;)\n' > "$mpm_corpus_dir/rule.txt"
     build/fuzz/dp/detect/fuzz-mpm -runs=1000 "$mpm_corpus_dir" || fuzz_status=1
     local mail_corpus_dir="build/fuzz/corpus-mail-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_mail.py --fuzz-corpus "$mail_corpus_dir" || return 1
@@ -505,6 +506,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "自研特征库与 RCU 热路径微基准" \
         build/native/dp/app/app-ndpi-pcap sig-bench tests/pcap/protocols/http-1x/t30-sig-custom.pcap
     run_gate "MPM 热路径块扫描微基准" build/native/dp/detect/bench-mpm
+    run_gate "MPM 3 万条规则编译耗时与内存报告（≤ 30 s、峰值 RSS ≤ 1024 MiB）" \
+        build/native/dp/detect/mpm-compile-report --count 30000 --max-seconds 30 --max-rss-mb 1024
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else

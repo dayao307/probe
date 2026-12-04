@@ -8,6 +8,8 @@ mpm_engine_sources = files(
   'mpm_group.c',
   'mpm_serialize.c',
   'mpm_scratch.c',
+  'mpm_stream.c',
+  'mpm_rules.c',
 )
 mpm_engine_deps = []
 mpm_engine_c_args = []
@@ -32,6 +34,7 @@ mpm_engine_lib = static_library(
   'probe-dp-mpm',
   mpm_engine_sources,
   include_directories: dp_include_dirs,
+  link_with: rule_lib,
   dependencies: mpm_engine_deps,
   c_args: mpm_engine_c_args,
   install: false,
@@ -51,10 +54,34 @@ if not cross_configure_only
     'mpm_test.c',
     include_directories: dp_include_dirs,
     link_with: [mpm_engine_lib, rule_lib, dp_interfaces_lib],
-    dependencies: [cmocka_dep, threads_dep] + mpm_engine_deps,
+    dependencies: [cmocka_dep, threads_dep, dpdk_dep] + mpm_engine_deps,
     c_args: mpm_engine_c_args,
   )
   test('mpm-unit', mpm_test, timeout: 60)
+
+  mpm_consistency = executable(
+    'test-mpm-consistency',
+    'mpm_consistency.c',
+    include_directories: dp_include_dirs,
+    link_with: [mpm_engine_lib],
+    dependencies: mpm_engine_deps,
+    c_args: mpm_engine_c_args,
+  )
+  test('mpm-consistency', mpm_consistency,
+    args: ['--expected', files('mpm_consistency.expected')],
+    timeout: 120)
+
+  mpm_compile_report = executable(
+    'mpm-compile-report',
+    'mpm_report.c',
+    include_directories: dp_include_dirs,
+    link_with: [mpm_engine_lib],
+    dependencies: mpm_engine_deps,
+    c_args: mpm_engine_c_args,
+  )
+  test('mpm-compile-report-smoke', mpm_compile_report,
+    args: ['--count', '2000', '--max-seconds', '120', '--max-rss-mb', '2048'],
+    timeout: 300)
 
   executable(
     'bench-mpm',
@@ -74,6 +101,7 @@ if get_option('fuzzing')
     'fuzz-mpm',
     'mpm_fuzz.c',
     mpm_engine_sources,
+    rule_sources,
     include_directories: dp_include_dirs,
     dependencies: mpm_engine_deps,
     c_args: rule_fuzz_flags + mpm_engine_c_args + ['-fno-pie'],

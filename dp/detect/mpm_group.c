@@ -346,7 +346,7 @@ enum mpm_status mpm_group_compile(const struct mpm_pattern_spec *patterns, size_
 }
 
 /* 从单条 T40 规则提取 fast_pattern（优先显式 fast_pattern，否则最长非取反 content） */
-static bool extract_rule_fast_pattern(const struct rule *r, struct mpm_pattern_spec *out)
+bool mpm_rule_fast_pattern(const struct rule *r, struct mpm_pattern_spec *out)
 {
     uint8_t i;
     int best_idx = -1;
@@ -358,7 +358,7 @@ static bool extract_rule_fast_pattern(const struct rule *r, struct mpm_pattern_s
     uint16_t start_off;
     uint16_t slice_len;
 
-    if (r == NULL || r->has_unsupported) {
+    if (r == NULL || out == NULL || r->has_unsupported) {
         return false;
     }
 
@@ -457,7 +457,7 @@ enum mpm_status mpm_group_compile_rules(const struct rule *const *rules, size_t 
         return MPM_ERR_COMPILE;
     }
     for (i = 0U; i < rule_count; i++) {
-        if (extract_rule_fast_pattern(rules[i], &specs[extracted])) {
+        if (mpm_rule_fast_pattern(rules[i], &specs[extracted])) {
             extracted++;
         }
     }

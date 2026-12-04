@@ -64,12 +64,17 @@ void mpm_backend_get_info(struct mpm_backend_info *info)
 #elif defined(MPM_USE_HYPERSCAN)
     info->backend = MPM_BACKEND_HYPERSCAN;
     info->backend_name = "hyperscan";
-#elif defined(__aarch64__)
-    info->backend = MPM_BACKEND_VECTORSCAN;
-    info->backend_name = "vectorscan";
 #else
-    info->backend = MPM_BACKEND_HYPERSCAN;
-    info->backend_name = "hyperscan";
+    /* 未经 Meson 指定（如 cgo 构建）：ARM 必为 Vectorscan，x86 按 5.4.11 版本线推断 */
+#if defined(__aarch64__)
+    info->backend = MPM_BACKEND_VECTORSCAN;
+#else
+    info->backend = (info->ver_major > 5U || (info->ver_major == 5U && info->ver_minor > 4U) ||
+                     (info->ver_major == 5U && info->ver_minor == 4U && info->ver_patch >= 11U))
+                        ? MPM_BACKEND_VECTORSCAN
+                        : MPM_BACKEND_HYPERSCAN;
+#endif
+    info->backend_name = info->backend == MPM_BACKEND_VECTORSCAN ? "vectorscan" : "hyperscan";
 #endif
 #else
     info->available = false;
