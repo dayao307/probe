@@ -34,7 +34,7 @@
 | 23 | T38 | 已合入 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
 | 24 | T3A | 已合入 | #44 | 1 | HTTP/2 帧、HPACK、流事务；双架构门禁均 0 FAIL，一小时 fuzz 通过 |
 | 25 | T40 | 已合入 | 第 1 部分：#45；第 2 部分：#46 | 2/2 | 规则文件校验、诊断与分级，rule-convert，ET Open 支持率 23.05%；x86 与鲲鹏原生均 0 FAIL |
-| 26 | T41 | 进行中 | 第 1 部分：本 PR | 1/2 | mpm 统一接口（编译期 Hyperscan/Vectorscan 选择）、按缓冲区分组编译、带架构/版本/CRC32 校验的序列化、每 Worker scratch；x86 与鲲鹏原生均 0 FAIL |
+| 26 | T41 | 已完成 | 第 1 部分：#49；第 2 部分：本 PR | 2/2 | mpm 统一接口、分组编译、序列化、每 Worker scratch；流模式（会话流状态池）、`ctl/rulecomp` cgo、x86/ARM 一致性摘要一致、3 万条规则编译 < 1 s / < 50 MiB |
 | 27 | T42 | 未开始 | — | 0 | |
 | 28 | T43 | 未开始 | — | 0 | |
 | 29 | T44 | 未开始 | — | 0 | |
@@ -62,6 +62,20 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-04｜T41 第 2 部分流模式、cgo 编译接口与一致性交接
+
+- **任务**：T41 第 2 部分（`feature/T41-part2`，基于 `origin/main` 的 `fde5fd5`，第 1 部分 #49 已合入）。
+- **完成内容**：
+  - 流模式 `dp/detect/mpm_stream.c`：管理面为每个流模式缓冲区预开 `hs_stream_t` 并预分配缓存行对齐的会话句柄池（上限 1,048,576），热路径 O(1) `mpm_stream_acquire()` / `mpm_stream_scan()`（`hs_scan_stream`）/ `mpm_stream_release()`（`hs_reset_stream` 上报流尾命中并复用），零分配、无锁；会话/流状态耗尽、深度截断、扫描错误均计数降级。`mpm_stream_flow.h` 将流句柄挂在 `dp_flow.cl3.detect_state`（T11 约定 detect 独占）。
+  - 规则文本编译 `mpm_rules.c`：`mpm_rules_compile_text()` 基于 T40 `rule_file_feed()` 流式解析、提取 fast pattern、按缓冲区分组编译并输出统计。
+  - 控制面 `ctl/rulecomp`：cgo 直接编译同一份 `dp/detect` C 源，提供 `Compile` / `Inspect` / `Verify` / `Scan` / `Backend`，产物带架构、后端、版本与 CRC32 校验，Go 单测覆盖率 90.8%。
+  - x86/ARM 一致性 `mpm_consistency.c` + `mpm_rulegen.h`：1,200 条确定性规则、64 会话、7 个缓冲区；块扫描与随机分段流扫描逐条一致，两侧摘要均为 `0xe2b5c9fcd4726f54`（2,545 条命中），已纳入 `meson test`。
+  - 3 万条规则报告 `mpm_report.c`：x86 编译 622 ms / 峰值 RSS 47.6 MiB，鲲鹏 972 ms / 47.6 MiB，库 5.09 MiB，每会话流状态 88 B；`tools/ci_local.sh` 新增门禁（≤ 30 s、≤ 1024 MiB）。`fuzz-mpm` 新增规则文本 + 双会话流扫描路径。新增 cmocka 4 组（共 10 组）。
+- **验证**：x86_64 `tools/ci_local.sh`（`199fb85`，Hyperscan 5.4.0，日志 `build/logs/ci-local-20261204-064437.log`）通过 35 / 跳过 5 / 失败 0；鲲鹏 ARM64 原生 `tools/ci_local.sh`（`ecd0352`，之后仅调整门禁脚本跳过判定；Vectorscan 5.4.11，日志 `/home/probe-t41-part2/build/logs/ci-local-20261204-142535.log`）通过 34 / 跳过 3 / 失败 0；x86 开发机 DPDK 曾为 AVX-512 构建导致 SIGILL，已按 `-Dplatform=generic` 重建后复跑。
+- **未完成事项**：`mpm_engine.h` 扩展提升至 `dp/include/mpm.h` 待接口评审；RCU 装配、规则下发通道与真实规则集（含 pcre）复测随 T42 进行。
+- **接口变更申请**：更新 [T41 MPM 接口扩展](interface-change/T41-MPM接口扩展.md)（流模式、会话挂接、规则文本编译、`ctl/rulecomp`）；未修改冻结的 `dp/include/` 与 `schema/`。
+- **下一步**：本 PR 合入后开始 **T42 检测运行时**，见 [AI 开发提示词](AI开发提示词.md#t42-检测运行时)「T42 检测运行时」→「提示词（第 1 个会话）」。
 
 ### 2026-12-04｜T41 第 1 部分 MPM 封装与编译交接
 

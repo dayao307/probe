@@ -17,13 +17,16 @@
 2. 按缓冲区分组的只读数据库接口：`mpm_group_compile()` / `mpm_group_compile_ex()` / `mpm_group_destroy()`，支持最多 65,536 条模式、二进制字面量与正则混合、最多 32 个逻辑缓冲区。
 3. 序列化与反序列化接口：`mpm_group_serialize()` / `mpm_group_deserialize()`，带固定小端封装头（魔数、格式版本、架构、后端、libhs 版本与 CRC32 校验），拒绝跨架构与损坏数据。
 4. 每 Worker 独立 `scratch` 池与热路径零分配扫描：`mpm_scratch_pool_create()` / `mpm_scratch_pool_grow()` / `mpm_scratch_pool_destroy()`、`mpm_group_scan_block()` / `mpm_group_scan_buf()`（回调返回 `id/from/to`）。
-5. 第 2 部分补充流模式独立流句柄接口（挂在会话扩展上下文上）与 `ctl/rulecomp` cgo 桥接接口。
+5. 流模式（第 2 部分已在 `dp/detect/mpm_engine.h` 实现）：`mpm_stream_pool_create()` / `mpm_stream_pool_destroy()` / `mpm_stream_pool_get_stats()`、`mpm_stream_acquire()` / `mpm_stream_scan()` / `mpm_stream_scan_buf()` / `mpm_stream_release()`。管理面为每个流模式缓冲区预开 `hs_stream_t`，热路径只做 O(1) 出入栈与 `hs_scan_stream()`，会话结束用 `hs_reset_stream()` 上报流尾命中并复用状态，零分配。
+6. 会话挂接（`dp/detect/mpm_stream_flow.h`）：`mpm_flow_stream_attach()` / `mpm_flow_stream_detach()` 把 `struct mpm_session_stream *` 存入冻结的 `struct dp_flow.cl3.detect_state`（T22 已预留的检测阶段私有句柄），不改变 `dp_flow` 布局。建议评审时在 `flow.h` 注释中明确 `detect_state` 由 T41/T42 检测阶段独占、会话老化前须调用 detach。
+7. 规则文本编译（控制面用）：`mpm_rule_fast_pattern()`、`mpm_rules_compile_text()` 与 `struct mpm_rules_stats`；`ctl/rulecomp` 通过 cgo 直接编译同一份 C 源文件，保证控制面产出的序列化库与数据面加载器格式一致。
 
 ## 影响的模块
 
 - `dp/detect/`（T41、T42）：当前与后续检测运行时。
 - `dp/core/`（T20）：管理线程反序列化数据库与 RCU 发布、Worker 初始化阶段分配每核 `scratch`。
-- `ctl/rulecomp/`（T41 第 2 部分）：控制面规则编译与序列化下发。
+- `ctl/rulecomp/`（T41 第 2 部分）：控制面规则编译与序列化下发（已实现 `Compile` / `Inspect` / `Verify` / `Scan`）。
+- `dp/include/flow.h`（只读）：复用 `cl3.detect_state` 挂接流状态，不改布局。
 - `dp/include/mpm.h`：待评审后合并扩展声明。
 
 ## 当前过渡方案
