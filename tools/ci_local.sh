@@ -512,8 +512,12 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "自研特征库与 RCU 热路径微基准" \
         build/native/dp/app/app-ndpi-pcap sig-bench tests/pcap/protocols/http-1x/t30-sig-custom.pcap
     run_gate "MPM 热路径块扫描微基准" build/native/dp/detect/bench-mpm
-    run_gate "MPM 3 万条规则编译耗时与内存报告（≤ 30 s、峰值 RSS ≤ 1024 MiB）" \
-        build/native/dp/detect/mpm-compile-report --count 30000 --max-seconds 30 --max-rss-mb 1024
+    if pkg-config --exists libhs; then
+        run_gate "MPM 3 万条规则编译耗时与内存报告（≤ 30 s、峰值 RSS ≤ 1024 MiB）" \
+            build/native/dp/detect/mpm-compile-report --count 30000 --max-seconds 30 --max-rss-mb 1024
+    else
+        skip_gate "MPM 3 万条规则编译耗时与内存报告" "libhs 未安装，无法编译规则"
+    fi
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else
