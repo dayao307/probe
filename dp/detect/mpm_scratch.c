@@ -127,18 +127,48 @@ enum mpm_status mpm_scratch_pool_grow(struct mpm_scratch_pool *pool, const struc
     return MPM_ERR_UNAVAILABLE;
 #else
     {
+        hs_scratch_t **next;
         uint32_t w;
+        uint32_t built = 0U;
+
+        next = calloc(pool->worker_count, sizeof(*next));
+        if (next == NULL) {
+            return MPM_ERR_COMPILE;
+        }
+        /* 先在副本上克隆并扩展，全部成功后再原子替换，避免失败时破坏旧 scratch */
+        for (w = 0U; w < pool->worker_count; w++) {
+            if (pool->workers[w].scratch != NULL) {
+                if (hs_clone_scratch(pool->workers[w].scratch, &next[w]) != HS_SUCCESS) {
+                    goto fail;
+                }
+            }
+            built = w + 1U;
+            if (alloc_master_scratch(db, &next[w]) != MPM_OK) {
+                goto fail;
+            }
+        }
 
         for (w = 0U; w < pool->worker_count; w++) {
             size_t new_bytes = 0U;
-            if (alloc_master_scratch(db, &pool->workers[w].scratch) != MPM_OK) {
-                return MPM_ERR_COMPILE;
+            if (pool->workers[w].scratch != NULL) {
+                hs_free_scratch(pool->workers[w].scratch);
             }
+            pool->workers[w].scratch = next[w];
             if (hs_scratch_size(pool->workers[w].scratch, &new_bytes) == HS_SUCCESS) {
                 pool->workers[w].scratch_bytes = new_bytes;
             }
         }
+        free(next);
         return MPM_OK;
+
+    fail:
+        for (w = 0U; w < built; w++) {
+            if (next[w] != NULL) {
+                hs_free_scratch(next[w]);
+            }
+        }
+        free(next);
+        return MPM_ERR_COMPILE;
     }
 #endif
 }
