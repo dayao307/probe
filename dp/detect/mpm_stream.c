@@ -292,6 +292,7 @@ enum mpm_status mpm_stream_scan(struct mpm_session_stream *ss, struct mpm_worker
     struct mpm_stream_pool *pool;
     uint8_t lane_id;
     size_t scan_len = len;
+    bool truncated = false;
 
     if (match_count != NULL) {
         *match_count = 0U;
@@ -331,7 +332,7 @@ enum mpm_status mpm_stream_scan(struct mpm_session_stream *ss, struct mpm_worker
         if ((uint64_t)scan_len > pool->max_stream_bytes - used) {
             scan_len = (size_t)(pool->max_stream_bytes - used);
             pool->depth_truncated++;
-            ss->terminated_mask = (uint8_t)(ss->terminated_mask | (1U << lane_id));
+            truncated = true;
         }
     }
 
@@ -339,6 +340,7 @@ enum mpm_status mpm_stream_scan(struct mpm_session_stream *ss, struct mpm_worker
     (void)cb;
     (void)user_ctx;
     (void)scan_len;
+    (void)truncated;
     return MPM_ERR_UNAVAILABLE;
 #else
     {
@@ -360,6 +362,11 @@ enum mpm_status mpm_stream_scan(struct mpm_session_stream *ss, struct mpm_worker
         rc = hs_scan_stream(lane->streams[ss->stream_idx[lane_id]], (const char *)data,
                             (unsigned int)scan_len, 0U, ws->scratch, mpm_stream_on_match, &tr);
         ss->bytes[lane_id] += scan_len;
+        if (truncated) {
+            /* 已取得流状态并扫描截断前缀后才标记终止 / terminate only after the prefix is scanned
+             */
+            ss->terminated_mask = (uint8_t)(ss->terminated_mask | (1U << lane_id));
+        }
         pool->scans++;
         pool->matches += tr.count;
         ws->scans++;
