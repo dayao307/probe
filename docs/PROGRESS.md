@@ -34,7 +34,7 @@
 | 23 | T38 | 已合入 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
 | 24 | T3A | 已合入 | #44 | 1 | HTTP/2 帧、HPACK、流事务；双架构门禁均 0 FAIL，一小时 fuzz 通过 |
 | 25 | T40 | 已合入 | 第 1 部分：#45；第 2 部分：#46 | 2/2 | 规则文件校验、诊断与分级，rule-convert，ET Open 支持率 23.05%；x86 与鲲鹏原生均 0 FAIL |
-| 26 | T41 | 未开始 | — | 0 | |
+| 26 | T41 | 进行中 | 第 1 部分：本 PR | 1/2 | mpm 统一接口（编译期 Hyperscan/Vectorscan 选择）、按缓冲区分组编译、带架构/版本/CRC32 校验的序列化、每 Worker scratch；x86 与鲲鹏原生均 0 FAIL |
 | 27 | T42 | 未开始 | — | 0 | |
 | 28 | T43 | 未开始 | — | 0 | |
 | 29 | T44 | 进行中 | 第 1 部分：本 PR | 1/2 | 文件还原框架、魔数、摘要与有界仓库；第 2 部分待续接 |
@@ -70,6 +70,16 @@
 - **未完成事项**：生产接线、IOC、YARA 进程池、沙箱 API、命中告警与文件话单。
 - **接口变更申请**：[T44-文件还原接线](interface-change/T44-文件还原接线.md)；未修改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：本分片合入后开始 **T44 第 2 部分**（`feature/T44-part2`），见 [AI 开发提示词](AI开发提示词.md#t44-文件还原与检测)「续接提示词（第 2 个会话）」。
+
+### 2026-12-04｜T41 第 1 部分 MPM 封装与编译交接
+
+- **任务**：T41 第 1 部分（`feature/T41-part1`，并已合入 `origin/main` 的 `78fdf94` / T40 #46）。
+- **完成内容**：在不修改冻结公共接口的前提下，新增 `dp/detect/mpm_engine.h` 与 `dp/detect/mpm_{backend,group,serialize,scratch}.c`，实现编译期 Hyperscan/Vectorscan 后端选择、按检测缓冲区（最多 32 个逻辑缓冲区、65,536 条模式）分组编译、二进制字面量/正则混合支持、T40 规则 `fast_pattern` 自动提取、带架构/后端/版本/IEEE CRC32 校验的序列化与反序列化、缓存行对齐的每 Worker 独立 scratch 池及热路径零分配块扫描；新增 cmocka 单测（6 组）、`fuzz-mpm` libFuzzer harness、`bench-mpm` 微基准与设计说明 [mpm_README.md](../dp/detect/mpm_README.md)。
+- **验证**：x86_64 `tools/ci_local.sh`（`f4e0df9`，日志 `build/logs/ci-local-20261204-020445.log`）通过 34 / 跳过 5 / 失败 0；核心代码行覆盖率 85.13%；`fuzz-mpm` ASan/UBSan 10 分钟模糊测试（601 秒）运行 312,488,910 次、0 崩溃。鲲鹏 ARM64 原生 `tools/ci_local.sh`（`f4e0df9`，Vectorscan 5.4.11，日志 `/home/probe-t41-part1/build/logs/ci-local-20261204-111507.log`）通过 33 / 跳过 3 / 失败 0（首轮偶发无关的 RTC 调度开销微基准 3.05% 擦边，安静重跑 2.08% 通过）。
+- **微基准（1024 模式 / 4 缓冲区 / 10 万次扫描）**：x86_64（Hyperscan 5.4.0）147.6 ns/pkt（4.77 Gbps），db=448416 B，scratch=2319 B；鲲鹏 ARM64（Vectorscan 5.4.11）179.5 ns/pkt（3.92 Gbps），db=448416 B，scratch=2319 B。
+- **未完成事项**：流模式（`hs_scan_stream`，流状态挂在会话上）、控制面 Go/cgo 编译接口（`ctl/rulecomp`）、x86/ARM 匹配结果一致性测试、3 万条规则编译耗时与内存报告。
+- **接口变更申请**：[T41 MPM 接口扩展](interface-change/T41-MPM接口扩展.md)；未修改冻结的 `dp/include/` 与 `schema/`。
+- **下一步**：本 PR 合入后开始 **T41 第 2 部分**（`feature/T41-part2`），见 [AI 开发提示词](AI开发提示词.md#t41-mpm-封装与编译)「T41 mpm 封装与编译」→「续接提示词（第 2 个会话）」。
 
 ### 2026-12-04｜T40 第 2 部分规则校验与导入交接
 
