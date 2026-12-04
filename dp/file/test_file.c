@@ -205,20 +205,19 @@ static void test_http_multipart_upload(void **state)
     file_restore_destroy(r);
 }
 
-static void ftp_part(struct file_restore *r, uint32_t seq, uint64_t offset, uint32_t len,
-                     enum ftp_state end)
+static void ftp_part(struct file_restore *r, uint32_t seq, const char *name, uint64_t offset,
+                     const uint8_t *data, uint32_t len, enum ftp_state end)
 {
-    struct ftp_record rec = {.session_id = 9U,
-                             .data_session_id = seq + 100U,
-                             .txn_seq = seq,
-                             .mode = FTP_PASSIVE,
-                             .name = {.len = 3U},
-                             .filename = "bin"};
+    struct ftp_record rec = {
+        .session_id = 9U, .data_session_id = seq + 100U, .txn_seq = seq, .mode = FTP_PASSIVE};
+    rec.name.len = (uint16_t)strlen(name);
+    assert_true(rec.name.len < sizeof(rec.filename));
+    memcpy(rec.filename, name, rec.name.len);
     struct ftp_file e = {.action = FTP_FILE_BEGIN, .offset = offset, .record = &rec};
     file_restore_ftp(r, &e);
     e.action = FTP_FILE_DATA;
     e.length = len;
-    e.data = abc + offset;
+    e.data = data;
     file_restore_ftp(r, &e);
     e.action = FTP_FILE_END;
     e.offset += len;
@@ -233,18 +232,39 @@ static void test_ftp_resume(void **state)
     const struct file_restore_config c = config(&res);
     struct file_restore *r = file_restore_create(&c);
     assert_non_null(r);
-    ftp_part(r, 1U, 0U, 1U, FTP_INCOMPLETE);
-    ftp_part(r, 2U, 1U, 2U, FTP_COMPLETE);
+    ftp_part(r, 1U, "/bin", 0U, abc, 1U, FTP_INCOMPLETE);
+    ftp_part(r, 2U, "/bin", 1U, abc + 1U, 2U, FTP_COMPLETE);
     assert_int_equal(file_restore_drain(r, 8U, 0U), 6);
     assert_int_equal(res.count, 1);
     check_hash(&res.last);
-    ftp_part(r, 3U, 1U, 2U, FTP_COMPLETE);
+    ftp_part(r, 3U, "/bin", 1U, abc + 1U, 2U, FTP_COMPLETE);
     assert_int_equal(file_restore_drain(r, 8U, 0U), 3);
     assert_int_equal(res.count, 1);
     assert_int_equal(file_restore_drain(r, 8U, 100U), 0);
     struct file_restore_stats stats;
     file_restore_read_stats(r, &stats);
     assert_int_equal(stats.expired, 1);
+    file_restore_destroy(r);
+}
+
+static void test_ftp_relative_resume(void **state)
+{
+    (void)state;
+    struct results res = {0};
+    const struct file_restore_config c = config(&res);
+    struct file_restore *r = file_restore_create(&c);
+    assert_non_null(r);
+    ftp_part(r, 1U, "bin", 0U, abc, 1U, FTP_INCOMPLETE);
+    ftp_part(r, 2U, "bin", 1U, (const uint8_t *)"xy", 2U, FTP_COMPLETE);
+    assert_int_equal(file_restore_drain(r, 8U, 0U), 6);
+    assert_int_equal(res.count, 0);
+    struct file_restore_stats stats;
+    file_restore_read_stats(r, &stats);
+    assert_int_equal(stats.ftp_relative_resume_skipped, 1);
+    ftp_part(r, 3U, "bin", 0U, abc, 3U, FTP_COMPLETE);
+    assert_int_equal(file_restore_drain(r, 8U, 0U), 3);
+    assert_int_equal(res.count, 1);
+    check_hash(&res.last);
     file_restore_destroy(r);
 }
 
@@ -364,13 +384,10 @@ int main(void)
         return 1;
     }
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_mail_repository),
-        cmocka_unit_test(test_http_ranges),
-        cmocka_unit_test(test_ftp_resume),
-        cmocka_unit_test(test_smb_write),
-        cmocka_unit_test(test_limits),
-        cmocka_unit_test(test_magic),
-        cmocka_unit_test(test_http_multipart_upload),
+        cmocka_unit_test(test_mail_repository), cmocka_unit_test(test_http_ranges),
+        cmocka_unit_test(test_ftp_resume),      cmocka_unit_test(test_ftp_relative_resume),
+        cmocka_unit_test(test_smb_write),       cmocka_unit_test(test_limits),
+        cmocka_unit_test(test_magic),           cmocka_unit_test(test_http_multipart_upload),
     };
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();

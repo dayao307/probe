@@ -214,7 +214,13 @@ static void begin(struct file_restore *r, const struct file_msg *m, uint64_t now
         r->stats.rejected++;
         return;
     }
-    const bool grouped = (m->flags & FILE_RANGE) != 0U || m->source == FILE_FTP;
+    const bool absolute_ftp =
+        m->source == FILE_FTP && m->name_len != 0U && m->payload.begin.name[0] == '/';
+    if (m->source == FILE_FTP && m->offset != 0U && !absolute_ftp) {
+        r->stats.ftp_relative_resume_skipped++;
+        return;
+    }
+    const bool grouped = (m->flags & FILE_RANGE) != 0U || absolute_ftp;
     struct file_slot *object = grouped ? find_parent(r, m) : NULL;
     if (object != NULL && m->source == FILE_FTP && m->offset == 0U) {
         if (object->open_parts != 0U) {

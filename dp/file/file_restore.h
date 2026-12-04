@@ -60,7 +60,7 @@ struct file_restore_config {
 /* 除跨核丢弃计数外只由消费线程访问。 / Consumer-owned except shared drop counters. */
 struct file_restore_stats {
     uint64_t queue_drops, active_full, size_limit, rejected, expired, incomplete, completed,
-        filtered, repository_full, io_error, http_multipart_skipped;
+        filtered, repository_full, io_error, http_multipart_skipped, ftp_relative_resume_skipped;
 };
 
 struct file_restore *file_restore_create(const struct file_restore_config *cfg);
