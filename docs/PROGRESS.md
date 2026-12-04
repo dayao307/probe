@@ -33,7 +33,7 @@
 | 22 | T39 | 已完成 | 第 1 部分：#42；第 2 部分：本 PR | 2/2 | LDAP/Kerberos/NTLM/RADIUS 与公共有界 BER；DHCP/ARP/ICMP/NTP/SNMP |
 | 23 | T38 | 已合入 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
 | 24 | T3A | 已合入 | #44 | 1 | HTTP/2 帧、HPACK、流事务；双架构门禁均 0 FAIL，一小时 fuzz 通过 |
-| 25 | T40 | 进行中 | 第 1 部分：本 PR | 1/2 | 有界规则头与选项解析、一期关键字及规则对象 |
+| 25 | T40 | 已合入 | 第 1 部分：#45；第 2 部分：#46 | 2/2 | 规则文件校验、诊断与分级，rule-convert，ET Open 支持率 23.05%；x86 与鲲鹏原生均 0 FAIL |
 | 26 | T41 | 未开始 | — | 0 | |
 | 27 | T42 | 未开始 | — | 0 | |
 | 28 | T43 | 进行中 | 第 1 部分：本 PR | 1/2 | 数据面 IOC 匹配表、检测阶段与回归；导入、RCU 和千万条报告待第 2 部分 |
@@ -72,6 +72,15 @@
 - **未完成事项**：生产阶段注册、会话新建标记、协议/文件输入适配及命中告警字段接线待接口评审。控制面导入、整表 RCU 替换和 1000 万条加载时间/内存报告留至第 2 部分。
 - **接口变更申请**：[T43 IOC 数据面接线](interface-change/T43-IOC数据面接线.md)；未修改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：本分片合入后开始 **T43 第 2 部分**（`feature/T43-part2`），见 [AI 开发提示词「T43 IOC 引擎」](AI开发提示词.md#t43-ioc-引擎) 的「续接提示词（第 2 个会话）」。
+
+### 2026-12-04｜T40 第 2 部分规则校验与导入交接
+
+- **任务**：T40 第 2 部分（`feature/T40-part2`，基于 `origin/main` 的 `7172642`）。
+- **完成内容**：按物理文件行号报告语法错误和不支持关键字，支持续行；含不支持关键字的规则自动设为 T3，否则按 classtype/metadata 建议 tier；新增 `rule-convert` 的 JSONL 导入与支持率汇总。ET Open 全量规则包 54 个文件、53,138 条候选记录，12,247 条由当前子集支持（23.05%），40,771 条因不支持关键字自动设为 T3，120 条被子集校验拒绝。统计口径与复跑方法见 [rule-convert README](../tools/rule-convert/README.md)。
+- **验证**：x86_64 `tools/ci_local.sh` 通过 33 / 跳过 5 / 失败 0；规则 cmocka 11 项及 rule-convert 端到端测试通过，ASan/UBSan libFuzzer 额外运行 601 秒、3,522,451 次。鲲鹏 79 原生 `tools/ci_local.sh`（`b7a7e9d`）通过 32 / 跳过 3 / 失败 0，退出码 0，日志 `/home/probe-t40p2/build/logs/ci-local-20261204-105201.log`；首轮唯一失败为 ASan 下 `rule-convert` 集成测试超时（默认 30 秒，鲲鹏 ASan 进程启动慢），已将该测试超时设为 300 秒。
+- **未完成事项**：规则编译、生产检测缓冲区接线、规则管理与离线回扫不在本分片范围。
+- **接口变更申请**：无；建议级别、文件诊断和本工具输出为 T40 模块内/工具接口，未修改冻结的 `dp/include/`、`schema/`。
+- **下一步**：本 PR 合入后开始 **T41 mpm 封装与编译第 1 部分**（`feature/T41-part1`），见 [AI 开发提示词](AI开发提示词.md#t41-mpm-封装与编译)「T41 mpm 封装与编译」→「提示词（第 1 个会话）」。
 
 ### 2026-12-03｜T40 第 1 部分规则解析交接
 
@@ -280,7 +289,6 @@
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md)（probe/session_init/gap/session_free/buffers/session_size、注册表与事件出口）；模块内以 `http_parser_ops` 过渡，未修改 `dp/include/`、`schema/`。
 - **下一步**：**T31 第 2 部分**（`feature/T31-part2`），提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「续接提示词（第 2 个会话）」。
 
->>>>>>> origin/main
 ### 2026-11-28｜T30 第 1 部分交接
 
 - **任务/分片**：T30 第 1 部分（`feature/T30-part1`，基于 `origin/main` `e722f36`）。

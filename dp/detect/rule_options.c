@@ -493,6 +493,7 @@ static enum rule_status apply_option(struct rule_parser *p, struct option_state 
 static enum rule_status scan_value(struct rule_parser *p, struct rule_slice *value)
 {
     bool in_quotes = false;
+    size_t quote_start = 0;
     const uint8_t *bytes = p->rule->bytes;
     for (; p->pos < p->length; p->pos++) {
         const uint8_t c = bytes[p->pos];
@@ -502,6 +503,8 @@ static enum rule_status scan_value(struct rule_parser *p, struct rule_slice *val
             p->pos++;
         } else if (c == '"') {
             in_quotes = !in_quotes;
+            if (in_quotes)
+                quote_start = p->pos;
         } else if (!in_quotes) {
             if (c == ';') {
                 *value = rule_trim(p, (struct rule_slice){value->start, p->pos});
@@ -513,7 +516,7 @@ static enum rule_status scan_value(struct rule_parser *p, struct rule_slice *val
                 break;
         }
     }
-    return rule_fail(p, RULE_INVALID, p->pos,
+    return rule_fail(p, RULE_INVALID, in_quotes ? quote_start : p->pos,
                      in_quotes ? "unterminated quoted value" : "expected option semicolon");
 }
 
