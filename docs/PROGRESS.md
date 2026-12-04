@@ -68,6 +68,7 @@
 - **任务**：T42 第 1 部分（`feature/T42-part1`，基于 T41 #50 合并后的 `origin/main`）。
 - **完成内容**：新增检测阶段及模块内缓冲区快照适配、T41 fast pattern 候选过滤与有界回退、二进制 content 及位置约束/ASCII nocase、PCRE2 JIT 校验、内容命中偏移；补充 cmocka、双调度 PCAP JSONL 回归、libFuzzer 和微基准。详见 [检测运行时 README](../dp/detect/engine_docs/README.md)。
 - **双架构验证**：x86 检测专项 6 项 cmocka 通过，RTC 与三级 pipeline 的 PCAP 命中 JSONL 一致；aarch64 交叉编译后用 QEMU 跑通同一组 6 项 cmocka（DPDK 24.11.3、Vectorscan 5.4.9）。QEMU 结果不替代鲲鹏原生全量门禁。
+- **T41 兼容性修复**：旧版 libhs 5.2.1 按 C 字符串检查字面量长度，规则文本中的字节片段未以 NUL 结尾时会读入未初始化数据。MPM 分组编译统一补终止符并保留显式长度；补充 cmocka 回归，鲲鹏原生门禁待复跑。
 - **未完成事项**：生产缓冲区装配、增量流扫描和规则库热切换待接口评审；规则头、flow/flowbits/threshold 和告警尚未实现；画像、PCAP 触发和 T13 检出/误报/Suricata 对照留给第 3 部分。
 - **接口变更申请**：[T42 检测缓冲区快照与生命周期](interface-change/T42-检测缓冲区快照.md)，未修改冻结的 `dp/include/` 或 `schema/`。
 - **下一步**：本分片 PR 合入后，开始 **T42 第 2 部分**（`feature/T42-part2`），见 [AI 开发提示词](AI开发提示词.md#t42-检测运行时)「T42 检测运行时」→「续接提示词（第 2 个会话）」。

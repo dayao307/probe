@@ -758,6 +758,24 @@ static void test_stream_flow_attach_and_errors(void **state)
     mpm_group_destroy(db);
 }
 
+static void test_literal_compile_uses_explicit_length(void **state)
+{
+    struct mpm_backend_info info;
+    struct mpm_group_db *db = NULL;
+    uint8_t bytes[20U * 1024U];
+    const struct mpm_pattern_spec spec = {.bytes = bytes, .length = 3U, .id = 1U};
+
+    (void)state;
+    mpm_backend_get_info(&info);
+    if (!info.available) {
+        skip();
+    }
+    memset(bytes, 'a', sizeof(bytes) - 1U);
+    bytes[sizeof(bytes) - 1U] = '\0';
+    assert_int_equal(mpm_group_compile(&spec, 1U, MPM_MODE_BLOCK, &db, NULL), MPM_OK);
+    mpm_group_destroy(db);
+}
+
 static void test_rules_compile_text(void **state)
 {
     static const char text[] =
@@ -815,6 +833,7 @@ int main(void)
         cmocka_unit_test(test_stream_cross_chunk_and_eod),
         cmocka_unit_test(test_stream_session_isolation_and_limits),
         cmocka_unit_test(test_stream_flow_attach_and_errors),
+        cmocka_unit_test(test_literal_compile_uses_explicit_length),
         cmocka_unit_test(test_rules_compile_text),
     };
 
