@@ -453,6 +453,23 @@ fuzzer_check() {
     return "$fuzz_status"
 }
 
+# 以报告自身退出码判定：0 通过，77 表示本构建未编译 libhs 后端，记为跳过
+mpm_compile_report_gate() {
+    local name="MPM 3 万条规则编译耗时与内存报告（≤ 30 s、峰值 RSS ≤ 1024 MiB）"
+    local rc=0
+    printf '\n==== %s ====\n' "$name"
+    build/native/dp/detect/mpm-compile-report --count 30000 --max-seconds 30 --max-rss-mb 1024 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        PASSED+=("$name")
+        printf 'PASS: %s\n' "$name"
+    elif [ "$rc" -eq 77 ]; then
+        skip_gate "$name" "本构建未启用 libhs 后端，无法编译规则"
+    else
+        FAILED+=("$name")
+        printf 'FAIL: %s\n' "$name"
+    fi
+}
+
 optional_mpm_check() {
     if [ -x build/native/dp/probe-mpm-hello ]; then
         build/native/dp/probe-mpm-hello
@@ -512,12 +529,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "自研特征库与 RCU 热路径微基准" \
         build/native/dp/app/app-ndpi-pcap sig-bench tests/pcap/protocols/http-1x/t30-sig-custom.pcap
     run_gate "MPM 热路径块扫描微基准" build/native/dp/detect/bench-mpm
-    if pkg-config --exists libhs; then
-        run_gate "MPM 3 万条规则编译耗时与内存报告（≤ 30 s、峰值 RSS ≤ 1024 MiB）" \
-            build/native/dp/detect/mpm-compile-report --count 30000 --max-seconds 30 --max-rss-mb 1024
-    else
-        skip_gate "MPM 3 万条规则编译耗时与内存报告" "libhs 未安装，无法编译规则"
-    fi
+    mpm_compile_report_gate
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else
