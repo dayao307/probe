@@ -147,7 +147,7 @@ static bool test_term(struct engine_worker *w, const struct engine_term *t,
         w->regex_work--;
         const uint8_t *data = limit != 0 ? b->data : (const uint8_t *)"";
         const enum engine_regex_result rc =
-            mpm_pcre_match(t->regex, w->regex, data, limit, f->next, &f->from, &f->to);
+            mpm_pcre_match(t->regex, w->regex, data, limit, f->next, &f->from, &f->to, &f->next);
         if (rc == ENGINE_REGEX_LIMIT || rc == ENGINE_REGEX_ERROR) {
             if (rc == ENGINE_REGEX_LIMIT)
                 w->stats.work_limits++;
@@ -156,8 +156,6 @@ static bool test_term(struct engine_worker *w, const struct engine_term *t,
             return false;
         }
         found = rc == ENGINE_REGEX_HIT;
-        if (found)
-            f->next = f->from + 1U;
     }
 
     return !w->work_limit && found != t->negated;

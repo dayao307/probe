@@ -11,6 +11,7 @@
 
 struct engine_pcre {
     pcre2_code *code;
+    bool anchored;
 };
 
 struct engine_regex_scratch {
@@ -76,6 +77,7 @@ struct engine_pcre *mpm_pcre_compile(const uint8_t *pattern, size_t len, const u
         return NULL;
     }
     regex->code = code;
+    regex->anchored = (opts & PCRE2_ANCHORED) != 0;
     return regex;
 }
 
@@ -117,7 +119,8 @@ void mpm_pcre_scratch_destroy(struct engine_regex_scratch *scratch)
 
 enum engine_regex_result mpm_pcre_match(const struct engine_pcre *regex,
                                         struct engine_regex_scratch *scratch, const uint8_t *data,
-                                        uint32_t len, uint32_t start, uint32_t *from, uint32_t *to)
+                                        uint32_t len, uint32_t start, uint32_t *from, uint32_t *to,
+                                        uint32_t *next)
 {
     const int rc =
         pcre2_jit_match(regex->code, data, len, start, 0, scratch->data, scratch->context);
@@ -132,5 +135,6 @@ enum engine_regex_result mpm_pcre_match(const struct engine_pcre *regex,
         return ENGINE_REGEX_ERROR;
     *from = (uint32_t)range[0];
     *to = (uint32_t)range[1];
+    *next = regex->anchored ? len + 1U : *from + 1U;
     return ENGINE_REGEX_HIT;
 }

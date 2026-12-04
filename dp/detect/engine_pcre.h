@@ -25,6 +25,7 @@ struct engine_regex_scratch *mpm_pcre_scratch_create(void);
 void mpm_pcre_scratch_destroy(struct engine_regex_scratch *scratch);
 enum engine_regex_result mpm_pcre_match(const struct engine_pcre *regex,
                                         struct engine_regex_scratch *scratch, const uint8_t *data,
-                                        uint32_t len, uint32_t start, uint32_t *from, uint32_t *to);
+                                        uint32_t len, uint32_t start, uint32_t *from, uint32_t *to,
+                                        uint32_t *next);
 
 #endif
