@@ -1,0 +1,1 @@
+alert http $HOME_NET any -> !$EXTERNAL_NET [80,8000:9000] (msg:"Example \"agent\"\; test"; flow:established,to_server; http.uri; content:"/report|2e 68 74 6d 6c|"; nocase; fast_pattern; pcre:"/^\/report\.html/i"; flowbits:set,example.seen; reference:cve,2020-0001; classtype:policy-violation; metadata:created_at 2026_01_01, confidence High; sid:1; rev:1;)

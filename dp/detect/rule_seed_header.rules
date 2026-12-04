@@ -1,0 +1,1 @@
+rejectboth tcp ![192.0.2.0/24,[2001:db8::/32,$HOME_NET]] [1024:,:53] <> any $PORTS (content:!"|00|data"; depth:20; flowbits:isset,example.one|example.two; threshold:type both, track by_dst, count 3, seconds 60; byte_jump:2,0; sid:2;)
