@@ -66,6 +66,9 @@ static bool compile_literal(struct engine_term *t)
 static bool compile_program(struct engine_db *db, struct engine_program *p, const struct rule *r,
                             size_t *literal_bytes, struct engine_error *error)
 {
+    if (!engine_compile_conditions(db, p, r, error))
+        return false;
+    p->rule = r;
     uint8_t by_option[RULE_MAX_OPTIONS];
     uint8_t previous[ENGINE_BUFFER_COUNT];
     for (uint32_t i = 0; i < ENGINE_BUFFER_COUNT; i++)
@@ -167,7 +170,6 @@ static bool compile_program(struct engine_db *db, struct engine_program *p, cons
             return false;
         }
     }
-    p->rule = r;
     return true;
 }
 
@@ -208,8 +210,6 @@ struct engine_db *engine_compile(const struct rule *const *rules, size_t count,
             continue;
         if (!compile_program(db, &db->programs[i], r, &literal_bytes, error))
             goto fail;
-        if (db->programs[i].count == 0)
-            continue;
         if (mpm_rule_fast_pattern(r, &specs[pattern_count])) {
             specs[pattern_count].id = i;
             specs[pattern_count].flags &= (uint16_t)~MPM_PAT_F_SOM_LEFTMOST;
@@ -249,6 +249,7 @@ void engine_db_destroy(struct engine_db *db)
                 mpm_pcre_destroy(p->terms[j].regex);
             }
         }
+        free(p->bit_ops);
         free(p->terms);
     }
     free(db->programs);

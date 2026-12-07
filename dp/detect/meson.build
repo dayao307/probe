@@ -40,7 +40,7 @@ mpm_engine_lib = static_library(
   install: false,
 )
 
-engine_sources = files('engine_compile.c', 'engine_scan.c', 'engine_pcre.c')
+engine_sources = files('engine_compile.c', 'engine_scan.c', 'engine_pcre.c', 'engine_state.c')
 if cross_configure_only
   engine_pcre_dep = declare_dependency()
 else

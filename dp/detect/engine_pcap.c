@@ -5,13 +5,19 @@
 
 #include "decode.h"
 #include "dp_pipeline.h"
+#include "flow.h"
 #include "pkt_meta.h"
 
+#include <inttypes.h>
 #include <pcap/pcap.h>
 #include <rte_eal.h>
 #include <sched.h>
 #include <stdio.h>
 #include <time.h>
+
+static const struct engine_context request_context = {
+    .flags = ENGINE_STATE_KNOWN | ENGINE_ESTABLISHED | ENGINE_TIME_KNOWN,
+};
 
 static uint16_t decode(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                        uint8_t *next)
@@ -41,26 +47,31 @@ static uint32_t buffers(void *arg, const struct rte_mbuf *packet, const struct p
                : 0U;
 }
 
-static void emit(void *arg, const struct pkt_meta *meta, const struct rule *r,
-                 const struct engine_hit *hits, uint8_t count)
+static void fixture_context(void *arg, const struct rte_mbuf *packet, const struct pkt_meta *meta,
+                            struct engine_context *out)
 {
     (void)arg;
-    (void)meta;
-    printf("{\"sid\":%u,\"hits\":[", r->sid);
-    for (uint8_t i = 0; i < count; i++) {
-        printf("%s{\"buffer\":%u,\"start\":%u,\"end\":%u}", i == 0 ? "" : ",", hits[i].buffer_id,
-               hits[i].start, hits[i].end);
+    (void)packet;
+    *out = request_context;
+    out->time_ns = meta->timestamp_tsc;
+}
+
+static void emit(void *arg, const struct engine_alert *alert)
+{
+    (void)arg;
+    printf("{\"sid\":%u,\"rev\":%u,\"session_id\":%" PRIu64 ",\"hits\":[", alert->sid, alert->rev,
+           alert->session_id);
+    for (uint8_t i = 0; i < alert->hit_count; i++) {
+        const struct engine_hit *hit = &alert->hits[i];
+        printf("%s{\"buffer\":%u,\"start\":%u,\"end\":%u}", i == 0 ? "" : ",", hit->buffer_id,
+               hit->start, hit->end);
     }
     puts("]}");
 }
 
-static void count_hit(void *arg, const struct pkt_meta *meta, const struct rule *r,
-                      const struct engine_hit *hits, uint8_t count)
+static void count_hit(void *arg, const struct engine_alert *alert)
 {
-    (void)meta;
-    (void)r;
-    (void)hits;
-    (void)count;
+    (void)alert;
     uint32_t *matches = arg;
     (*matches)++;
 }
@@ -70,12 +81,15 @@ static double elapsed_ns(const struct timespec *start, const struct timespec *en
     return (double)(end->tv_sec - start->tv_sec) * 1e9 + (double)(end->tv_nsec - start->tv_nsec);
 }
 
-static bool benchmark(struct rte_mbuf *m, struct engine_worker *worker)
+static bool benchmark(struct rte_mbuf *m, struct engine_worker *worker, struct dp_flow *flow)
 {
     struct pkt_meta *meta = pkt_meta_from_mbuf(m);
     struct detect_buf buf;
+    pkt_meta_init(meta);
     if (dp_decode_packet(m, meta, NULL) != DP_DECODE_OK || buffers(NULL, m, meta, &buf, 1) != 1)
         return false;
+    meta->flow = flow;
+    meta->direction = PKT_DIR_C2S;
 
     const uint32_t iterations = 1000000;
     uint32_t matches = 0;
@@ -83,7 +97,7 @@ static bool benchmark(struct rte_mbuf *m, struct engine_worker *worker)
     if (clock_gettime(CLOCK_MONOTONIC, &t0) != 0)
         return false;
     for (uint32_t i = 0; i < iterations; i++)
-        engine_scan(worker, &buf, 1, meta, count_hit, &matches);
+        engine_scan(worker, &buf, 1, meta, &request_context, count_hit, &matches);
     if (clock_gettime(CLOCK_MONOTONIC, &t1) != 0)
         return false;
     printf("Detection: %.1f ns/packet (%u scans, %u matches)\n", elapsed_ns(&t0, &t1) / iterations,
@@ -91,12 +105,33 @@ static bool benchmark(struct rte_mbuf *m, struct engine_worker *worker)
     return matches == 2U * iterations;
 }
 
+static uint16_t mock_flow(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
+                          uint8_t *next)
+{
+    for (uint16_t i = 0; i < count; i++) {
+        struct pkt_meta *meta = pkt_meta_from_mbuf(packets[i]);
+        meta->flow = ((struct engine_stage_ctx *)ctx->user_data)->arg;
+        meta->direction = PKT_DIR_C2S;
+        next[i] = DP_NEXT_CONTINUE;
+    }
+    return count;
+}
+
 static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker *worker,
                 const char *mode)
 {
     const struct dp_stage stages[] = {{.name = "detect-decode", .process = decode},
+                                      {.name = "detect-fixture-flow", .process = mock_flow},
                                       dp_detect_stage};
-    struct engine_stage_ctx adapter = {.worker = worker, .buffers = buffers, .match = emit};
+    struct dp_flow flow;
+    dp_flow_init(&flow, 0, 1);
+    struct engine_stage_ctx adapter = {
+        .worker = worker,
+        .buffers = buffers,
+        .context = fixture_context,
+        .alert = emit,
+        .arg = &flow,
+    };
     struct dp_stage_ctx ctx = {.user_data = &adapter};
     struct dp_pipeline pipeline;
     struct dp_pipe_core *rx = NULL, *mid = NULL, *last = NULL;
@@ -106,8 +141,8 @@ static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker 
         const struct dp_pipeline_params params = {
             .mode = DP_SCHED_PIPELINE3,
             .tier_cores = {1, 1, 1},
-            .stages = {NULL, &stages[0], &stages[1]},
-            .stage_count = {0, 1, 1},
+            .stages = {NULL, &stages[0], &stages[2]},
+            .stage_count = {0, 2, 1},
             .burst = DP_MAX_BURST,
             .ring_size = 64,
             .high_watermark_pct = 80,
@@ -123,6 +158,7 @@ static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker 
         rx = dp_pipeline_core(&pipeline, 0, 0);
         mid = dp_pipeline_core(&pipeline, 1, 0);
         last = dp_pipeline_core(&pipeline, 2, 0);
+        mid->ctx.user_data = &adapter;
         last->ctx.user_data = &adapter;
     }
 
@@ -145,7 +181,7 @@ static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker 
         }
         memcpy(dst, bytes, hdr->caplen);
         if (bench) {
-            ok = benchmark(m, worker);
+            ok = benchmark(m, worker, &flow);
             rte_pktmbuf_free(m);
             break;
         }
@@ -154,6 +190,8 @@ static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker 
             if (dp_pipe_core_poll_once(mid) != 1 || dp_pipe_core_poll_once(last) != 1)
                 break;
         } else {
+            pkt_meta_init(pkt_meta_from_mbuf(m));
+            pkt_meta_from_mbuf(m)->timestamp_tsc = UINT64_C(1700000000000000000) + i;
             struct dp_stage_run_result result;
             const enum dp_stage_status rc =
                 dp_stage_run_rtc(&ctx, stages, RTE_DIM(stages), &m, 1, &result);
@@ -164,6 +202,7 @@ static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker 
     }
     if (piped)
         dp_pipeline_free(&pipeline);
+    engine_flow_release(worker, &flow);
     return ok;
 }
 

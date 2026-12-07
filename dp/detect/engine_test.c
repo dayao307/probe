@@ -1,11 +1,16 @@
 /* author : devin_ai */
 
 #include "engine.h"
+#include "../proto/http/http.h"
+#include "flow.h"
 #include "mpm_engine.h"
+#include "pkt_meta.h"
 
+#include <arpa/inet.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <setjmp.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <cmocka.h>
@@ -15,6 +20,8 @@ struct result {
     uint8_t hit_count;
     struct engine_hit hits[RULE_MAX_OPTIONS];
 };
+
+static const struct pkt_meta tcp = {.key = {.ip_version = 4, .l4_proto = IPPROTO_TCP}};
 
 static void require_mpm(void)
 {
@@ -31,15 +38,13 @@ static struct rule *parse(const char *text)
     return r;
 }
 
-static void record(void *arg, const struct pkt_meta *meta, const struct rule *r,
-                   const struct engine_hit *hits, uint8_t hit_count)
+static void record(void *arg, const struct engine_alert *event)
 {
-    (void)meta;
     struct result *out = arg;
     out->count++;
-    out->sid = r->sid;
-    out->hit_count = hit_count;
-    memcpy(out->hits, hits, hit_count * sizeof(*hits));
+    out->sid = event->sid;
+    out->hit_count = event->hit_count;
+    memcpy(out->hits, event->hits, event->hit_count * sizeof(*event->hits));
 }
 
 static struct result run(const char *rule, const struct detect_buf *buffers, uint32_t count,
@@ -52,7 +57,9 @@ static struct result run(const char *rule, const struct detect_buf *buffers, uin
     struct engine_worker *w = engine_worker_create(db, 0, false);
     assert_non_null(w);
     struct result result = {0};
-    engine_scan(w, buffers, count, NULL, record, &result);
+    struct pkt_meta meta = tcp;
+    meta.app_proto_id = HTTP_APP_PROTO_ID;
+    engine_scan(w, buffers, count, &meta, NULL, record, &result);
     if (stats != NULL)
         *stats = *engine_worker_stats(w);
     engine_worker_destroy(w);
@@ -225,7 +232,7 @@ static void budgets(void **state)
     assert_non_null(w);
     struct result out = {0};
     const struct detect_buf b = {(const uint8_t *)"aaaaaaaa", 8, RULE_BUFFER_PAYLOAD, 0};
-    engine_scan(w, &b, 1, NULL, record, &out);
+    engine_scan(w, &b, 1, &tcp, NULL, record, &out);
     assert_int_equal(out.count, ENGINE_MAX_CANDIDATES);
     assert_int_equal(engine_worker_stats(w)->candidate_limits, 1);
     engine_worker_destroy(w);
@@ -244,6 +251,196 @@ static void budgets(void **state)
     assert_int_equal(stats.work_limits, 1);
 }
 
+static struct engine_worker *open_worker(const struct rule *const *rules, size_t count,
+                                         struct engine_db **db)
+{
+    *db = engine_compile(rules, count, NULL);
+    assert_non_null(*db);
+    struct engine_worker *w = engine_worker_create(*db, 0, false);
+    assert_non_null(w);
+    return w;
+}
+
+static void flow_conditions(void **state)
+{
+    (void)state;
+    struct rule *r = parse("alert tcp [10.0.0.0/8, !10.1.0.0/16] [1024:65535] <> any 443 "
+                           "(flow:from_client,established,only_stream,no_frag; sid:12;)");
+    struct rule *s = parse("alert udp any any -> any any "
+                           "(flow:not_established,to_client,no_stream,only_frag; sid:13;)");
+    struct rule *t = parse("alert icmp any any -> any any (flow:stateless; sid:14;)");
+    const struct rule *rules[] = {r, s, t};
+    struct engine_db *db;
+    struct engine_worker *w = open_worker(rules, RTE_DIM(rules), &db);
+    struct dp_flow flow;
+    dp_flow_init(&flow, 0, 44);
+    struct pkt_meta meta = tcp;
+    meta.flow = &flow;
+    meta.key.address.ipv4.dst = rte_cpu_to_be_32(0x0a020304);
+    meta.key.src_port = rte_cpu_to_be_16(443);
+    meta.key.dst_port = rte_cpu_to_be_16(1234);
+    struct result out = {0};
+    struct engine_context ctx = {.flags = ENGINE_STATE_KNOWN | ENGINE_ESTABLISHED | ENGINE_STREAM};
+    engine_scan(w, NULL, 0, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 0);
+    engine_scan(w, NULL, 0, &meta, &ctx, record, &out);
+    assert_int_equal(out.count, 1);
+    assert_int_equal(out.sid, 12);
+    assert_int_equal(out.hit_count, 0);
+    meta.key.address.ipv4.dst = rte_cpu_to_be_32(0x0a010304);
+    engine_scan(w, NULL, 0, &meta, &ctx, record, &out);
+    assert_int_equal(out.count, 1);
+    meta.key.address.ipv4.dst = rte_cpu_to_be_32(0x0a020304);
+    meta.flags = PKT_META_F_FRAGMENT;
+    engine_scan(w, NULL, 0, &meta, &ctx, record, &out);
+    assert_int_equal(out.count, 1);
+    meta.key.l4_proto = IPPROTO_UDP;
+    meta.direction = PKT_DIR_S2C;
+    ctx.flags = ENGINE_STATE_KNOWN;
+    engine_scan(w, NULL, 0, &meta, &ctx, record, &out);
+    assert_int_equal(out.count, 2);
+    assert_int_equal(out.sid, 13);
+    ctx.flags |= ENGINE_STREAM;
+    engine_scan(w, NULL, 0, &meta, &ctx, record, &out);
+    assert_int_equal(out.count, 2);
+    meta.flow = NULL;
+    ctx.flags = ENGINE_STATE_KNOWN;
+    engine_scan(w, NULL, 0, &meta, &ctx, record, &out);
+    assert_int_equal(out.count, 2);
+    meta.key.l4_proto = IPPROTO_ICMP;
+    engine_scan(w, NULL, 0, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 3);
+    assert_int_equal(out.sid, 14);
+    engine_worker_destroy(w);
+    engine_db_destroy(db);
+    for (size_t i = 0; i < RTE_DIM(rules); i++)
+        rule_free((struct rule *)rules[i]);
+}
+
+static void flowbit_lifecycle(void **state)
+{
+    (void)state;
+    require_mpm();
+    static const char *const text[] = {
+        "alert tcp any any -> any any (content:\"set\"; flowbits:set,a & b; flowbits:noalert; "
+        "sid:1;)",
+        "alert tcp any any -> any any (content:\"set\"; flowbits:isset,a&b; sid:2;)",
+        "alert tcp any any -> any any (content:\"fail\"; content:\"missing\"; flowbits:set,c; "
+        "sid:3;)",
+        "alert tcp any any -> any any (content:\"check\"; flowbits:isnotset,c; "
+        "flowbits:isset,b|c; sid:4;)",
+        "alert tcp any any -> any any (content:\"clear\"; flowbits:unset,b; flowbits:toggle,a; "
+        "flowbits:noalert; sid:5;)",
+        "alert tcp any any -> any any (content:\"clear\"; flowbits:isnotset,a&b; sid:6;)",
+        "alert tcp any any -> any any (content:\"check\"; flowbits:isnotset,a|c; sid:7;)",
+    };
+    struct rule *rules[RTE_DIM(text)];
+    const struct rule *refs[RTE_DIM(text)];
+    for (size_t i = 0; i < RTE_DIM(text); i++)
+        refs[i] = rules[i] = parse(text[i]);
+    struct engine_db *db;
+    struct engine_worker *w = open_worker(refs, RTE_DIM(refs), &db);
+    struct dp_flow flow, other;
+    dp_flow_init(&flow, 0, 17);
+    dp_flow_init(&other, 1, 18);
+    struct pkt_meta meta = tcp;
+    meta.flow = &flow;
+    struct result out = {0};
+    struct detect_buf b = {(const uint8_t *)"set", 3, RULE_BUFFER_PAYLOAD, 0};
+    engine_scan(w, &b, 1, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 1);
+    assert_int_equal(out.sid, 2);
+    assert_int_equal(flow.cl3.alert_count, 1);
+    b.data = (const uint8_t *)"fail check";
+    b.length = 10;
+    engine_scan(w, &b, 1, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 3);
+    assert_int_equal(out.sid, 7);
+    meta.flow = &other;
+    engine_scan(w, &b, 1, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 4);
+    assert_int_equal(out.sid, 7);
+    meta.flow = NULL;
+    engine_scan(w, &b, 1, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 4);
+    meta.flow = &flow;
+    b.data = (const uint8_t *)"clear";
+    b.length = 5;
+    engine_scan(w, &b, 1, &meta, NULL, record, &out);
+    assert_int_equal(out.sid, 6);
+    assert_int_equal(out.count, 5);
+    engine_flow_release(w, &flow);
+    assert_null(flow.cl3.flowbits_handle);
+    engine_worker_destroy(w);
+    engine_db_destroy(db);
+    for (size_t i = 0; i < RTE_DIM(text); i++)
+        rule_free(rules[i]);
+}
+
+static void verify_alert(void *arg, const struct engine_alert *event)
+{
+    assert_int_equal(event->session_id, 89);
+    assert_int_equal(event->sid, 21);
+    assert_int_equal(event->rev, 3);
+    assert_int_equal(event->action, RULE_ALERT);
+    assert_int_equal(event->msg.length, 5);
+    assert_memory_equal(event->rule_bytes + event->msg.offset, "alert", event->msg.length);
+    assert_int_equal(event->classtype.length, 15);
+    assert_memory_equal(event->rule_bytes + event->classtype.offset, "attempted-admin",
+                        event->classtype.length);
+    assert_int_equal(event->meta->key.l4_proto, IPPROTO_TCP);
+    record(arg, event);
+}
+
+static void thresholds(void **state)
+{
+    (void)state;
+    static const struct {
+        const char *rule;
+        uint8_t expected[7];
+    } cases[] = {
+        {"threshold:type limit,track by_src,count 2,seconds 1;", {1, 2, 3, 4, 4, 5, 6}},
+        {"threshold:type threshold,track by_dst,count 2,seconds 1;", {0, 1, 1, 1, 2, 2, 3}},
+        {"threshold:type both,track by_both,count 2,seconds 1;", {0, 0, 1, 1, 1, 1, 1}},
+        {"threshold:type limit,track by_rule,count 2,seconds 1;", {1, 2, 2, 2, 2, 3, 4}},
+    };
+    for (size_t i = 0; i < RTE_DIM(cases); i++) {
+        char text[256];
+        assert_true(snprintf(text, sizeof(text),
+                             "alert tcp any any -> any any (msg:\"alert\"; "
+                             "classtype:attempted-admin; %s sid:21; rev:3;)",
+                             cases[i].rule) > 0);
+        struct rule *r = parse(text);
+        const struct rule *refs[] = {r};
+        struct engine_db *db;
+        struct engine_worker *w = open_worker(refs, RTE_DIM(refs), &db);
+        struct dp_flow flow;
+        dp_flow_init(&flow, 0, 89);
+        struct pkt_meta meta = tcp;
+        meta.flow = &flow;
+        struct result out = {0};
+        engine_scan(w, NULL, 0, &meta, NULL, verify_alert, &out);
+        assert_int_equal(out.count, 0);
+        assert_int_equal(engine_worker_stats(w)->threshold_limits, 1);
+        struct engine_context ctx = {.flags = ENGINE_TIME_KNOWN};
+        static const uint8_t endpoints[][2] = {{1, 2}, {3, 2}, {2, 1}, {1, 2},
+                                               {1, 2}, {1, 2}, {2, 2}};
+        for (size_t j = 0; j < RTE_DIM(endpoints); j++) {
+            ctx.time_ns = j < 5 ? j : UINT64_C(1000000000) + j;
+            meta.key.ip_version = 6;
+            meta.key.address.ipv6.src[15] = endpoints[j][0];
+            meta.key.address.ipv6.dst[15] = endpoints[j][1];
+            engine_scan(w, NULL, 0, &meta, &ctx, verify_alert, &out);
+            assert_int_equal(out.count, cases[i].expected[j]);
+        }
+        assert_int_equal(flow.cl3.alert_count, out.count);
+        assert_int_equal(engine_worker_stats(w)->alerts, out.count);
+        engine_worker_destroy(w);
+        engine_db_destroy(db);
+        rule_free(r);
+    }
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -256,6 +453,9 @@ int main(void)
         cmocka_unit_test(invalid_input),
         cmocka_unit_test(reject_unimplemented),
         cmocka_unit_test(budgets),
+        cmocka_unit_test(flow_conditions),
+        cmocka_unit_test(flowbit_lifecycle),
+        cmocka_unit_test(thresholds),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
