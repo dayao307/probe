@@ -2,6 +2,7 @@
 
 import hashlib
 import http.server
+import socket
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ class Sandbox(http.server.BaseHTTPRequestHandler):
         length = int(self.headers["Content-Length"])
         body = self.rfile.read(length)
         valid = (self.path == "/scan?v=1" and body in self.expected
+                 and self.headers["Host"] == self.server.expected_host
                  and self.headers["X-File-SHA256"] == hashlib.sha256(body).hexdigest()
                  and self.headers["Content-Type"] == "application/octet-stream")
         if not valid:
@@ -31,12 +33,19 @@ class Sandbox(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def main(binary, scanner):
-    with http.server.HTTPServer(("127.0.0.1", 0), Sandbox) as server:
+class IPv6Server(http.server.HTTPServer):
+    address_family = socket.AF_INET6
+
+
+def main(binary, scanner, host="127.0.0.1"):
+    server_type = IPv6Server if host == "::1" else http.server.HTTPServer
+    with server_type((host, 0), Sandbox) as server:
+        authority = f"[{host}]" if host == "::1" else host
+        server.expected_host = f"{authority}:{server.server_port}"
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         try:
-            url = f"http://127.0.0.1:{server.server_port}/scan?v=1"
+            url = f"http://{server.expected_host}/scan?v=1"
             subprocess.run([binary, scanner, url], check=True, timeout=30)
             assert Sandbox.seen == [b"T44_TEST_MARKER", b"sandbox only"], Sandbox.seen
         finally:

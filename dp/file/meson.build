@@ -48,6 +48,8 @@ if not cross_configure_only
     dependencies: [file_detection_dep, cmocka_dep])
   test('file-detection-integration', file_python,
     args: [files('test_detection.py'), file_detection_test, yara_scanner], timeout: 90)
+  test('file-detection-ipv6', file_python,
+    args: [files('test_detection.py'), file_detection_test, yara_scanner, '::1'], timeout: 90)
   test('file-pcap-regression', file_python,
     args: [files('compare_file.py'), meson.project_source_root() / 'tests/pcap', file_replays],
     timeout: 480)

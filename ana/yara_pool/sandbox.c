@@ -13,6 +13,7 @@
 
 struct yara_http {
     struct evhttp_uri *url;
+    char connect_host[YARA_MAX_URL + 1U];
     char target[YARA_MAX_URL + 2U];
     unsigned timeout;
 };
@@ -55,6 +56,13 @@ struct yara_http *yara_http_create(const char *url, unsigned timeout)
             evhttp_uri_get_port(http->url) != 0 && evhttp_uri_get_userinfo(http->url) == NULL &&
             evhttp_uri_get_fragment(http->url) == NULL && n > 0 &&
             (size_t)n < sizeof(http->target)) {
+            size_t host_len = strlen(host);
+            if (host_len > 2U && host[0] == '[' && host[host_len - 1U] == ']') {
+                ++host;
+                host_len -= 2U;
+            }
+            memcpy(http->connect_host, host, host_len);
+            http->connect_host[host_len] = '\0';
             http->timeout = timeout;
             return http;
         }
@@ -136,7 +144,7 @@ enum yara_verdict yara_http_scan(const struct yara_http *http, const struct yara
     }
     const int port = evhttp_uri_get_port(http->url);
     struct evhttp_connection *conn = evhttp_connection_base_new(
-        reply.base, NULL, evhttp_uri_get_host(http->url), port < 0 ? 80 : (uint16_t)port);
+        reply.base, NULL, http->connect_host, port < 0 ? 80 : (uint16_t)port);
     if (conn != NULL) {
         const struct timeval timeout = {.tv_sec = http->timeout};
         evhttp_connection_set_timeout_tv(conn, &timeout);
