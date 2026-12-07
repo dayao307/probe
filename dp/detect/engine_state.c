@@ -189,7 +189,7 @@ static bool header_term(const struct rule_term *term, const struct pkt_flow_key 
 }
 
 static bool expression_match(const struct rule_expression *expr, const struct pkt_flow_key *key,
-                             bool src)
+                             bool src, bool fragment)
 {
     struct {
         uint8_t end;
@@ -212,6 +212,8 @@ static bool expression_match(const struct rule_expression *expr, const struct pk
                 stack[depth].positive = stack[depth].allowed = stack[depth].denied = false;
                 continue;
             }
+            if (fragment && term->kind == RULE_PORT)
+                return false;
             matched = header_term(term, key, src);
             negated = term->negated;
         }
@@ -224,12 +226,14 @@ static bool expression_match(const struct rule_expression *expr, const struct pk
     }
 }
 
-static bool endpoints_match(const struct rule *r, const struct pkt_flow_key *key, bool forward)
+static bool endpoints_match(const struct rule *r, const struct pkt_meta *meta, bool forward)
 {
-    return expression_match(&r->src_addr, key, forward) &&
-           expression_match(&r->dst_addr, key, !forward) &&
-           expression_match(&r->src_port, key, forward) &&
-           expression_match(&r->dst_port, key, !forward);
+    const struct pkt_flow_key *key = &meta->key;
+    const bool fragment = (meta->flags & PKT_META_F_FRAGMENT) != 0;
+    return expression_match(&r->src_addr, key, forward, false) &&
+           expression_match(&r->dst_addr, key, !forward, false) &&
+           expression_match(&r->src_port, key, forward, fragment) &&
+           expression_match(&r->dst_port, key, !forward, fragment);
 }
 
 bool engine_header_flow(const struct engine_program *p, const struct pkt_meta *meta,
@@ -255,9 +259,8 @@ bool engine_header_flow(const struct engine_program *p, const struct pkt_meta *m
         ((flow & RULE_FLOW_ONLY_FRAG) != 0 && (meta->flags & PKT_META_F_FRAGMENT) == 0) ||
         ((flow & RULE_FLOW_NO_FRAG) != 0 && (meta->flags & PKT_META_F_FRAGMENT) != 0))
         return false;
-    return endpoints_match(p->rule, &meta->key, true) ||
-           (p->rule->direction == RULE_BIDIRECTIONAL &&
-            endpoints_match(p->rule, &meta->key, false));
+    return endpoints_match(p->rule, meta, true) ||
+           (p->rule->direction == RULE_BIDIRECTIONAL && endpoints_match(p->rule, meta, false));
 }
 
 bool engine_bits_test(const struct engine_program *p, const struct dp_flow *flow)

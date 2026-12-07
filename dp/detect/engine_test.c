@@ -317,6 +317,32 @@ static void flow_conditions(void **state)
         rule_free((struct rule *)rules[i]);
 }
 
+static void fragment_ports(void **state)
+{
+    (void)state;
+    struct rule *zero = parse("alert tcp 10.0.0.1 0 <> any any (sid:1;)");
+    struct rule *excluded = parse("alert tcp any any -> any [!443] (sid:2;)");
+    struct rule *any = parse("alert tcp any any -> any any (sid:3;)");
+    const struct rule *rules[] = {zero, excluded, any};
+    struct engine_db *db;
+    struct engine_worker *w = open_worker(rules, RTE_DIM(rules), &db);
+    struct pkt_meta meta = tcp;
+    meta.key.address.ipv4.dst = rte_cpu_to_be_32(0x0a000001);
+    meta.flags = PKT_META_F_FRAGMENT;
+    struct result out = {0};
+    engine_scan(w, NULL, 0, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 1);
+    assert_int_equal(out.sid, 3);
+    meta.flags = 0;
+    engine_scan(w, NULL, 0, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 4);
+    engine_worker_destroy(w);
+    engine_db_destroy(db);
+    rule_free(zero);
+    rule_free(excluded);
+    rule_free(any);
+}
+
 static void flowbit_lifecycle(void **state)
 {
     (void)state;
@@ -454,6 +480,7 @@ int main(void)
         cmocka_unit_test(reject_unimplemented),
         cmocka_unit_test(budgets),
         cmocka_unit_test(flow_conditions),
+        cmocka_unit_test(fragment_ports),
         cmocka_unit_test(flowbit_lifecycle),
         cmocka_unit_test(thresholds),
     };
