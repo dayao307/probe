@@ -117,10 +117,13 @@ static enum mpm_status compile_single_buffer(uint16_t buffer_id,
     hs_compile_error_t *hs_err = NULL;
     hs_error_t rc;
     size_t db_bytes = 0U;
+    size_t literal_bytes = 0U;
 
     for (i = 0U; i < item_count; i++) {
         if ((items[i]->flags & MPM_PAT_F_REGEX) != 0U) {
             has_regex = true;
+        } else {
+            literal_bytes += (size_t)items[i]->length + 1U;
         }
         if ((items[i]->flags & MPM_PAT_F_SOM_LEFTMOST) != 0U) {
             has_som = true;
@@ -128,25 +131,31 @@ static enum mpm_status compile_single_buffer(uint16_t buffer_id,
     }
 
     if (!has_regex) {
-        /* 全字面量快速路径：直接调用 hs_compile_lit_multi，原生支持含 \0 二进制字节 */
+        /* 旧版 libhs 用 C 字符串检查长度，实际编译仍以显式长度为准。 */
         const char **exprs = calloc(item_count, sizeof(*exprs));
         unsigned int *flags = calloc(item_count, sizeof(*flags));
         unsigned int *ids = calloc(item_count, sizeof(*ids));
         size_t *lens = calloc(item_count, sizeof(*lens));
+        char *literals = malloc(literal_bytes);
 
-        if (exprs == NULL || flags == NULL || ids == NULL || lens == NULL) {
+        if (exprs == NULL || flags == NULL || ids == NULL || lens == NULL || literals == NULL) {
             free(exprs);
             free(flags);
             free(ids);
             free(lens);
+            free(literals);
             mpm_set_error(err, buffer_id, -1, "out of memory preparing literal compile arrays");
             return MPM_ERR_COMPILE;
         }
+        char *literal = literals;
         for (i = 0U; i < item_count; i++) {
-            exprs[i] = (const char *)items[i]->bytes;
+            lens[i] = items[i]->length;
+            memcpy(literal, items[i]->bytes, lens[i]);
+            literal[lens[i]] = '\0';
+            exprs[i] = literal;
+            literal += lens[i] + 1U;
             flags[i] = to_hs_flags(items[i]->flags, true);
             ids[i] = items[i]->id;
-            lens[i] = items[i]->length;
         }
         rc = hs_compile_lit_multi(exprs, flags, ids, lens, (unsigned int)item_count,
                                   to_hs_mode(mode, has_som), NULL, &db, &hs_err);
@@ -154,6 +163,7 @@ static enum mpm_status compile_single_buffer(uint16_t buffer_id,
         free(flags);
         free(ids);
         free(lens);
+        free(literals);
     } else {
         /* 混合正则路径：字面量转义为 \xHH，正则复制为 NUL 终止串后统一编译 */
         char **owned = calloc(item_count, sizeof(*owned));
@@ -346,7 +356,7 @@ enum mpm_status mpm_group_compile(const struct mpm_pattern_spec *patterns, size_
 }
 
 /* 从单条 T40 规则提取 fast_pattern（优先显式 fast_pattern，否则最长非取反 content） */
-static bool extract_rule_fast_pattern(const struct rule *r, struct mpm_pattern_spec *out)
+bool mpm_rule_fast_pattern(const struct rule *r, struct mpm_pattern_spec *out)
 {
     uint8_t i;
     int best_idx = -1;
@@ -358,7 +368,7 @@ static bool extract_rule_fast_pattern(const struct rule *r, struct mpm_pattern_s
     uint16_t start_off;
     uint16_t slice_len;
 
-    if (r == NULL || r->has_unsupported) {
+    if (r == NULL || out == NULL || r->has_unsupported) {
         return false;
     }
 
@@ -457,7 +467,7 @@ enum mpm_status mpm_group_compile_rules(const struct rule *const *rules, size_t 
         return MPM_ERR_COMPILE;
     }
     for (i = 0U; i < rule_count; i++) {
-        if (extract_rule_fast_pattern(rules[i], &specs[extracted])) {
+        if (mpm_rule_fast_pattern(rules[i], &specs[extracted])) {
             extracted++;
         }
     }

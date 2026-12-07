@@ -34,9 +34,9 @@
 | 23 | T38 | 已合入 | 第 1 部分：#40；第 2 部分：#41 | 2/2 | MySQL/PostgreSQL/TDS（#40 已合入）+ Oracle TNS/Redis RESP/MongoDB OP_MSG；x86 与鲲鹏原生均 0 FAIL，1 小时 fuzz 通过 |
 | 24 | T3A | 已合入 | #44 | 1 | HTTP/2 帧、HPACK、流事务；双架构门禁均 0 FAIL，一小时 fuzz 通过 |
 | 25 | T40 | 已合入 | 第 1 部分：#45；第 2 部分：#46 | 2/2 | 规则文件校验、诊断与分级，rule-convert，ET Open 支持率 23.05%；x86 与鲲鹏原生均 0 FAIL |
-| 26 | T41 | 进行中 | 第 1 部分：本 PR | 1/2 | mpm 统一接口（编译期 Hyperscan/Vectorscan 选择）、按缓冲区分组编译、带架构/版本/CRC32 校验的序列化、每 Worker scratch；x86 与鲲鹏原生均 0 FAIL |
-| 27 | T42 | 未开始 | — | 0 | |
-| 28 | T43 | 未开始 | — | 0 | |
+| 26 | T41 | 已完成 | 第 1 部分：#49；第 2 部分：本 PR | 2/2 | mpm 统一接口、分组编译、序列化、每 Worker scratch；流模式（会话流状态池）、`ctl/rulecomp` cgo、x86/ARM 一致性摘要一致、3 万条规则编译 < 1 s / < 50 MiB |
+| 27 | T42 | 待验收 | 第 1 部分：#51；第 2 部分：#52；第 3 部分：本 PR | 3/3 | 规则采样画像、告警触发 PCAP；T13 合成样本检出 42/42（100%）、误报 0/161，满足指标；待鲲鹏原生门禁与合入 |
+| 28 | T43 | 已完成 | 第 1 部分：#47；第 2 部分：本 PR | 2/2 | 控制面 STIX 2.x/CSV/JSON 导入、PIOC v1 整表构建与 RCU 原子替换、千万条报告（4.31 s / 1133.52 MiB / 115 ns swap）；x86 与鲲鹏原生均 0 FAIL |
 | 29 | T44 | 进行中 | 第 1 部分：本 PR | 1/2 | 文件还原框架、魔数、摘要与有界仓库；第 2 部分待续接 |
 | 30 | T50 | 未开始 | — | 0 | |
 | 31 | T51 | 未开始 | — | 0 | |
@@ -70,6 +70,74 @@
 - **未完成事项**：生产接线、IOC、YARA 进程池、沙箱 API、命中告警与文件话单。
 - **接口变更申请**：[T44-文件还原接线](interface-change/T44-文件还原接线.md)；未修改冻结的 `dp/include/` 和 `schema/`。
 - **下一步**：本分片合入后开始 **T44 第 2 部分**（`feature/T44-part2`），见 [AI 开发提示词](AI开发提示词.md#t44-文件还原与检测)「续接提示词（第 2 个会话）」。
+
+### 2026-12-07｜T43 第 2 部分控制面导入、RCU 替换与千万条报告交接
+
+- **任务/分片**：T43 第 2 部分（`feature/T43-part2`，基于 `origin/main` 的 `b0b05aa`，含第 1 部分 #47）。
+- **完成内容**：
+  - `ctl/ioc`（Go）实现 STIX 2.x（Bundle/Indicator/SCO/Identity）、CSV（含 BOM 处理与列名别名）、JSON/JSONL 导入与自动识别，完成 11 类 IOC 统一规范化校验、去重与元数据合并（来源、置信度、威胁类型、家族、标签、有效期），导出 **PIOC v1** 二进制快照（含 payload CRC32）与元数据 JSONL 侧车文件，并提供 CLI `probe-ioc-import`。
+  - `dp/detect/ioc_match`（C11）新增 PIOC v1 校验与整表加载（`ioc_load.c`）、基于 `dp_rcu_domain` 的 8 槽退休队列 RCU 原子替换管理（`ioc_rcu.c`），`ioc_stage.c` 支持 RCU 读侧按 burst 进入/退出静默期（零分配/零锁）并兼容静态表。
+  - 新增 `ioc-report`（默认 1000 万条规模与内存报告，含 1 万条 `ioc-report-smoke` 接入 Meson）及端到端脚本 `test_ioc_e2e.py`（Go STIX/CSV/JSON -> PIOC -> C 加载）；扩展 `fuzz-ioc` 覆盖 PIOC 解析边界。
+- **1000 万条规模报告（x86_64 实测）**：`ioc-report --count 10000000 --eal-mem-mb 2048` 载入 10,000,000 条（IPv4 50,000 + IPv6 50,000 + 文本 9,900,000，rejected=0），整表构建 **4.313 s**（2,318,320 entries/s），RCU 发布 **115 ns**，查询 **56.99 ns/op**，表结构内存 **1133.52 MiB**（文本键区 243.72 MiB），Peak RSS **790.38 MiB**。
+- **双架构验证**：
+  - x86_64 原生 `tools/ci_local.sh`：通过 35 / 跳过 5 / 失败 0（`EXIT_CODE=0`，`build/logs/ci-local-20261207-095640.log`）。
+  - 鲲鹏 79（`192.168.1.79`，aarch64）原生 `tools/ci_local.sh`：通过 34 / 跳过 3 / 失败 0（`EXIT_CODE=0`，`/home/probe-t43p2/build/logs/ci-local-20261207-180500.log`）。
+  - 专项验证：`ctl/ioc` Go 单测覆盖率 80.8%、`golangci-lint` 0 告警；`test_ioc_e2e.py` 通过；ASan/UBSan 下 `fuzz-ioc` 50,000 次 0 崩溃。
+- **未完成事项**：TAXII 自动同步服务暂未实现；生产主链阶段注册、协议/文件输入适配及告警元数据在线补全待[接口评审](interface-change/T43-IOC数据面接线.md)。
+- **接口变更申请**：无新增公共接口变更（沿用第 1 部分 [T43 IOC 数据面接线](interface-change/T43-IOC数据面接线.md)，未修改冻结的 `dp/include/` 和 `schema/`）。
+- **下一步**：**T44 文件还原与检测**（`feature/T44-part1`），见 [AI 开发提示词「T44 文件还原与检测」](AI开发提示词.md#t44-文件还原与检测)。
+
+### 2026-12-04｜T43 第 1 部分 IOC 匹配交接
+
+- **任务/分片**：T43 第 1 部分（`feature/T43-part1`，基于 `origin/main` 的 `7172642`；按并行开发要求，不等待上一任务 PR）。
+- **完成内容**：IPv4/IPv6 最长前缀、域名精确和反转标签后缀匹配、URL/文件摘要/JA3/证书指纹精确匹配；有界预分配、容量降级计数、T11 检测阶段与模块内输入/命中适配点；cmocka、RTC/pipeline3 PCAP 回归、libFuzzer 和微基准。
+- **验证**：x86_64 `tools/ci_local.sh` 通过 33 / 跳过 5 / 失败 0（`build/logs/ci-local-20261204-020505.log`）；新增 5 项 cmocka 和 RTC/pipeline3 的 4 包 JSON 字段对照在原生、ASan/UBSan 构建中均通过。IOC 生产代码行覆盖率 94.34%（300/318），固定样本微基准 290.32 ns/包。aarch64 IOC Meson 目标交叉编译成功，DPDK 128 B 缓存行配置下 QEMU 单测 5/5 通过；未运行鲲鹏原生门禁。
+- **x86 模糊测试**：ASan/UBSan 下 `fuzz-ioc` 运行 601 秒，共 36,804,450 次，无崩溃或 sanitizer 报错。
+- **未完成事项**：生产阶段注册、会话新建标记、协议/文件输入适配及命中告警字段接线待接口评审。控制面导入、整表 RCU 替换和 1000 万条加载时间/内存报告留至第 2 部分。
+- **接口变更申请**：[T43 IOC 数据面接线](interface-change/T43-IOC数据面接线.md)；未修改冻结的 `dp/include/` 和 `schema/`。
+- **下一步**：本分片合入后开始 **T43 第 2 部分**（`feature/T43-part2`），见 [AI 开发提示词「T43 IOC 引擎」](AI开发提示词.md#t43-ioc-引擎) 的「续接提示词（第 2 个会话）」。
+
+### 2026-12-07｜T42 第 3 部分规则画像、告警抓包与行为规则验收
+
+- **任务**：T42 第 3 部分（`feature/T42-part3`，基于 `origin/main` 的 `1d5de17`，PR #52 已合入）。
+- **完成内容**：规则候选校验 1:1,024 采样计数/计时及 <2% 的开关对照门禁；告警包触发 T26 PCAP 策略，RTC 和三级 pipeline 核对预缓存、触发包、触发后窗口。扫描按源、DoS/DDoS 按目的进行多包阈值检测，补齐 TCP 精确标志匹配、PCAP 时间戳和六个行为负对照。
+- **验证**：x86 `PROBE_REQUIRE_CROSS=1 tools/ci_local.sh` 通过/跳过/失败为 35/5/0，退出码 0；画像开销中位数 0.81%。严格 [T13 同规则对照](../tests/detect/README.md) 返回 0：Probe 检出 42/42（100%），Suricata 7.0.17 检出 41/42（97.62%），均误报 0/161；SID 差异 1/203（多源 ICMP，SID 42022）。
+- **未完成事项**：鲲鹏原生门禁未验证；生产缓冲区、增量流、会话关闭、XDR 映射和画像控制面聚合待接口评审。
+- **接口变更申请**：[检测抓包与画像](interface-change/T42-检测抓包与画像.md)；新增 TCP 标志快照仅在检测模块内部，不修改冻结的 `dp/include/` 或 `schema/`。
+- **下一步**：**T43 part1 — IOC 引擎**（`feature/T43-part1`），见 [AI 开发提示词](AI开发提示词.md#t43-ioc-引擎)「T43 IOC 引擎」→「提示词（第 1 个会话）」。完成鲲鹏门禁且 T42 PR 验收合入后再启动。
+
+### 2026-12-07｜T42 第 2 部分流条件、阈值与告警
+
+- **任务**：T42 第 2 部分（`feature/T42-part2`，基于第 1 部分 #51 合入后的 `origin/main`）。
+- **完成内容**：校验支持的规则头与 flow 条件，按检测核管理会话 flowbits，按规则与跟踪键计数并抑制告警；事件携带会话/规则信息及正项的缓冲区命中偏移。增加 cmocka 覆盖并更新同一 PCAP 的 RTC 与三级 pipeline 告警 JSONL 回归。
+- **双架构验证**（`ba83738`）：原生 `tools/ci_local.sh` 门禁（通过/跳过/失败）：x86 35/5/0，退出码 0；鲲鹏 79 34/3/0，退出码 0。
+- **未完成事项**：真实缓冲区和连接状态快照、会话关闭、跨核阈值聚合、告警 XDR 及 RCU 热切换待接口评审。性能画像、触发报文送 PCAP、T13 检出率/误报率及 Suricata 对照留给第 3 部分。
+- **接口变更申请**：[流状态与告警偏移](interface-change/T42-流状态与告警偏移.md)；不修改冻结的 `dp/include/` 或 `schema/`。
+- **下一步**：本分片 PR 合入后，开始 **T42 第 3 部分**（`feature/T42-part3`），见 [AI 开发提示词](AI开发提示词.md#t42-检测运行时)「T42 检测运行时」→「续接提示词（第 3 个会话）」。
+
+### 2026-12-04｜T42 第 1 部分缓冲区调度与内容校验
+
+- **任务**：T42 第 1 部分（`feature/T42-part1`，基于 T41 #50 合并后的 `origin/main`）。
+- **完成内容**：新增检测阶段及模块内缓冲区快照适配、T41 fast pattern 候选过滤与有界回退、二进制 content 及位置约束/ASCII nocase、PCRE2 JIT 校验、内容命中偏移；补充 cmocka、双调度 PCAP JSONL 回归、libFuzzer 和微基准。详见 [检测运行时 README](../dp/detect/engine_docs/README.md)。
+- **双架构验证**：x86 检测专项 6 项 cmocka 通过，RTC 与三级 pipeline 的 PCAP 命中 JSONL 一致；aarch64 交叉编译后用 QEMU 跑通同一组 6 项 cmocka（DPDK 24.11.3、Vectorscan 5.4.9）。QEMU 结果不替代鲲鹏原生全量门禁。
+- **T41 兼容性修复**：旧版 libhs 5.2.1 按 C 字符串检查字面量长度，规则文本中的字节片段未以 NUL 结尾时会读入未初始化数据。MPM 分组编译统一补终止符并保留显式长度；补充 cmocka 回归，鲲鹏原生门禁待复跑。
+- **未完成事项**：生产缓冲区装配、增量流扫描和规则库热切换待接口评审；规则头、flow/flowbits/threshold 和告警尚未实现；画像、PCAP 触发和 T13 检出/误报/Suricata 对照留给第 3 部分。
+- **接口变更申请**：[T42 检测缓冲区快照与生命周期](interface-change/T42-检测缓冲区快照.md)，未修改冻结的 `dp/include/` 或 `schema/`。
+- **下一步**：本分片 PR 合入后，开始 **T42 第 2 部分**（`feature/T42-part2`），见 [AI 开发提示词](AI开发提示词.md#t42-检测运行时)「T42 检测运行时」→「续接提示词（第 2 个会话）」。
+
+### 2026-12-04｜T41 第 2 部分流模式、cgo 编译接口与一致性交接
+
+- **任务**：T41 第 2 部分（`feature/T41-part2`，基于 `origin/main` 的 `fde5fd5`，第 1 部分 #49 已合入）。
+- **完成内容**：
+  - 流模式 `dp/detect/mpm_stream.c`：管理面为每个流模式缓冲区预开 `hs_stream_t` 并预分配缓存行对齐的会话句柄池（上限 1,048,576），热路径 O(1) `mpm_stream_acquire()` / `mpm_stream_scan()`（`hs_scan_stream`）/ `mpm_stream_release()`（`hs_reset_stream` 上报流尾命中并复用），零分配、无锁；会话/流状态耗尽、深度截断、扫描错误均计数降级。`mpm_stream_flow.h` 将流句柄挂在 `dp_flow.cl3.detect_state`（T11 约定 detect 独占）。
+  - 规则文本编译 `mpm_rules.c`：`mpm_rules_compile_text()` 基于 T40 `rule_file_feed()` 流式解析、提取 fast pattern、按缓冲区分组编译并输出统计。
+  - 控制面 `ctl/rulecomp`：cgo 直接编译同一份 `dp/detect` C 源，提供 `Compile` / `Inspect` / `Verify` / `Scan` / `Backend`，产物带架构、后端、版本与 CRC32 校验，Go 单测覆盖率 90.8%。
+  - x86/ARM 一致性 `mpm_consistency.c` + `mpm_rulegen.h`：1,200 条确定性规则、64 会话、7 个缓冲区；块扫描与随机分段流扫描逐条一致，两侧摘要均为 `0xe2b5c9fcd4726f54`（2,545 条命中），已纳入 `meson test`。
+  - 3 万条规则报告 `mpm_report.c`：x86 编译 622 ms / 峰值 RSS 47.6 MiB，鲲鹏 972 ms / 47.6 MiB，库 5.09 MiB，每会话流状态 88 B；`tools/ci_local.sh` 新增门禁（≤ 30 s、≤ 1024 MiB）。`fuzz-mpm` 新增规则文本 + 双会话流扫描路径。新增 cmocka 4 组（共 10 组）。
+- **验证**：x86_64 `tools/ci_local.sh`（`199fb85`，Hyperscan 5.4.0，日志 `build/logs/ci-local-20261204-064437.log`）通过 35 / 跳过 5 / 失败 0；鲲鹏 ARM64 原生 `tools/ci_local.sh`（`ecd0352`，之后仅调整门禁脚本跳过判定；Vectorscan 5.4.11，日志 `/home/probe-t41-part2/build/logs/ci-local-20261204-142535.log`）通过 34 / 跳过 3 / 失败 0；x86 开发机 DPDK 曾为 AVX-512 构建导致 SIGILL，已按 `-Dplatform=generic` 重建后复跑。
+- **未完成事项**：`mpm_engine.h` 扩展提升至 `dp/include/mpm.h` 待接口评审；RCU 装配、规则下发通道与真实规则集（含 pcre）复测随 T42 进行。
+- **接口变更申请**：更新 [T41 MPM 接口扩展](interface-change/T41-MPM接口扩展.md)（流模式、会话挂接、规则文本编译、`ctl/rulecomp`）；未修改冻结的 `dp/include/` 与 `schema/`。
+- **下一步**：本 PR 合入后开始 **T42 检测运行时**，见 [AI 开发提示词](AI开发提示词.md#t42-检测运行时)「T42 检测运行时」→「提示词（第 1 个会话）」。
 
 ### 2026-12-04｜T41 第 1 部分 MPM 封装与编译交接
 
@@ -297,7 +365,6 @@
 - **接口变更申请**：[T31-解析器扩展回调](interface-change/T31-解析器扩展回调.md)（probe/session_init/gap/session_free/buffers/session_size、注册表与事件出口）；模块内以 `http_parser_ops` 过渡，未修改 `dp/include/`、`schema/`。
 - **下一步**：**T31 第 2 部分**（`feature/T31-part2`），提示词位于 `docs/AI开发提示词.md`「T31 HTTP/1.x」→「续接提示词（第 2 个会话）」。
 
->>>>>>> origin/main
 ### 2026-11-28｜T30 第 1 部分交接
 
 - **任务/分片**：T30 第 1 部分（`feature/T30-part1`，基于 `origin/main` `e722f36`）。

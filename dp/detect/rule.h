@@ -95,6 +95,7 @@ enum rule_keyword {
     RULE_KW_METADATA,
     RULE_KW_BUFFER,
     RULE_KW_LEGACY_BUFFER,
+    RULE_KW_FLAGS,
 };
 
 enum rule_flow_flag {

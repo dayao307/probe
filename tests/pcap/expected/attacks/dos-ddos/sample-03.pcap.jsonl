@@ -1,1 +1,4 @@
-{"dst_ip":"198.51.100.22","dst_port":0,"packets":1,"protocol":"ICMP","src_ip":"192.0.2.12","src_port":0}
+{"dst_ip":"198.51.100.22","dst_port":0,"packets":3,"protocol":"ICMP","src_ip":"192.0.2.10","src_port":0}
+{"dst_ip":"198.51.100.22","dst_port":0,"packets":3,"protocol":"ICMP","src_ip":"192.0.2.11","src_port":0}
+{"dst_ip":"198.51.100.22","dst_port":0,"packets":3,"protocol":"ICMP","src_ip":"192.0.2.12","src_port":0}
+{"dst_ip":"198.51.100.22","dst_port":0,"packets":3,"protocol":"ICMP","src_ip":"192.0.2.13","src_port":0}

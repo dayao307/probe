@@ -48,6 +48,7 @@ detect 等前序阶段 ──pkt_meta/flow──▶ dp_pcap_stage（Worker，热
    报文沿用触发原因持续写入。T24 对 `detect_store` 报文也置该位，本阶段读过滤决策将其归为 `rule`。已写入的报文（如前 N 包）不进缓存，回放不会重复。详见接口变更申请。
 6. **原因优先级**：告警 > IOC > 指定会话（PIN 位 / `DP_FLOW_F_PCAP` / IP·端口规则）> 过滤 `detect_store`
    > 前 N 包。`DP_PCAP_FLOW_SUPPRESS` 优先于一切，直接跳过。
+   启用告警抓包时，检测阶段标记的新告警包重启 `post_packets` 窗口，不重置会话字节上限。
 7. **策略快照**：`dp_pcap_policy` 为不可变快照，`dp_pcap_policy_store` 以 acquire/release 原子指针发布；
    Worker 每批报文读一次快照，可选挂 `dp_rcu` 读者槽，由控制面在宽限期后回收旧快照。规则匹配结果按
    策略版本缓存在会话条目中，避免每包线性匹配规则。

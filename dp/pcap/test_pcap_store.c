@@ -12,6 +12,7 @@
 #include <pcap/pcap.h>
 
 #include "filter.h"
+#include "pcap_trigger.h"
 #include "test_pcap_support.h"
 
 static struct rte_mempool *pool;
@@ -399,6 +400,22 @@ static void test_worker_session_caps(void **state)
     /* 触发包 + 其后 1 包；第 3 包超出 post_packets。 */
     assert_int_equal(n, 2);
     assert_int_equal(worker.stats.session_cap_drop, 4);
+    free_reqs(reqs, n);
+    for (uint32_t i = 4U; i <= 6U; i++) {
+        m = pcap_test_packet(pool, &flows[7], 64U, 20U + i, i);
+        if (i == 4U) {
+            ((struct pkt_meta *)rte_mbuf_to_priv(m))->flags |= DP_PCAP_PKT_ALERT;
+        }
+        dp_pcap_worker_process(&worker, &m, 1U);
+        rte_pktmbuf_free(m);
+    }
+    n = drain(ring, reqs, RTE_DIM(reqs));
+    assert_int_equal(n, 2);
+    for (unsigned int i = 0U; i < n; i++) {
+        assert_int_equal(tag_of(reqs[i].mbuf), i + 4U);
+        assert_int_equal(reqs[i].reason, DP_PCAP_REASON_ALERT);
+    }
+    assert_int_equal(worker.stats.session_cap_drop, 5);
     free_reqs(reqs, n);
     dp_pcap_worker_destroy(&worker);
     rte_ring_free(ring);

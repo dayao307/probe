@@ -12,6 +12,7 @@
 
 #include "mpm_engine.h"
 #include "mpm_internal.h"
+#include "mpm_stream_flow.h"
 
 struct match_collector {
     uint32_t ids[64];
@@ -503,6 +504,323 @@ static void test_argument_and_error_paths(void **state)
     }
 }
 
+static enum mpm_status build_stream_db(struct mpm_group_db **db)
+{
+    static const uint8_t lit[] = "attack";
+    static const uint8_t tail[] = "tail$";
+    static const uint8_t uri[] = "/admin";
+    struct mpm_pattern_spec specs[3] = {
+        {.bytes = lit,
+         .length = 6U,
+         .id = 501U,
+         .buffer_id = RULE_BUFFER_PAYLOAD,
+         .flags = MPM_PAT_F_SOM_LEFTMOST},
+        {.bytes = tail,
+         .length = 5U,
+         .id = 502U,
+         .buffer_id = RULE_BUFFER_PAYLOAD,
+         .flags = MPM_PAT_F_REGEX},
+        {.bytes = uri, .length = 6U, .id = 503U, .buffer_id = RULE_BUFFER_HTTP_URI, .flags = 0U},
+    };
+    uint8_t modes[MPM_GROUP_MAX_BUFFERS];
+
+    memset(modes, MPM_MODE_BLOCK, sizeof(modes));
+    modes[RULE_BUFFER_PAYLOAD] = MPM_MODE_STREAM;
+    return mpm_group_compile_ex(specs, 3U, modes, sizeof(modes), MPM_MODE_BLOCK, db, NULL);
+}
+
+static void test_stream_cross_chunk_and_eod(void **state)
+{
+    struct mpm_backend_info info;
+    struct mpm_group_db *db = NULL;
+    struct mpm_scratch_pool *sp = NULL;
+    struct mpm_stream_pool *pool = NULL;
+    struct mpm_stream_pool_config cfg = {4U, 0U, 0U};
+    struct mpm_session_stream *ss;
+    struct mpm_worker_scratch *ws;
+    struct mpm_stream_stats st;
+    struct match_collector col;
+    uint32_t n = 0U;
+
+    (void)state;
+    mpm_backend_get_info(&info);
+    if (!info.available) {
+        skip();
+    }
+    assert_int_equal(build_stream_db(&db), MPM_OK);
+    assert_int_equal(mpm_group_buffer_mode(db, RULE_BUFFER_PAYLOAD), MPM_MODE_STREAM);
+    assert_int_equal(mpm_scratch_pool_create(db, 1U, &sp), MPM_OK);
+    ws = mpm_scratch_pool_get(sp, 0U);
+    assert_int_equal(mpm_stream_pool_create(db, &cfg, &pool), MPM_OK);
+    assert_ptr_equal(mpm_stream_pool_db(pool), db);
+    ss = mpm_stream_acquire(pool);
+    assert_non_null(ss);
+    assert_ptr_equal(mpm_session_stream_pool(ss), pool);
+
+    /* "attack" 跨三个分段：仅在最后一段报命中，偏移相对流起点 */
+    memset(&col, 0, sizeof(col));
+    assert_int_equal(mpm_stream_scan(ss, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"xxat", 4U,
+                                     collect_cb, &col, &n),
+                     MPM_OK);
+    assert_int_equal(n, 0U);
+    assert_int_equal(mpm_stream_scan(ss, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"ta", 2U,
+                                     collect_cb, &col, &n),
+                     MPM_OK);
+    assert_int_equal(n, 0U);
+    assert_int_equal(mpm_stream_scan(ss, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"ck..tail", 8U,
+                                     collect_cb, &col, &n),
+                     MPM_OK);
+    assert_int_equal(n, 1U);
+    assert_int_equal(col.ids[0], 501U);
+    assert_int_equal(col.froms[0], 2U);
+    assert_int_equal(col.tos[0], 8U);
+    assert_int_equal(mpm_session_stream_bytes(ss, RULE_BUFFER_PAYLOAD), 14U);
+    assert_int_equal(mpm_session_stream_bytes(ss, RULE_BUFFER_HTTP_URI), 0U);
+
+    /* 块模式缓冲区不能走流扫描；无规则缓冲区直接跳过 */
+    assert_int_equal(mpm_stream_scan(ss, ws, RULE_BUFFER_HTTP_URI, (const uint8_t *)"/admin", 6U,
+                                     NULL, NULL, &n),
+                     MPM_ERR_ARGUMENT);
+    assert_int_equal(
+        mpm_stream_scan(ss, ws, RULE_BUFFER_DNS_QUERY, (const uint8_t *)"x", 1U, NULL, NULL, &n),
+        MPM_OK);
+
+    /* "tail$" 只在流结束（EOD）时成立，由 release 上报 */
+    memset(&col, 0, sizeof(col));
+    assert_int_equal(mpm_stream_release(ss, ws, collect_cb, &col, &n), MPM_OK);
+    assert_int_equal(n, 1U);
+    assert_int_equal(col.ids[0], 502U);
+    assert_int_equal(col.tos[0], 14U);
+
+    mpm_stream_pool_get_stats(pool, &st);
+    assert_int_equal(st.sessions_in_use, 0U);
+    assert_int_equal(st.stream_buffers, 1U);
+    assert_int_equal(st.flush_matches, 1U);
+    assert_int_equal(st.matches, 1U);
+    assert_true(st.stream_state_bytes > 0U);
+    assert_true(st.total_bytes > st.stream_state_bytes);
+
+    mpm_stream_pool_destroy(pool);
+    mpm_scratch_pool_destroy(sp);
+    mpm_group_destroy(db);
+}
+
+static void test_stream_session_isolation_and_limits(void **state)
+{
+    struct mpm_backend_info info;
+    struct mpm_group_db *db = NULL;
+    struct mpm_scratch_pool *sp = NULL;
+    struct mpm_stream_pool *pool = NULL;
+    struct mpm_stream_pool_config cfg = {2U, 0U, 0U};
+    struct mpm_session_stream *a;
+    struct mpm_session_stream *b;
+    struct mpm_worker_scratch *ws;
+    struct mpm_stream_stats st;
+    struct detect_buf buf;
+    uint32_t n = 0U;
+
+    (void)state;
+    mpm_backend_get_info(&info);
+    if (!info.available) {
+        skip();
+    }
+    assert_int_equal(build_stream_db(&db), MPM_OK);
+    assert_int_equal(mpm_scratch_pool_create(db, 1U, &sp), MPM_OK);
+    ws = mpm_scratch_pool_get(sp, 0U);
+    assert_int_equal(mpm_stream_pool_create(db, &cfg, &pool), MPM_OK);
+
+    a = mpm_stream_acquire(pool);
+    b = mpm_stream_acquire(pool);
+    assert_non_null(a);
+    assert_non_null(b);
+    assert_ptr_not_equal(a, b);
+    assert_null(mpm_stream_acquire(pool));
+
+    /* 两会话交错送入 "att" / "ack"：状态互不串扰 */
+    assert_int_equal(
+        mpm_stream_scan(a, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"att", 3U, NULL, NULL, &n),
+        MPM_OK);
+    assert_true(detect_buf_init(&buf, RULE_BUFFER_PAYLOAD, (const uint8_t *)"ack", 3U, 0U));
+    assert_int_equal(mpm_stream_scan_buf(b, ws, &buf, NULL, NULL, &n), MPM_OK);
+    assert_int_equal(n, 0U);
+    assert_int_equal(mpm_stream_scan_buf(a, ws, &buf, NULL, NULL, &n), MPM_OK);
+    assert_int_equal(n, 1U);
+
+    /* 释放后复用：流状态已重置，前缀不残留 */
+    assert_int_equal(mpm_stream_release(a, ws, NULL, NULL, &n), MPM_OK);
+    assert_int_equal(mpm_stream_release(a, ws, NULL, NULL, &n), MPM_ERR_ARGUMENT);
+    assert_int_equal(
+        mpm_stream_scan(b, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"att", 3U, NULL, NULL, &n),
+        MPM_OK);
+    assert_int_equal(mpm_stream_release(b, NULL, NULL, NULL, &n), MPM_OK);
+    a = mpm_stream_acquire(pool);
+    assert_non_null(a);
+    assert_int_equal(
+        mpm_stream_scan(a, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"ack", 3U, NULL, NULL, &n),
+        MPM_OK);
+    assert_int_equal(n, 0U);
+    assert_int_equal(mpm_stream_scan(a, ws, RULE_BUFFER_PAYLOAD, NULL, 1U, NULL, NULL, &n),
+                     MPM_ERR_ARGUMENT);
+    assert_int_equal(mpm_stream_scan(a, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"x",
+                                     (size_t)MPM_GROUP_MAX_SCAN_BYTES + 1U, NULL, NULL, &n),
+                     MPM_ERR_LIMIT);
+    assert_int_equal(mpm_stream_release(a, ws, NULL, NULL, &n), MPM_OK);
+
+    mpm_stream_pool_get_stats(pool, &st);
+    assert_int_equal(st.acquire_fail, 1U);
+    assert_int_equal(st.acquire_ok, 3U);
+    mpm_stream_pool_destroy(pool);
+    pool = NULL;
+
+    /* 深度限制：仅扫描前 4 字节，"attack" 被截断不命中 */
+    cfg.max_stream_bytes = 4U;
+    cfg.streams_per_buffer = 1U;
+    assert_int_equal(mpm_stream_pool_create(db, &cfg, &pool), MPM_OK);
+    a = mpm_stream_acquire(pool);
+    b = mpm_stream_acquire(pool);
+    assert_int_equal(
+        mpm_stream_scan(a, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"atta", 4U, NULL, NULL, &n),
+        MPM_OK);
+    assert_int_equal(
+        mpm_stream_scan(a, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"ck", 2U, NULL, NULL, &n),
+        MPM_OK);
+    assert_int_equal(n, 0U);
+    /* 每缓冲区仅 1 个预开流：第二个会话取流失败 */
+    assert_int_equal(
+        mpm_stream_scan(b, ws, RULE_BUFFER_PAYLOAD, (const uint8_t *)"a", 1U, NULL, NULL, &n),
+        MPM_ERR_LIMIT);
+    mpm_stream_pool_get_stats(pool, &st);
+    assert_int_equal(st.depth_truncated, 1U);
+    assert_int_equal(st.stream_exhausted, 1U);
+    assert_int_equal(mpm_stream_release(a, ws, NULL, NULL, &n), MPM_OK);
+    assert_int_equal(mpm_stream_release(b, ws, NULL, NULL, &n), MPM_OK);
+    mpm_stream_pool_destroy(pool);
+
+    mpm_scratch_pool_destroy(sp);
+    mpm_group_destroy(db);
+}
+
+static void test_stream_flow_attach_and_errors(void **state)
+{
+    static const uint8_t lit[] = "abc";
+    struct mpm_pattern_spec spec = {
+        .bytes = lit, .length = 3U, .id = 1U, .buffer_id = 0U, .flags = 0U};
+    struct mpm_backend_info info;
+    struct mpm_group_db *db = NULL;
+    struct mpm_group_db *block_db = NULL;
+    struct mpm_stream_pool *pool = NULL;
+    struct mpm_stream_pool_config cfg = {1U, 0U, 0U};
+    struct mpm_session_stream *ss;
+    struct dp_flow flow;
+    uint32_t n = 7U;
+
+    (void)state;
+    assert_null(mpm_stream_acquire(NULL));
+    assert_null(mpm_flow_stream(NULL));
+    assert_int_equal(mpm_stream_pool_create(NULL, &cfg, &pool), MPM_ERR_ARGUMENT);
+    assert_int_equal(mpm_stream_release(NULL, NULL, NULL, NULL, &n), MPM_ERR_ARGUMENT);
+    assert_int_equal(n, 0U);
+    mpm_stream_pool_destroy(NULL);
+    mpm_backend_get_info(&info);
+    if (!info.available) {
+        skip();
+    }
+    assert_int_equal(mpm_group_compile(&spec, 1U, MPM_MODE_STREAM, &db, NULL), MPM_OK);
+    assert_int_equal(mpm_group_compile(&spec, 1U, MPM_MODE_BLOCK, &block_db, NULL), MPM_OK);
+    /* 无流模式缓冲区或容量为 0/超限均拒绝 */
+    assert_int_equal(mpm_stream_pool_create(block_db, &cfg, &pool), MPM_ERR_ARGUMENT);
+    cfg.session_capacity = 0U;
+    assert_int_equal(mpm_stream_pool_create(db, &cfg, &pool), MPM_ERR_ARGUMENT);
+    cfg.session_capacity = MPM_STREAM_MAX_SESSIONS + 1U;
+    assert_int_equal(mpm_stream_pool_create(db, &cfg, &pool), MPM_ERR_LIMIT);
+    cfg.session_capacity = 1U;
+    assert_int_equal(mpm_stream_pool_create(db, &cfg, &pool), MPM_OK);
+
+    /* 流状态挂在会话 detect_state 上：重复 attach 返回同一句柄，detach 归还并清空 */
+    memset(&flow, 0, sizeof(flow));
+    ss = mpm_flow_stream_attach(&flow, pool);
+    assert_non_null(ss);
+    assert_ptr_equal(mpm_flow_stream(&flow), ss);
+    assert_ptr_equal(mpm_flow_stream_attach(&flow, pool), ss);
+    assert_int_equal(mpm_flow_stream_detach(&flow, NULL, NULL, NULL, &n), MPM_OK);
+    assert_null(flow.cl3.detect_state);
+    assert_int_equal(mpm_flow_stream_detach(&flow, NULL, NULL, NULL, &n), MPM_OK);
+    assert_int_equal(mpm_flow_stream_detach(NULL, NULL, NULL, NULL, &n), MPM_ERR_ARGUMENT);
+    assert_null(mpm_flow_stream_attach(NULL, pool));
+    ss = mpm_flow_stream_attach(&flow, pool);
+    assert_non_null(ss);
+    /* 有回调但无 scratch 时拒绝释放 */
+    assert_int_equal(mpm_stream_release(ss, NULL, collect_cb, NULL, &n), MPM_ERR_ARGUMENT);
+    assert_int_equal(mpm_flow_stream_detach(&flow, NULL, NULL, NULL, &n), MPM_OK);
+
+    mpm_stream_pool_destroy(pool);
+    mpm_group_destroy(block_db);
+    mpm_group_destroy(db);
+}
+
+static void test_literal_compile_uses_explicit_length(void **state)
+{
+    struct mpm_backend_info info;
+    struct mpm_group_db *db = NULL;
+    uint8_t bytes[20U * 1024U];
+    const struct mpm_pattern_spec spec = {.bytes = bytes, .length = 3U, .id = 1U};
+
+    (void)state;
+    mpm_backend_get_info(&info);
+    if (!info.available) {
+        skip();
+    }
+    memset(bytes, 'a', sizeof(bytes) - 1U);
+    bytes[sizeof(bytes) - 1U] = '\0';
+    assert_int_equal(mpm_group_compile(&spec, 1U, MPM_MODE_BLOCK, &db, NULL), MPM_OK);
+    mpm_group_destroy(db);
+}
+
+static void test_rules_compile_text(void **state)
+{
+    static const char text[] =
+        "# comment line\n"
+        "alert http any any -> any any (msg:\"ok\"; http.uri; content:\"/login\"; sid:1;)\n"
+        "alert tcp any any -> any any (msg:\"ok2\"; content:\"evil\"; nocase; sid:2;)\n"
+        "alert tcp any any -> any any (msg:\"bad\"; content:\"x\" sid:3;)\n"
+        "alert tcp any any -> any any (msg:\"unsupported\"; content:\"abc\"; unknown_kw:1; "
+        "sid:4;)\n"
+        "alert tcp any any -> any any (msg:\"no fp\"; content:!\"benign\"; sid:5;)\n";
+    struct mpm_backend_info info;
+    struct mpm_rules_stats rs;
+    struct mpm_compile_error err;
+    struct mpm_group_db *db = NULL;
+
+    (void)state;
+    assert_int_equal(mpm_rules_compile_text(NULL, 1U, NULL, 0U, MPM_MODE_BLOCK, &db, &rs, &err),
+                     MPM_ERR_ARGUMENT);
+    assert_int_equal(mpm_rules_compile_text((const uint8_t *)text, sizeof(text) - 1U, NULL, 0U,
+                                            MPM_MODE_BLOCK, NULL, &rs, &err),
+                     MPM_ERR_ARGUMENT);
+    assert_int_equal(mpm_rules_compile_text((const uint8_t *)"# only\n", 7U, NULL, 0U,
+                                            MPM_MODE_BLOCK, &db, &rs, &err),
+                     MPM_ERR_ARGUMENT);
+    assert_null(db);
+    mpm_backend_get_info(&info);
+    if (!info.available) {
+        skip();
+    }
+    assert_int_equal(mpm_rules_compile_text((const uint8_t *)text, sizeof(text) - 1U, NULL, 0U,
+                                            MPM_MODE_BLOCK, &db, &rs, &err),
+                     MPM_OK);
+    assert_int_equal(rs.records, 5U);
+    assert_int_equal(rs.parsed, 4U);
+    assert_int_equal(rs.rejected, 1U);
+    assert_int_equal(rs.unsupported, 1U);
+    assert_int_equal(rs.no_fast_pattern, 1U);
+    assert_int_equal(rs.patterns, 2U);
+    assert_int_equal(rs.input_bytes, sizeof(text) - 1U);
+    assert_int_equal(mpm_group_total_patterns(db), 2U);
+    assert_true(mpm_group_has_buffer(db, RULE_BUFFER_HTTP_URI));
+    assert_true(mpm_group_has_buffer(db, RULE_BUFFER_PAYLOAD));
+    mpm_group_destroy(db);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -512,6 +830,11 @@ int main(void)
         cmocka_unit_test(test_serialize_roundtrip_and_tamper),
         cmocka_unit_test(test_per_worker_scratch_concurrent_and_grow),
         cmocka_unit_test(test_argument_and_error_paths),
+        cmocka_unit_test(test_stream_cross_chunk_and_eod),
+        cmocka_unit_test(test_stream_session_isolation_and_limits),
+        cmocka_unit_test(test_stream_flow_attach_and_errors),
+        cmocka_unit_test(test_literal_compile_uses_explicit_length),
+        cmocka_unit_test(test_rules_compile_text),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
