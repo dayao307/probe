@@ -38,6 +38,7 @@ struct ioc_table {
     uint32_t used4;
     uint32_t used6;
     uint64_t rejected;
+    uint64_t memory_bytes;
 } __rte_cache_aligned;
 
 static uint64_t next_table_name;
@@ -63,6 +64,7 @@ struct ioc_table *ioc_create(const struct ioc_limits *limits, int socket_id)
         return NULL;
     }
     table->limits = *limits;
+    table->memory_bytes = sizeof(*table);
     const uint64_t serial = __atomic_fetch_add(&next_table_name, 1U, __ATOMIC_RELAXED);
     char name[24];
     if (limits->ipv4_rules != 0U) {
@@ -75,6 +77,9 @@ struct ioc_table *ioc_create(const struct ioc_limits *limits, int socket_id)
         if (table->ipv4 == NULL) {
             goto fail;
         }
+        table->memory_bytes += (uint64_t)(1U << 24) * 4ULL +
+                               (uint64_t)limits->ipv4_tbl8 * 256ULL * 4ULL +
+                               (uint64_t)limits->ipv4_rules * 8ULL;
     }
     if (limits->ipv6_rules != 0U) {
         struct rte_lpm6_config cfg = {
@@ -89,17 +94,22 @@ struct ioc_table *ioc_create(const struct ioc_limits *limits, int socket_id)
         if (table->ipv6 == NULL || table->ipv6_ids == NULL) {
             goto fail;
         }
+        table->memory_bytes += (uint64_t)(1U << 24) * 4ULL +
+                               (uint64_t)limits->ipv6_tbl8 * 256ULL * 4ULL +
+                               (uint64_t)(limits->ipv6_rules + 1U) * sizeof(*table->ipv6_ids);
     }
     if (limits->text_rules != 0U) {
         const uint32_t count = rte_align32pow2(2U * limits->text_rules);
         table->slot_mask = count - 1U;
-        table->slots = rte_zmalloc_socket("ioc_slots", sizeof(*table->slots) * count,
+        table->slots = rte_zmalloc_socket("ioc_slots", sizeof(*table->slots) * (size_t)count,
                                           RTE_CACHE_LINE_SIZE, socket_id);
         table->arena =
             rte_malloc_socket("ioc_keys", limits->text_bytes, RTE_CACHE_LINE_SIZE, socket_id);
         if (table->slots == NULL || table->arena == NULL) {
             goto fail;
         }
+        table->memory_bytes +=
+            (uint64_t)count * sizeof(*table->slots) + (uint64_t)limits->text_bytes;
     }
     return table;
 
@@ -132,6 +142,23 @@ bool ioc_is_sealed(const struct ioc_table *table) { return table != NULL && tabl
 uint64_t ioc_rejected_capacity(const struct ioc_table *table)
 {
     return table == NULL ? 0U : table->rejected;
+}
+
+void ioc_table_get_stats(const struct ioc_table *table, struct ioc_table_stats *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (table == NULL) {
+        return;
+    }
+    out->ipv4_rules = table->used4;
+    out->ipv6_rules = table->used6;
+    out->text_rules = table->used_text;
+    out->text_bytes = table->used_bytes;
+    out->rejected = table->rejected;
+    out->memory_bytes = table->memory_bytes;
 }
 
 static bool valid_ip(const struct ioc_key *key, uint8_t depth)

@@ -6,7 +6,17 @@
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    if (size < 2U || size > IOC_URL_MAX + 2U) {
+    if (size < 2U) {
+        return 0;
+    }
+    /* 分支 0：模糊 PIOC v1 二进制快照解析与校验；其余分支：模糊外部文本键规范化与散列。 */
+    if ((data[0] & 0x80U) != 0U) {
+        struct ioc_limits limits;
+        uint32_t count = 0U;
+        (void)ioc_load_validate(data + 1U, size - 1U, &limits, &count);
+        return 0;
+    }
+    if (size > IOC_URL_MAX + 2U) {
         return 0;
     }
     struct ioc_key key = {

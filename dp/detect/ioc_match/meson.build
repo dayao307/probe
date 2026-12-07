@@ -1,13 +1,23 @@
-ioc_sources = files('ioc_key.c', 'ioc_table.c', 'ioc_stage.c')
+ioc_sources = files('ioc_key.c', 'ioc_table.c', 'ioc_stage.c', 'ioc_load.c', 'ioc_rcu.c')
 ioc_lib = static_library('probe-dp-ioc', ioc_sources,
   include_directories: [dp_include_dirs, http_includes],
   dependencies: dpdk_dep, c_args: ['-D_DEFAULT_SOURCE'], install: false)
 
 if not cross_configure_only
-  ioc_dep = declare_dependency(link_with: ioc_lib, dependencies: http_dep)
+  ioc_dep = declare_dependency(
+    link_with: [ioc_lib, dp_interfaces_lib],
+    dependencies: http_dep)
+  ioc_threads_dep = dependency('threads')
   ioc_unit = executable('test-ioc', 'ioc_test.c',
-    dependencies: [ioc_dep, cmocka_dep], c_args: ['-D_GNU_SOURCE'])
+    dependencies: [ioc_dep, cmocka_dep, ioc_threads_dep], c_args: ['-D_GNU_SOURCE'])
   test('ioc-unit', ioc_unit, timeout: 120)
+
+  ioc_report = executable('ioc-report', 'ioc_report.c',
+    include_directories: dp_include_dirs,
+    dependencies: [ioc_dep], c_args: ['-D_GNU_SOURCE'])
+  test('ioc-report-smoke', ioc_report,
+    args: ['--count', '10000', '--eal-mem-mb', '256', '--max-seconds', '60'],
+    timeout: 120)
 
   ioc_replay = executable('probe-ioc-pcap', 'ioc_pcap.c',
     include_directories: dp_include_dirs, dependencies: [ioc_dep, decode_dep, pcap_dep],
@@ -24,7 +34,7 @@ if not cross_configure_only
 
   if get_option('fuzzing')
     ioc_fuzz_flags = ['-fsanitize=fuzzer,address,undefined', '-fno-sanitize-recover=all']
-    executable('fuzz-ioc', ['ioc_fuzz.c', 'ioc_key.c', '../../proto/http/http_uri.c'],
+    executable('fuzz-ioc', ['ioc_fuzz.c', 'ioc_key.c', 'ioc_load.c', 'ioc_table.c', '../../proto/http/http_uri.c'],
       include_directories: [dp_include_dirs, http_includes], dependencies: dpdk_dep,
       c_args: ioc_fuzz_flags + ['-D_DEFAULT_SOURCE', '-fno-pie'],
       link_args: ioc_fuzz_flags + ['-no-pie'])

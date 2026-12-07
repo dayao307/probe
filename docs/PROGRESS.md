@@ -36,7 +36,7 @@
 | 25 | T40 | 已合入 | 第 1 部分：#45；第 2 部分：#46 | 2/2 | 规则文件校验、诊断与分级，rule-convert，ET Open 支持率 23.05%；x86 与鲲鹏原生均 0 FAIL |
 | 26 | T41 | 已完成 | 第 1 部分：#49；第 2 部分：本 PR | 2/2 | mpm 统一接口、分组编译、序列化、每 Worker scratch；流模式（会话流状态池）、`ctl/rulecomp` cgo、x86/ARM 一致性摘要一致、3 万条规则编译 < 1 s / < 50 MiB |
 | 27 | T42 | 待验收 | 第 1 部分：#51；第 2 部分：#52；第 3 部分：本 PR | 3/3 | 规则采样画像、告警触发 PCAP；T13 合成样本检出 42/42（100%）、误报 0/161，满足指标；待鲲鹏原生门禁与合入 |
-| 28 | T43 | 进行中 | 第 1 部分：本 PR | 1/2 | 数据面 IOC 匹配表、检测阶段与回归；导入、RCU 和千万条报告待第 2 部分 |
+| 28 | T43 | 已完成 | 第 1 部分：#47；第 2 部分：本 PR | 2/2 | 控制面 STIX 2.x/CSV/JSON 导入、PIOC v1 整表构建与 RCU 原子替换、千万条报告（4.31 s / 1133.52 MiB / 115 ns swap）；x86 与鲲鹏原生均 0 FAIL |
 | 29 | T44 | 未开始 | — | 0 | |
 | 30 | T50 | 未开始 | — | 0 | |
 | 31 | T51 | 未开始 | — | 0 | |
@@ -62,6 +62,22 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-07｜T43 第 2 部分控制面导入、RCU 替换与千万条报告交接
+
+- **任务/分片**：T43 第 2 部分（`feature/T43-part2`，基于 `origin/main` 的 `b0b05aa`，含第 1 部分 #47）。
+- **完成内容**：
+  - `ctl/ioc`（Go）实现 STIX 2.x（Bundle/Indicator/SCO/Identity）、CSV（含 BOM 处理与列名别名）、JSON/JSONL 导入与自动识别，完成 11 类 IOC 统一规范化校验、去重与元数据合并（来源、置信度、威胁类型、家族、标签、有效期），导出 **PIOC v1** 二进制快照（含 payload CRC32）与元数据 JSONL 侧车文件，并提供 CLI `probe-ioc-import`。
+  - `dp/detect/ioc_match`（C11）新增 PIOC v1 校验与整表加载（`ioc_load.c`）、基于 `dp_rcu_domain` 的 8 槽退休队列 RCU 原子替换管理（`ioc_rcu.c`），`ioc_stage.c` 支持 RCU 读侧按 burst 进入/退出静默期（零分配/零锁）并兼容静态表。
+  - 新增 `ioc-report`（默认 1000 万条规模与内存报告，含 1 万条 `ioc-report-smoke` 接入 Meson）及端到端脚本 `test_ioc_e2e.py`（Go STIX/CSV/JSON -> PIOC -> C 加载）；扩展 `fuzz-ioc` 覆盖 PIOC 解析边界。
+- **1000 万条规模报告（x86_64 实测）**：`ioc-report --count 10000000 --eal-mem-mb 2048` 载入 10,000,000 条（IPv4 50,000 + IPv6 50,000 + 文本 9,900,000，rejected=0），整表构建 **4.313 s**（2,318,320 entries/s），RCU 发布 **115 ns**，查询 **56.99 ns/op**，表结构内存 **1133.52 MiB**（文本键区 243.72 MiB），Peak RSS **790.38 MiB**。
+- **双架构验证**：
+  - x86_64 原生 `tools/ci_local.sh`：通过 35 / 跳过 5 / 失败 0（`EXIT_CODE=0`，`build/logs/ci-local-20261207-095640.log`）。
+  - 鲲鹏 79（`192.168.1.79`，aarch64）原生 `tools/ci_local.sh`：通过 34 / 跳过 3 / 失败 0（`EXIT_CODE=0`，`/home/probe-t43p2/build/logs/ci-local-20261207-180500.log`）。
+  - 专项验证：`ctl/ioc` Go 单测覆盖率 80.8%、`golangci-lint` 0 告警；`test_ioc_e2e.py` 通过；ASan/UBSan 下 `fuzz-ioc` 50,000 次 0 崩溃。
+- **未完成事项**：TAXII 自动同步服务暂未实现；生产主链阶段注册、协议/文件输入适配及告警元数据在线补全待[接口评审](interface-change/T43-IOC数据面接线.md)。
+- **接口变更申请**：无新增公共接口变更（沿用第 1 部分 [T43 IOC 数据面接线](interface-change/T43-IOC数据面接线.md)，未修改冻结的 `dp/include/` 和 `schema/`）。
+- **下一步**：**T44 文件还原与检测**（`feature/T44-part1`），见 [AI 开发提示词「T44 文件还原与检测」](AI开发提示词.md#t44-文件还原与检测)。
 
 ### 2026-12-04｜T43 第 1 部分 IOC 匹配交接
 
