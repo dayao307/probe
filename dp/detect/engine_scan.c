@@ -1,6 +1,7 @@
 /* author : devin_ai */
 
 #include "engine_internal.h"
+#include "flow.h"
 #include "pkt_meta.h"
 
 #include <rte_malloc.h>
@@ -21,13 +22,29 @@ struct engine_worker {
     struct mpm_scratch_pool *pool;
     struct mpm_worker_scratch *mpm;
     struct engine_regex_scratch *regex;
+    struct engine_state state;
     uint32_t candidates, ready, literal_work, regex_work, term_work;
     bool hugepages, candidate_limit, work_limit;
     struct engine_stats stats;
     struct engine_frame frames[RULE_MAX_OPTIONS];
     struct engine_hit hits[RULE_MAX_OPTIONS];
     uint32_t ids[ENGINE_MAX_CANDIDATES];
+    uint32_t sort_ids[ENGINE_MAX_CANDIDATES];
 } __rte_cache_aligned;
+
+static void *state_alloc(const char *name, size_t size, int socket_id, bool hugepages)
+{
+    return hugepages ? rte_zmalloc_socket(name, size, RTE_CACHE_LINE_SIZE, socket_id)
+                     : calloc(1, size);
+}
+
+static void state_free(void *ptr, bool hugepages)
+{
+    if (hugepages)
+        rte_free(ptr);
+    else
+        free(ptr);
+}
 
 struct engine_worker *engine_worker_create(const struct engine_db *db, int socket_id,
                                            bool hugepages)
@@ -42,6 +59,24 @@ struct engine_worker *engine_worker_create(const struct engine_db *db, int socke
     memset(w, 0, sizeof(*w));
     w->hugepages = hugepages;
     w->db = db;
+    if (db->name_count != 0) {
+        w->state.flow_bits =
+            state_alloc("detect-flowbits", ENGINE_FLOW_SLOTS * sizeof(*w->state.flow_bits),
+                        socket_id, hugepages);
+        if (w->state.flow_bits == NULL)
+            goto fail;
+        for (uint32_t i = 0; i < ENGINE_FLOW_SLOTS; i++) {
+            w->state.flow_bits[i].next = w->state.free_bits;
+            w->state.free_bits = &w->state.flow_bits[i];
+        }
+    }
+    if (db->has_threshold) {
+        w->state.threshold =
+            state_alloc("detect-threshold", ENGINE_THRESHOLD_BUCKETS * sizeof(*w->state.threshold),
+                        socket_id, hugepages);
+        if (w->state.threshold == NULL)
+            goto fail;
+    }
     if (db->mpm != NULL) {
         if (mpm_scratch_pool_create(db->mpm, 1, &w->pool) != MPM_OK)
             goto fail;
@@ -64,11 +99,16 @@ void engine_worker_destroy(struct engine_worker *w)
     if (w != NULL) {
         mpm_scratch_pool_destroy(w->pool);
         mpm_pcre_scratch_destroy(w->regex);
-        if (w->hugepages)
-            rte_free(w);
-        else
-            free(w);
+        state_free(w->state.flow_bits, w->hugepages);
+        state_free(w->state.threshold, w->hugepages);
+        state_free(w, w->hugepages);
     }
+}
+
+void engine_flow_release(struct engine_worker *w, struct dp_flow *flow)
+{
+    if (w != NULL)
+        engine_bits_release(&w->state, flow);
 }
 
 const struct engine_stats *engine_worker_stats(const struct engine_worker *w)
@@ -189,7 +229,7 @@ static bool verify(struct engine_worker *w, const struct engine_program *p,
 }
 
 static void report(struct engine_worker *w, const struct engine_program *p,
-                   const struct pkt_meta *meta, engine_match_fn match, void *arg)
+                   const struct pkt_meta *meta, engine_alert_fn emit, void *arg)
 {
     uint8_t hit_count = 0;
     for (uint8_t i = 0; i < p->count; i++) {
@@ -198,21 +238,51 @@ static void report(struct engine_worker *w, const struct engine_program *p,
             w->hits[hit_count++] =
                 (struct engine_hit){w->frames[i].from, w->frames[i].to, t->buffer, t->option};
     }
-    match(arg, meta, p->rule, w->hits, hit_count);
+    struct dp_flow *flow = meta->flow;
+    if (flow != NULL && flow->cl3.alert_count != UINT32_MAX)
+        flow->cl3.alert_count++;
+    w->stats.alerts++;
+    const struct engine_alert alert = {
+        .meta = meta,
+        .hits = w->hits,
+        .session_id = flow == NULL ? 0 : flow->cl0.session_id,
+        .sid = p->rule->sid,
+        .rev = p->rule->rev,
+        .action = p->rule->action,
+        .msg = p->msg,
+        .classtype = p->classtype,
+        .rule_bytes = p->rule->bytes,
+        .hit_count = hit_count,
+    };
+    emit(arg, &alert);
+}
+
+static void sort_candidates(const struct engine_worker *w, const uint32_t *from, uint32_t *to,
+                            unsigned int shift)
+{
+    uint16_t positions[256] = {0};
+    for (uint32_t i = 0; i < w->candidates; i++)
+        positions[(from[i] >> shift) & 255U]++;
+    uint16_t next = 0;
+    for (size_t i = 0; i < RTE_DIM(positions); i++) {
+        uint16_t count = positions[i];
+        positions[i] = next;
+        next += count;
+    }
+    for (uint32_t i = 0; i < w->candidates; i++)
+        to[positions[(from[i] >> shift) & 255U]++] = from[i];
 }
 
 void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint32_t count,
-                 const struct pkt_meta *meta, engine_match_fn match, void *arg)
+                 const struct pkt_meta *meta, const struct engine_context *context,
+                 engine_alert_fn emit, void *arg)
 {
-    if (w == NULL || match == NULL)
+    if (w == NULL || meta == NULL || emit == NULL)
         return;
     if (count > ENGINE_BUFFER_COUNT || (count != 0 && buffers == NULL)) {
         w->stats.invalid_buffers++;
         return;
     }
-    if (count == 0)
-        return;
-
     const struct detect_buf *views[ENGINE_BUFFER_COUNT] = {0};
     uint32_t seen = 0, ready = 0;
     for (uint32_t i = 0; i < count; i++) {
@@ -234,8 +304,6 @@ void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint
         ready |= bit;
         views[b->buffer_id] = b;
     }
-    if (ready == 0)
-        return;
     w->candidates = 0;
     w->ready = ready;
     w->literal_work = ENGINE_LITERAL_WORK;
@@ -263,10 +331,23 @@ void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint
             collect_candidate(&candidate, w);
         }
     }
+    if (w->db->name_count != 0 && w->candidates > 1) {
+        sort_candidates(w, w->ids, w->sort_ids, 0);
+        sort_candidates(w, w->sort_ids, w->ids, 8);
+    }
     for (uint32_t i = 0; i < w->candidates && !w->work_limit; i++) {
-        const struct engine_program *p = &w->db->programs[w->ids[i]];
-        if (verify(w, p, views))
-            report(w, p, meta, match, arg);
+        const uint32_t id = w->ids[i];
+        const struct engine_program *p = &w->db->programs[id];
+        if (!engine_header_flow(p, meta, context) || !engine_bits_test(p, meta->flow) ||
+            !verify(w, p, views))
+            continue;
+        if (!engine_bits_apply(&w->state, p, meta->flow)) {
+            w->stats.flowbit_limits++;
+            continue;
+        }
+        if (!p->noalert && p->rule->action != RULE_PASS &&
+            engine_threshold_allow(&w->state, p, id, meta, context, &w->stats))
+            report(w, p, meta, emit, arg);
     }
     w->stats.candidate_limits += w->candidate_limit;
     w->stats.work_limits += w->work_limit;
@@ -277,7 +358,7 @@ static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packet
 {
     const struct engine_stage_ctx *cfg = ctx == NULL ? NULL : ctx->user_data;
     if (count > DP_MAX_BURST || packets == NULL || next == NULL || cfg == NULL ||
-        cfg->worker == NULL || cfg->buffers == NULL || cfg->match == NULL)
+        cfg->worker == NULL || cfg->buffers == NULL || cfg->alert == NULL)
         return 0;
     for (uint16_t i = 0; i < count; i++) {
         next[i] = DP_NEXT_CONTINUE;
@@ -288,7 +369,10 @@ static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packet
         struct detect_buf buffers[ENGINE_BUFFER_COUNT];
         const uint32_t size =
             cfg->buffers(cfg->arg, packets[i], meta, buffers, ENGINE_BUFFER_COUNT);
-        engine_scan(cfg->worker, buffers, size, meta, cfg->match, cfg->arg);
+        struct engine_context context = {0};
+        if (cfg->context != NULL)
+            cfg->context(cfg->arg, packets[i], meta, &context);
+        engine_scan(cfg->worker, buffers, size, meta, &context, cfg->alert, cfg->arg);
     }
     return count;
 }

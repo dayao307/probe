@@ -66,14 +66,34 @@ static bool compile_literal(struct engine_term *t)
 static bool compile_program(struct engine_db *db, struct engine_program *p, const struct rule *r,
                             size_t *literal_bytes, struct engine_error *error)
 {
+    if (!engine_compile_conditions(db, p, r, error))
+        return false;
+    p->rule = r;
     uint8_t by_option[RULE_MAX_OPTIONS];
     uint8_t previous[ENGINE_BUFFER_COUNT];
+    uint8_t unmatched_buffer = ENGINE_NO_TERM;
     for (uint32_t i = 0; i < ENGINE_BUFFER_COUNT; i++)
         previous[i] = ENGINE_NO_TERM;
     for (uint8_t i = 0; i < r->option_count; i++) {
         by_option[i] = ENGINE_NO_TERM;
-        if (r->options[i].kind == RULE_KW_CONTENT || r->options[i].kind == RULE_KW_PCRE)
+        const struct rule_option *opt = &r->options[i];
+        if (opt->kind == RULE_KW_BUFFER) {
+            if (unmatched_buffer != ENGINE_NO_TERM)
+                break;
+            unmatched_buffer = i;
+        } else if (opt->kind == RULE_KW_CONTENT || opt->kind == RULE_KW_PCRE) {
             by_option[i] = p->count++;
+            const enum rule_buffer buffer =
+                opt->kind == RULE_KW_CONTENT ? opt->data.content.buffer : opt->data.pcre.buffer;
+            if (unmatched_buffer != ENGINE_NO_TERM &&
+                buffer == r->options[unmatched_buffer].data.buffer)
+                unmatched_buffer = ENGINE_NO_TERM;
+        }
+    }
+    if (unmatched_buffer != ENGINE_NO_TERM) {
+        error->option = unmatched_buffer;
+        error->reason = "sticky buffer requires a content or PCRE matcher";
+        return false;
     }
     if (p->count == 0)
         return true;
@@ -167,7 +187,6 @@ static bool compile_program(struct engine_db *db, struct engine_program *p, cons
             return false;
         }
     }
-    p->rule = r;
     return true;
 }
 
@@ -208,8 +227,6 @@ struct engine_db *engine_compile(const struct rule *const *rules, size_t count,
             continue;
         if (!compile_program(db, &db->programs[i], r, &literal_bytes, error))
             goto fail;
-        if (db->programs[i].count == 0)
-            continue;
         if (mpm_rule_fast_pattern(r, &specs[pattern_count])) {
             specs[pattern_count].id = i;
             specs[pattern_count].flags &= (uint16_t)~MPM_PAT_F_SOM_LEFTMOST;
@@ -249,6 +266,7 @@ void engine_db_destroy(struct engine_db *db)
                 mpm_pcre_destroy(p->terms[j].regex);
             }
         }
+        free(p->bit_ops);
         free(p->terms);
     }
     free(db->programs);
