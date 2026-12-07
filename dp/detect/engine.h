@@ -10,6 +10,7 @@
 #define ENGINE_BUFFER_COUNT ((uint32_t)RULE_BUFFER_FILE_DATA + 1U)
 #define ENGINE_MAX_RULES 65536U
 #define ENGINE_MAX_CANDIDATES 1024U
+#define ENGINE_PROFILE_PERIOD 1024U
 
 struct engine_db;
 struct engine_worker;
@@ -39,6 +40,12 @@ struct engine_stats {
     uint64_t flowbit_limits;
     uint64_t threshold_limits;
     uint64_t alerts;
+};
+
+/* 原始样本计数，不外推；按规则库索引读取 / Raw sample counts indexed by DB rule. */
+struct engine_rule_profile {
+    uint64_t checks, matches, cycles;
+    uint32_t sid, rev;
 };
 
 enum engine_context_flag {
@@ -80,6 +87,12 @@ struct engine_worker *engine_worker_create(const struct engine_db *db, int socke
                                            bool hugepages);
 void engine_worker_destroy(struct engine_worker *worker);
 const struct engine_stats *engine_worker_stats(const struct engine_worker *worker);
+
+/* 仅在所有者核暂停扫描时调用；禁用不清空计数 / While idle on the owner; disable preserves counts.
+ */
+bool engine_worker_set_profiling(struct engine_worker *worker, bool enabled, int socket_id);
+bool engine_worker_rule_profile(const struct engine_worker *worker, uint32_t rule_index,
+                                struct engine_rule_profile *out);
 
 /* 在拥有者 Worker 上关闭会话，且须在释放/复用会话前调用。
  * Close on the owning worker before freeing or reusing the flow.
