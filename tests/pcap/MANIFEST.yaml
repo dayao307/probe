@@ -2156,6 +2156,16 @@ samples:
   sha256: 98ca582c0c3a3ffa4da4342e66cde5f02cce4349198890c48ac55e423d88b424
   size_bytes: 416
   expected_points: snmp_version, snmp_pdu_type, snmp_oids
+- file: tests/pcap/protocols/ioc/t43-ioc.pcap
+  kind: protocol
+  category: ioc
+  name: T43 IP IOC
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T43-part1/dp/detect/ioc_match/ioc_fixture.py
+  license: 项目自有
+  sha256: 844508d0c8fe19ff5d9c2e48f9a014226f9d82c0529664c51acef600c5e50c09
+  size_bytes: 276
+  expected_points: src_ioc, dst_ioc
 - file: tests/pcap/protocols/behavior-controls/single-syn.pcap
   kind: protocol
   category: behavior-controls

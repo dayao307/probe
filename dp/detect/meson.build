@@ -125,6 +125,8 @@ if not cross_configure_only
   )
 endif
 
+subdir('ioc_match')
+
 if get_option('fuzzing')
   rule_fuzz_flags = ['-fsanitize=fuzzer,address,undefined', '-fno-sanitize-recover=all']
   executable('fuzz-rule', 'rule_fuzz.c', rule_sources,
