@@ -32,6 +32,8 @@ T41 MPM scratch、PCRE2 JIT 栈、flowbits 池和阈值表也在管理面预建�
   暂拒绝未解析的变量或其他应用协议头。
   `flow` 校验会话方向、连接/流快照和分片标志；未知状态不满足 established 或
   not_established；未标注为 stream 的单元视为 packet，stateless 不要求连接状态。
+- `flags` 支持 TCP 包的精确标志组合（例如 `S`、`FPU`、`0`），不支持掩码或修饰符。
+  检测阶段从解码后的 L4 头读取标志；分片、流单元或标志未知时不匹配。
 - flowbits 名称区分大小写，在检测库内映射成最多 256 位。先校验 `isset/isnotset`
   （支持 `&` 全部和 `|` 任一），整条规则通过才按选项顺序执行 `set/unset/toggle`。
   有 flowbits 的检测库按规则输入顺序校验候选；同包后续规则看得到之前规则的更新。
@@ -93,7 +95,7 @@ openEuler 安装 `pcre2-devel`。只调用 `mpm_*` 家族：T41 负责字面量�
 
 | 需求编号 | 当前覆盖 |
 | --- | --- |
-| DP-IDS-01 | 支持规则头子集、content、位置约束、nocase、PCRE2 JIT 子集、flow、flowbits、threshold |
+| DP-IDS-01 | 支持规则头子集、content、位置约束、nocase、PCRE2 JIT 子集、flow、flowbits、TCP flags（精确匹配）、threshold |
 | DP-IDS-03 | T41 MPM 预筛和 PCRE2 JIT；按规则采样画像；尚未测全量生产规则的性能 |
 | DP-IDS-04 | 分逻辑缓冲区调度，禁止不同缓冲区共享相对锚点；真实生产者装配待接口评审 |
 | DP-IDS-05 | 支持 Worker 内阈值抑制和规则头的地址排除；生产动作优先级、资产过滤、跨核聚合及 RCU 换代未接入 |

@@ -224,7 +224,7 @@ static uint16_t capture_stage(struct dp_stage_ctx *ctx, struct rte_mbuf **packet
 }
 
 static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker *worker,
-                const char *mode, struct dp_pcap_worker *pcap)
+                const char *mode, struct dp_pcap_worker *pcap, bool capture_time)
 {
     const struct dp_stage stages[] = {{.name = "detect-decode", .process = decode},
                                       {.name = "detect-fixture-flow", .process = mock_flow},
@@ -281,6 +281,15 @@ static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker 
         }
         if (status != 1 || hdr->caplen != hdr->len || hdr->caplen > UINT16_MAX)
             break;
+        uint64_t time_ns = UINT64_C(1700000000000000000) + i;
+        if (capture_time) {
+            if (hdr->ts.tv_sec < 0 || hdr->ts.tv_usec < 0 || hdr->ts.tv_usec >= 1000000 ||
+                (uint64_t)hdr->ts.tv_sec >
+                    (UINT64_MAX - UINT64_C(999999999)) / UINT64_C(1000000000))
+                break;
+            time_ns = (uint64_t)hdr->ts.tv_sec * UINT64_C(1000000000) +
+                      (uint64_t)hdr->ts.tv_usec * UINT64_C(1000);
+        }
         struct rte_mbuf *m = rte_pktmbuf_alloc(pool);
         void *dst = m == NULL ? NULL : rte_pktmbuf_append(m, (uint16_t)hdr->caplen);
         if (dst == NULL) {
@@ -294,12 +303,12 @@ static bool run(pcap_t *capture, struct rte_mempool *pool, struct engine_worker 
             break;
         }
         if (piped) {
-            dp_pipe_ingest(rx, &m, 1, 0, UINT64_C(1700000000000000000) + i);
+            dp_pipe_ingest(rx, &m, 1, 0, time_ns);
             if (dp_pipe_core_poll_once(mid) != 1 || dp_pipe_core_poll_once(last) != 1)
                 break;
         } else {
             pkt_meta_init(pkt_meta_from_mbuf(m));
-            pkt_meta_from_mbuf(m)->timestamp_tsc = UINT64_C(1700000000000000000) + i;
+            pkt_meta_from_mbuf(m)->timestamp_tsc = time_ns;
             struct dp_stage_run_result result;
             const enum dp_stage_status rc =
                 dp_stage_run_rtc(&ctx, stages, pcap == NULL ? 3 : 4, &m, 1, &result);
@@ -337,7 +346,7 @@ static bool run_store(pcap_t *capture, struct rte_mempool *pool, struct engine_w
         return false;
     struct dp_pcap_worker pcap;
     const bool ready = dp_pcap_worker_init(&pcap, "detect-store", &params, &store, ring);
-    const bool ok = ready && run(capture, pool, worker, mode, &pcap);
+    const bool ok = ready && run(capture, pool, worker, mode, &pcap, false);
     struct dp_pcap_req req;
     while (rte_ring_sc_dequeue_elem(ring, &req, sizeof(req)) == 0) {
         const struct pkt_meta *meta = pkt_meta_from_mbuf_const(req.mbuf);
@@ -356,8 +365,7 @@ int main(int argc, char **argv)
     if ((argc != 3 && argc != 4) ||
         (strcmp(argv[2], "rtc") != 0 && strcmp(argv[2], "pipeline") != 0 &&
          strcmp(argv[2], "bench") != 0) ||
-        (argc == 4 && strcmp(argv[3], "--store") != 0 && strcmp(argv[2], "rtc") != 0) ||
-        (argc == 4 && strcmp(argv[3], "--store") == 0 && strcmp(argv[2], "bench") == 0)) {
+        (argc == 4 && strcmp(argv[2], "bench") == 0)) {
         fprintf(stderr,
                 "Usage: engine-pcap capture.pcap rtc|pipeline|bench [--store|rules-file]\n");
         return 1;
@@ -384,7 +392,7 @@ int main(int argc, char **argv)
     const bool ok = pool != NULL && capture != NULL && pcap_datalink(capture) == DLT_EN10MB &&
                     worker != NULL &&
                     (store ? run_store(capture, pool, worker, argv[2])
-                           : run(capture, pool, worker, argv[2], NULL));
+                           : run(capture, pool, worker, argv[2], NULL, custom != NULL));
     engine_worker_destroy(worker);
     engine_db_destroy(db);
     engine_fixture_free(rules);

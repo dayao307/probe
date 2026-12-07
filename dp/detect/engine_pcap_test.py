@@ -37,3 +37,23 @@ with TemporaryDirectory() as directory:
             raise SystemExit(f"{mode} alert PCAP window:\nExpected {expected + window}\n"
                              f"Actual {actual}")
 print("Detection PCAP RTC/pipeline3: two pre-trigger packets, one trigger, one post-trigger")
+
+pcaps = capture.parents[2]
+rules = pcaps.parent / "detect" / "t13.rules"
+behavior_samples = [
+    ("attacks/scanning/sample-01.pcap", [42016]),
+    ("attacks/dos-ddos/sample-04.pcap", [42023]),
+    ("protocols/behavior-controls/single-syn.pcap", []),
+    ("protocols/behavior-controls/spaced-syn.pcap", []),
+    ("protocols/behavior-controls/split-sources.pcap", []),
+    ("protocols/behavior-controls/syn-ack.pcap", []),
+    ("protocols/behavior-controls/spaced-dns.pcap", []),
+    ("protocols/behavior-controls/split-destinations.pcap", []),
+]
+for mode in ("rtc", "pipeline"):
+    for relative, sids in behavior_samples:
+        output = subprocess.check_output([binary, pcaps / relative, mode, rules], text=True)
+        actual = [json.loads(line)["sid"] for line in output.splitlines()]
+        if actual != sids:
+            raise SystemExit(f"{relative} ({mode}): expected SIDs {sids}, actual {actual}")
+print("Detection PCAP RTC/pipeline3: source and destination thresholds and six negative controls")

@@ -53,12 +53,14 @@ enum engine_context_flag {
     ENGINE_ESTABLISHED = 1U << 1,
     ENGINE_STREAM = 1U << 2,
     ENGINE_TIME_KNOWN = 1U << 3,
+    ENGINE_TCP_FLAGS_KNOWN = 1U << 4,
 };
 
 /* 当前检测单元的快照；时间是单调纳秒 / Inspection snapshot with monotonic nanoseconds. */
 struct engine_context {
     uint64_t time_ns;
     uint32_t flags;
+    uint8_t tcp_flags;
 };
 
 /* 借用的字段仅在回调期间有效 / Borrowed fields are valid only during the callback. */

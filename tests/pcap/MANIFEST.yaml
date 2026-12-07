@@ -1543,9 +1543,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 3d134de0293ac5b25dfdf20cca95d93752e8e8dca761cf936c881f7edec056ca
-  size_bytes: 94
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 9564201248a6616db2a61b98e6724fc1957b49b15c272baf36373579181baab8
+  size_bytes: 444
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/scanning/sample-02.pcap
   kind: attack
   category: scanning
@@ -1553,9 +1553,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 25895544bb9902246d6c9b555eb459ae47be01d72a901bb0d4940f6e0cd9aa52
-  size_bytes: 94
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 25624c2752ace96542890f396dba409eb375382b9188ccff5a27e9c8142fd4a0
+  size_bytes: 444
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/scanning/sample-03.pcap
   kind: attack
   category: scanning
@@ -1563,9 +1563,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 0ddd1ee76845bb743227f44844d506cd236c9b63f070eb98a07bb76264834d1a
-  size_bytes: 94
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 0b9afc0ebdd183dd885c5c54df0eb4ee835d9f888d55674306d941f19f2fd3a8
+  size_bytes: 444
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/scanning/sample-04.pcap
   kind: attack
   category: scanning
@@ -1573,9 +1573,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 37209508d76fb1d1683b05e2425bd1827ed226ac99eb738599192c963271d01a
-  size_bytes: 94
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 5b73d4f0b3e79370803491230ba39f1d0932944f73c4c70df4383f0d84480d37
+  size_bytes: 444
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/scanning/sample-05.pcap
   kind: attack
   category: scanning
@@ -1583,9 +1583,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 5b115e6d65a19bf53bfd763bb696510572f8e912c587c6af1a651a3666201c4c
-  size_bytes: 82
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: d2937ec995a69f55b0864f0abdbde76e3283b6ed439df7c562a36e2e5488f43a
+  size_bytes: 372
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/scanning/sample-06.pcap
   kind: attack
   category: scanning
@@ -1593,9 +1593,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: eaa7933accd4f3bfca02cf14f40deac38178892c262734bffb6669e1372f5d4d
-  size_bytes: 92
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 3e732e017c75d41923872c3e9f1f7b4fa1b1c631390628a79d61b87baa9be353
+  size_bytes: 372
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/brute-force/sample-01.pcap
   kind: attack
   category: brute-force
@@ -1663,9 +1663,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 19972dbe035ce8ccd75ac01a8961f22500a372fe882c5ea45ea2860d0d8f1aa7
-  size_bytes: 94
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 72f11ceb1e0826e0c88aa6545b009f459024ab360db63613f0b025f4f8f6fde3
+  size_bytes: 864
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/dos-ddos/sample-02.pcap
   kind: attack
   category: dos-ddos
@@ -1673,9 +1673,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 197a3a0112cb33d2579df87717f1d626cf6fc2575ff4b1b59086867fffa45cfc
-  size_bytes: 98
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: d2c6b2d846123af586e1bf2ddaf78cf71add44d7a3ed2956e211c3618b325311
+  size_bytes: 780
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/dos-ddos/sample-03.pcap
   kind: attack
   category: dos-ddos
@@ -1683,9 +1683,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 76a05454b5473dde0cf35ad21a88da0d92e34bd3dd869620dabfa8c8074f5962
-  size_bytes: 82
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: bd9b7aabc604cf9b9b1f72560e9a2a1091cbd5623b2afd7ed6a26447a7c7b75c
+  size_bytes: 720
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/dos-ddos/sample-04.pcap
   kind: attack
   category: dos-ddos
@@ -1693,9 +1693,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: f218a4d6aec8058f934d2605a85682b1e2f776d3c611ec16f4a361ebc4089082
-  size_bytes: 112
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 8d2fc44a15ac06522329789c38c160798439e420045afc0836210f136476da71
+  size_bytes: 1080
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/dos-ddos/sample-05.pcap
   kind: attack
   category: dos-ddos
@@ -1703,9 +1703,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: 2cb4ba626946d1d448838169717277c7aee89e9b8a8237b3a71b0842d29cd313
-  size_bytes: 130
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 6315faf39676cc56e27444a9310de037e15904c822374be4f022f020fc0fb052
+  size_bytes: 1296
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/attacks/dos-ddos/sample-06.pcap
   kind: attack
   category: dos-ddos
@@ -1713,9 +1713,9 @@ samples:
   source: 本项目 Python 标准库合成样本
   source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
   license: 项目自有
-  sha256: f9ab0c31f41ae757d6431e3cdb700aed83cbab2f0ce42631c6240477f59ab846
-  size_bytes: 95
-  expected_points: 单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大
+  sha256: 44faab482c3e718fb3ca93d1c042295b634a67909d943cb7998b581aa69e5f26
+  size_bytes: 828
+  expected_points: 仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文
 - file: tests/pcap/smoke/one-flow.pcap
   kind: support
   category: regression-smoke
@@ -2156,3 +2156,63 @@ samples:
   sha256: 98ca582c0c3a3ffa4da4342e66cde5f02cce4349198890c48ac55e423d88b424
   size_bytes: 416
   expected_points: snmp_version, snmp_pdu_type, snmp_oids
+- file: tests/pcap/protocols/behavior-controls/single-syn.pcap
+  kind: protocol
+  category: behavior-controls
+  name: single-syn
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: c508a2bf7633afece5fdd2e185cfaab0ce5c267125a289e0804a08f73c084f22
+  size_bytes: 94
+  expected_points: 行为规则负对照：单包、时间窗、地址分组或 TCP 标志不满足
+- file: tests/pcap/protocols/behavior-controls/spaced-syn.pcap
+  kind: protocol
+  category: behavior-controls
+  name: spaced-syn
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 50c52389084fc91c79ed7bf025103eccbbf3a5a91ae11342843d7fdd772aefe7
+  size_bytes: 444
+  expected_points: 行为规则负对照：单包、时间窗、地址分组或 TCP 标志不满足
+- file: tests/pcap/protocols/behavior-controls/split-sources.pcap
+  kind: protocol
+  category: behavior-controls
+  name: split-sources
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 96687d03bfd723d1bf53c5645662efc36c56d2d1ac6125d429215bcde204d3f5
+  size_bytes: 444
+  expected_points: 行为规则负对照：单包、时间窗、地址分组或 TCP 标志不满足
+- file: tests/pcap/protocols/behavior-controls/syn-ack.pcap
+  kind: protocol
+  category: behavior-controls
+  name: syn-ack
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: 2bc7e442888caea415263ca6e5fdb1f2bf644f32c85d1625c263b33bd8f79b71
+  size_bytes: 444
+  expected_points: 行为规则负对照：单包、时间窗、地址分组或 TCP 标志不满足
+- file: tests/pcap/protocols/behavior-controls/split-destinations.pcap
+  kind: protocol
+  category: behavior-controls
+  name: split-destinations
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: bbc79265822e98e7c1ea2e6076a90165e19a16833d40b11ebb749fe31d1f49a2
+  size_bytes: 1080
+  expected_points: 行为规则负对照：单包、时间窗、地址分组或 TCP 标志不满足
+- file: tests/pcap/protocols/behavior-controls/spaced-dns.pcap
+  kind: protocol
+  category: behavior-controls
+  name: spaced-dns
+  source: 本项目 Python 标准库合成样本
+  source_url: https://github.com/dayao307/probe/blob/feature/T13-testdata/tests/pcap/gen/generate_samples.py
+  license: 项目自有
+  sha256: dd3767566c0200e36199d7a339c842c684441a385993eeffe597475e30514ca4
+  size_bytes: 1080
+  expected_points: 行为规则负对照：单包、时间窗、地址分组或 TCP 标志不满足

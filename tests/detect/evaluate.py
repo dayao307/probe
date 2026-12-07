@@ -56,6 +56,7 @@ def report(rows, categories, engine):
     positives = sum(totals[category] for category in set(categories.values()))
     tp = sum(detected.values())
     negatives = totals["negative"]
+    controls = [row for row in rows if row["category"] == "behavior-controls" and row[engine]]
     if positives == 0 or negatives == 0:
         raise RuntimeError("T13 manifest must contain positives and negatives")
     print(f"{engine}: detection {tp}/{positives} ({100 * tp / positives:.2f}%), "
@@ -63,7 +64,9 @@ def report(rows, categories, engine):
     for category in sorted(key for key in totals if key != "negative"):
         print(f"  {category}: {detected[category]}/{totals[category]}, "
               f"samples with wrong category: {wrong[category]}")
-    return tp * 100 >= 95 * positives and false_positive * 100 <= negatives
+    for row in controls:
+        print(f"  Unexpected behavior control alert: {row['file']}: {row[engine]}")
+    return tp * 100 >= 95 * positives and false_positive * 100 <= negatives and not controls
 
 
 def main():
@@ -104,7 +107,8 @@ def main():
     if args.json:
         args.json.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     if not met_targets:
-        print("Probe acceptance targets not met (detection >= 95%, false positives <= 1%)")
+        print("Probe acceptance targets not met (detection >= 95%, false positives <= 1%, "
+              "no alerts on behavior controls)")
     return 0 if met_targets or args.report_only else 1
 
 

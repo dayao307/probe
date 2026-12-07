@@ -5,6 +5,7 @@
 #include "flow.h"
 #include "pkt_meta.h"
 
+#include <netinet/in.h>
 #include <rte_cycles.h>
 #include <rte_malloc.h>
 #include <stdlib.h>
@@ -408,6 +409,25 @@ void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint
     w->stats.work_limits += w->work_limit;
 }
 
+static inline void packet_tcp_flags(struct engine_context *context, const struct pkt_meta *meta,
+                                    const struct rte_mbuf *packet)
+{
+    context->flags &= ~ENGINE_TCP_FLAGS_KNOWN;
+    if (meta->key.l4_proto != IPPROTO_TCP ||
+        (meta->flags & (PKT_META_F_FRAGMENT | PKT_META_F_TRUNCATED)) != 0)
+        return;
+    const uint16_t l4 =
+        meta->offsets.inner_l4 != 0 ? meta->offsets.inner_l4 : meta->offsets.outer_l4;
+    if (l4 == 0)
+        return;
+    uint8_t scratch;
+    const uint8_t *flags = rte_pktmbuf_read(packet, (uint32_t)l4 + 13U, sizeof(scratch), &scratch);
+    if (flags != NULL) {
+        context->tcp_flags = *flags;
+        context->flags |= ENGINE_TCP_FLAGS_KNOWN;
+    }
+}
+
 static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                               uint8_t *next)
 {
@@ -427,6 +447,8 @@ static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packet
         struct engine_context context = {0};
         if (cfg->context != NULL)
             cfg->context(cfg->arg, packets[i], meta, &context);
+        if (unlikely(cfg->worker->db->has_tcp_flags))
+            packet_tcp_flags(&context, meta, packets[i]);
         const uint64_t before = cfg->worker->stats.alerts;
         engine_scan(cfg->worker, buffers, size, meta, &context, cfg->alert, cfg->arg);
         if (cfg->worker->stats.alerts != before)
