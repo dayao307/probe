@@ -1,9 +1,12 @@
 /* author : devin_ai */
 
 #include "engine_internal.h"
+#include "../pcap/pcap_trigger.h"
 #include "flow.h"
 #include "pkt_meta.h"
 
+#include <netinet/in.h>
+#include <rte_cycles.h>
 #include <rte_malloc.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,8 +27,10 @@ struct engine_worker {
     struct engine_regex_scratch *regex;
     struct engine_state state;
     uint32_t candidates, ready, literal_work, regex_work, term_work;
+    uint32_t profile_next;
     bool hugepages, candidate_limit, work_limit;
     struct engine_stats stats;
+    struct engine_rule_profile *profile;
     struct engine_frame frames[RULE_MAX_OPTIONS];
     struct engine_hit hits[RULE_MAX_OPTIONS];
     uint32_t ids[ENGINE_MAX_CANDIDATES];
@@ -101,6 +106,7 @@ void engine_worker_destroy(struct engine_worker *w)
         mpm_pcre_scratch_destroy(w->regex);
         state_free(w->state.flow_bits, w->hugepages);
         state_free(w->state.threshold, w->hugepages);
+        state_free(w->profile, w->hugepages);
         state_free(w, w->hugepages);
     }
 }
@@ -114,6 +120,34 @@ void engine_flow_release(struct engine_worker *w, struct dp_flow *flow)
 const struct engine_stats *engine_worker_stats(const struct engine_worker *w)
 {
     return w == NULL ? NULL : &w->stats;
+}
+
+bool engine_worker_set_profiling(struct engine_worker *w, bool enabled, int socket_id)
+{
+    if (w == NULL)
+        return false;
+    if (enabled && w->profile == NULL) {
+        w->profile = state_alloc("detect-profile", w->db->count * sizeof(*w->profile), socket_id,
+                                 w->hugepages);
+        if (w->profile == NULL)
+            return false;
+    }
+    w->profile_next = enabled ? ENGINE_PROFILE_PERIOD : 0;
+    return true;
+}
+
+bool engine_worker_rule_profile(const struct engine_worker *w, uint32_t rule_index,
+                                struct engine_rule_profile *out)
+{
+    if (w == NULL || w->profile == NULL || rule_index >= w->db->count || out == NULL)
+        return false;
+    const struct rule *rule = w->db->programs[rule_index].rule;
+    if (rule == NULL)
+        return false;
+    *out = w->profile[rule_index];
+    out->sid = rule->sid;
+    out->rev = rule->rev;
+    return true;
 }
 
 static int collect_candidate(const struct mpm_match *match, void *arg)
@@ -273,6 +307,36 @@ static void sort_candidates(const struct engine_worker *w, const uint32_t *from,
         to[positions[(from[i] >> shift) & 255U]++] = from[i];
 }
 
+static __rte_always_inline void check_candidates(struct engine_worker *w,
+                                                 const struct detect_buf *const *views,
+                                                 const struct pkt_meta *meta,
+                                                 const struct engine_context *context,
+                                                 engine_alert_fn emit, void *arg, bool sampled)
+{
+    for (uint32_t i = 0; i < w->candidates && !w->work_limit; i++) {
+        const uint32_t id = w->ids[i];
+        const struct engine_program *p = &w->db->programs[id];
+        const uint64_t start = sampled ? rte_rdtsc_precise() : 0;
+        const bool match = engine_header_flow(p, meta, context) &&
+                           engine_bits_test(p, meta->flow) && verify(w, p, views);
+        if (sampled) {
+            const uint64_t end = rte_rdtsc_precise();
+            w->profile[id].checks++;
+            w->profile[id].matches += match;
+            w->profile[id].cycles += end - start;
+        }
+        if (!match)
+            continue;
+        if (!engine_bits_apply(&w->state, p, meta->flow)) {
+            w->stats.flowbit_limits++;
+            continue;
+        }
+        if (!p->noalert && p->rule->action != RULE_PASS &&
+            engine_threshold_allow(&w->state, p, id, meta, context, &w->stats))
+            report(w, p, meta, emit, arg);
+    }
+}
+
 void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint32_t count,
                  const struct pkt_meta *meta, const struct engine_context *context,
                  engine_alert_fn emit, void *arg)
@@ -335,22 +399,33 @@ void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint
         sort_candidates(w, w->ids, w->sort_ids, 0);
         sort_candidates(w, w->sort_ids, w->ids, 8);
     }
-    for (uint32_t i = 0; i < w->candidates && !w->work_limit; i++) {
-        const uint32_t id = w->ids[i];
-        const struct engine_program *p = &w->db->programs[id];
-        if (!engine_header_flow(p, meta, context) || !engine_bits_test(p, meta->flow) ||
-            !verify(w, p, views))
-            continue;
-        if (!engine_bits_apply(&w->state, p, meta->flow)) {
-            w->stats.flowbit_limits++;
-            continue;
-        }
-        if (!p->noalert && p->rule->action != RULE_PASS &&
-            engine_threshold_allow(&w->state, p, id, meta, context, &w->stats))
-            report(w, p, meta, emit, arg);
+    if (unlikely(w->profile_next != 0 && --w->profile_next == 0)) {
+        w->profile_next = ENGINE_PROFILE_PERIOD;
+        check_candidates(w, views, meta, context, emit, arg, true);
+    } else {
+        check_candidates(w, views, meta, context, emit, arg, false);
     }
     w->stats.candidate_limits += w->candidate_limit;
     w->stats.work_limits += w->work_limit;
+}
+
+static inline void packet_tcp_flags(struct engine_context *context, const struct pkt_meta *meta,
+                                    const struct rte_mbuf *packet)
+{
+    context->flags &= ~ENGINE_TCP_FLAGS_KNOWN;
+    if (meta->key.l4_proto != IPPROTO_TCP ||
+        (meta->flags & (PKT_META_F_FRAGMENT | PKT_META_F_TRUNCATED)) != 0)
+        return;
+    const uint16_t l4 =
+        meta->offsets.inner_l4 != 0 ? meta->offsets.inner_l4 : meta->offsets.outer_l4;
+    if (l4 == 0)
+        return;
+    uint8_t scratch;
+    const uint8_t *flags = rte_pktmbuf_read(packet, (uint32_t)l4 + 13U, sizeof(scratch), &scratch);
+    if (flags != NULL) {
+        context->tcp_flags = *flags;
+        context->flags |= ENGINE_TCP_FLAGS_KNOWN;
+    }
 }
 
 static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
@@ -365,14 +440,19 @@ static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packet
         if (packets[i] == NULL || packets[i]->pool == NULL ||
             rte_pktmbuf_priv_size(packets[i]->pool) < PKT_META_PRIV_SIZE)
             continue;
-        const struct pkt_meta *meta = pkt_meta_from_mbuf_const(packets[i]);
+        struct pkt_meta *meta = pkt_meta_from_mbuf(packets[i]);
         struct detect_buf buffers[ENGINE_BUFFER_COUNT];
         const uint32_t size =
             cfg->buffers(cfg->arg, packets[i], meta, buffers, ENGINE_BUFFER_COUNT);
         struct engine_context context = {0};
         if (cfg->context != NULL)
             cfg->context(cfg->arg, packets[i], meta, &context);
+        if (unlikely(cfg->worker->db->has_tcp_flags))
+            packet_tcp_flags(&context, meta, packets[i]);
+        const uint64_t before = cfg->worker->stats.alerts;
         engine_scan(cfg->worker, buffers, size, meta, &context, cfg->alert, cfg->arg);
+        if (cfg->worker->stats.alerts != before)
+            meta->flags |= DP_PCAP_PKT_ALERT;
     }
     return count;
 }

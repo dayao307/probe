@@ -6,6 +6,8 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 2 * * *'
 
 permissions:
   contents: read
@@ -21,6 +23,14 @@ jobs:
         run: ./tools/setup_env.sh
       - name: 运行本地质量门禁
         run: ./tools/ci_local.sh
+      - name: 夜间 T13 与 Suricata 7 对照报告
+        if: github.event_name == 'schedule'
+        run: |
+          sudo systemctl mask suricata.service
+          sudo add-apt-repository -y ppa:oisf/suricata-7.0
+          sudo apt-get install -y --no-install-recommends suricata
+          python3 tests/detect/evaluate.py --probe build/native/dp/detect/engine-pcap \
+            --suricata suricata --report-only
 
   kunpeng:
     if: vars.KUNPENG_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

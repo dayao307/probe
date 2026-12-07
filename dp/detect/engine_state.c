@@ -118,6 +118,14 @@ bool engine_compile_conditions(struct engine_db *db, struct engine_program *p, c
             p->threshold = opt;
             db->has_threshold = true;
             break;
+        case RULE_KW_FLAGS:
+            if (p->protocol != IPPROTO_TCP || p->has_tcp_flags || opt->data.number > UINT8_MAX) {
+                error->reason = "invalid or duplicate TCP flags option";
+                return false;
+            }
+            p->tcp_flags = (uint8_t)opt->data.number;
+            p->has_tcp_flags = db->has_tcp_flags = true;
+            break;
         case RULE_KW_MSG:
             p->msg = opt->data.text;
             break;
@@ -245,6 +253,9 @@ bool engine_header_flow(const struct engine_program *p, const struct pkt_meta *m
             ? meta->app_proto_id == HTTP_APP_PROTO_ID
             : (p->protocol == ENGINE_IP_PROTOCOL || p->protocol == meta->key.l4_proto);
     if ((meta->key.ip_version != 4 && meta->key.ip_version != 6) || !protocol_matches ||
+        (p->has_tcp_flags &&
+         ((flags & (ENGINE_TCP_FLAGS_KNOWN | ENGINE_STREAM)) != ENGINE_TCP_FLAGS_KNOWN ||
+          context->tcp_flags != p->tcp_flags)) ||
         ((flow & RULE_FLOW_TO_SERVER) != 0 &&
          (meta->flow == NULL || meta->direction != PKT_DIR_C2S)) ||
         ((flow & RULE_FLOW_TO_CLIENT) != 0 &&

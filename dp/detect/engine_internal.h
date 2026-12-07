@@ -74,8 +74,8 @@ struct engine_program {
     struct rule_span msg, classtype;
     uint32_t buffers, flow_flags;
     uint16_t protocol;
-    uint8_t count, bit_count;
-    bool noalert;
+    uint8_t count, bit_count, tcp_flags;
+    bool noalert, has_tcp_flags;
 };
 
 struct engine_db {
@@ -85,7 +85,7 @@ struct engine_db {
     uint32_t count, fallback_count, regex_count, term_count;
     struct engine_bit_name names[ENGINE_MAX_BITS];
     uint32_t name_count, bit_ops;
-    bool has_threshold;
+    bool has_threshold, has_tcp_flags;
 };
 
 bool engine_compile_conditions(struct engine_db *db, struct engine_program *p, const struct rule *r,

@@ -488,6 +488,89 @@ static void thresholds(void **state)
     }
 }
 
+static void tcp_flags_and_window(void **state)
+{
+    (void)state;
+    require_mpm();
+    struct rule *r = parse("alert tcp any any -> any any (flags:S; "
+                           "threshold:type both,track by_src,count 2,seconds 1; sid:92;)");
+    const struct rule *const rules[] = {r};
+    struct engine_db *db = engine_compile(rules, 1, NULL);
+    assert_non_null(db);
+    struct engine_worker *w = engine_worker_create(db, 0, false);
+    assert_non_null(w);
+    struct pkt_meta meta = tcp;
+    struct result result = {0};
+    struct engine_context context = {.flags = ENGINE_TIME_KNOWN, .tcp_flags = 2};
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    context.flags |= ENGINE_TCP_FLAGS_KNOWN;
+    context.tcp_flags = 0x12;
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    context.tcp_flags = 2;
+    context.flags |= ENGINE_STREAM;
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    context.flags &= ~ENGINE_STREAM;
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    assert_int_equal(result.count, 0);
+    context.time_ns = UINT64_C(1000000000);
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    assert_int_equal(result.count, 0);
+    meta.key.address.ipv4.src = 1;
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    assert_int_equal(result.count, 0);
+    meta.key.address.ipv4.src = 0;
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    engine_scan(w, NULL, 0, &meta, &context, record, &result);
+    assert_int_equal(result.count, 1);
+    assert_int_equal(result.sid, 92);
+    engine_worker_destroy(w);
+    engine_db_destroy(db);
+    rule_free(r);
+
+    r = parse("alert tcp any any -> any any (flags:+S; sid:93;)");
+    assert_int_equal(r->tier, RULE_T3);
+    rule_free(r);
+}
+
+static void rule_profile(void **state)
+{
+    (void)state;
+    struct rule *matched = parse("alert tcp any any -> any any (sid:910; rev:2;)");
+    struct rule *rejected = parse("alert udp any any -> any any (sid:911;)");
+    const struct rule *const rules[] = {matched, rejected};
+    struct engine_db *db = engine_compile(rules, RTE_DIM(rules), NULL);
+    assert_non_null(db);
+    struct engine_worker *w = engine_worker_create(db, 0, false);
+    assert_non_null(w);
+    struct engine_rule_profile sample;
+    struct result result = {0};
+    assert_false(engine_worker_rule_profile(w, 0, &sample));
+    assert_true(engine_worker_set_profiling(w, true, 0));
+    for (uint32_t i = 0; i < ENGINE_PROFILE_PERIOD - 1; i++)
+        engine_scan(w, NULL, 0, &tcp, NULL, record, &result);
+    assert_true(engine_worker_rule_profile(w, 0, &sample));
+    assert_int_equal(sample.checks, 0);
+    engine_scan(w, NULL, 0, &tcp, NULL, record, &result);
+    assert_true(engine_worker_set_profiling(w, false, 0));
+    for (uint32_t i = 0; i < ENGINE_PROFILE_PERIOD; i++)
+        engine_scan(w, NULL, 0, &tcp, NULL, record, &result);
+    assert_int_equal(result.count, 2 * ENGINE_PROFILE_PERIOD);
+    assert_true(engine_worker_rule_profile(w, 0, &sample));
+    assert_int_equal(sample.sid, 910);
+    assert_int_equal(sample.rev, 2);
+    assert_int_equal(sample.checks, 1);
+    assert_int_equal(sample.matches, 1);
+    assert_true(sample.cycles > 0);
+    assert_true(engine_worker_rule_profile(w, 1, &sample));
+    assert_int_equal(sample.checks, 1);
+    assert_int_equal(sample.matches, 0);
+    assert_false(engine_worker_rule_profile(w, 2, &sample));
+    engine_worker_destroy(w);
+    engine_db_destroy(db);
+    rule_free(rejected);
+    rule_free(matched);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -505,6 +588,8 @@ int main(void)
         cmocka_unit_test(fragment_ports),
         cmocka_unit_test(flowbit_lifecycle),
         cmocka_unit_test(thresholds),
+        cmocka_unit_test(tcp_flags_and_window),
+        cmocka_unit_test(rule_profile),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

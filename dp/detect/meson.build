@@ -60,13 +60,17 @@ if not cross_configure_only
   test('detect-engine-unit', engine_unit, timeout: 120)
   if mpm_dep.found()
     engine_pcap = executable('engine-pcap', 'engine_pcap.c',
-      dependencies: [engine_dep, decode_dep, pcap_dep])
+      dependencies: [engine_dep, decode_dep, pcap_dep, pcap_store_dep])
     engine_pcap_root = meson.project_source_root() / 'tests/pcap'
     engine_capture = engine_pcap_root / 'protocols/http-1x/sample-01.pcap'
     test('detect-engine-pcap', find_program('python3'),
       args: [files('engine_pcap_test.py'), engine_pcap, engine_capture,
         engine_pcap_root / 'expected/protocols/http-1x/sample-01.engine.jsonl'], timeout: 120)
     benchmark('detect-engine', engine_pcap, args: [engine_capture, 'bench'])
+    if get_option('b_sanitize') == 'none'
+      test('detect-engine-profile', engine_pcap, args: [engine_capture, 'bench'],
+        is_parallel: false, timeout: 120)
+    endif
   endif
 
   rule_test = executable('test-rule', 'rule_test.c', link_with: rule_lib, dependencies: cmocka_dep)
