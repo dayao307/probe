@@ -218,6 +218,27 @@ static void reject_unimplemented(void **state)
     }
 }
 
+static void reject_unmatched_sticky_buffers(void **state)
+{
+    (void)state;
+    static const char *const text[] = {
+        "alert tcp any any -> any any (http.uri; sid:1;)",
+        "alert tcp any any -> any any (http.uri; http.host; content:\"x\"; sid:1;)",
+        "alert tcp any any -> any any (http.uri; content:\"x\"; http_host; sid:1;)",
+        "alert tcp any any -> any any (http.uri; content:\"x\"; http.host; sid:1;)",
+    };
+    static const uint8_t options[] = {0, 0, 0, 2};
+    for (size_t i = 0; i < RTE_DIM(text); i++) {
+        struct rule *r = parse(text[i]);
+        const struct rule *const rules[] = {r};
+        struct engine_error error;
+        assert_null(engine_compile(rules, 1, &error));
+        assert_int_equal(error.option, options[i]);
+        assert_string_equal(error.reason, "sticky buffer requires a content or PCRE matcher");
+        rule_free(r);
+    }
+}
+
 static void budgets(void **state)
 {
     (void)state;
@@ -478,6 +499,7 @@ int main(void)
         cmocka_unit_test(lookbehind_reset_start),
         cmocka_unit_test(invalid_input),
         cmocka_unit_test(reject_unimplemented),
+        cmocka_unit_test(reject_unmatched_sticky_buffers),
         cmocka_unit_test(budgets),
         cmocka_unit_test(flow_conditions),
         cmocka_unit_test(fragment_ports),

@@ -71,12 +71,29 @@ static bool compile_program(struct engine_db *db, struct engine_program *p, cons
     p->rule = r;
     uint8_t by_option[RULE_MAX_OPTIONS];
     uint8_t previous[ENGINE_BUFFER_COUNT];
+    uint8_t unmatched_buffer = ENGINE_NO_TERM;
     for (uint32_t i = 0; i < ENGINE_BUFFER_COUNT; i++)
         previous[i] = ENGINE_NO_TERM;
     for (uint8_t i = 0; i < r->option_count; i++) {
         by_option[i] = ENGINE_NO_TERM;
-        if (r->options[i].kind == RULE_KW_CONTENT || r->options[i].kind == RULE_KW_PCRE)
+        const struct rule_option *opt = &r->options[i];
+        if (opt->kind == RULE_KW_BUFFER) {
+            if (unmatched_buffer != ENGINE_NO_TERM)
+                break;
+            unmatched_buffer = i;
+        } else if (opt->kind == RULE_KW_CONTENT || opt->kind == RULE_KW_PCRE) {
             by_option[i] = p->count++;
+            const enum rule_buffer buffer =
+                opt->kind == RULE_KW_CONTENT ? opt->data.content.buffer : opt->data.pcre.buffer;
+            if (unmatched_buffer != ENGINE_NO_TERM &&
+                buffer == r->options[unmatched_buffer].data.buffer)
+                unmatched_buffer = ENGINE_NO_TERM;
+        }
+    }
+    if (unmatched_buffer != ENGINE_NO_TERM) {
+        error->option = unmatched_buffer;
+        error->reason = "sticky buffer requires a content or PCRE matcher";
+        return false;
     }
     if (p->count == 0)
         return true;
