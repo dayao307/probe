@@ -8,6 +8,7 @@
 
 #include "dp_pcap.h"
 #include "filter.h"
+#include "pcap_trigger.h"
 
 #define PCAP_STAGE_BATCH 64U
 
@@ -221,9 +222,10 @@ static inline bool rule_store(const struct pkt_meta *meta)
  * Trigger priority; with a session entry alert/IOC start only on the flagged trigger packet. */
 static uint32_t trigger_reason(const struct dp_pcap_policy *policy, uint32_t policy_flags,
                                uint16_t flow_flags, bool session_match, bool filter_store,
-                               bool candidate, bool stateful)
+                               uint32_t packet_flags, bool stateful)
 {
     uint32_t enabled = policy->enable_mask;
+    const bool candidate = (packet_flags & PKT_META_F_PCAP_CANDIDATE) != 0U;
     bool alert = (policy_flags & DP_PCAP_FLOW_ALERT) != 0U || (flow_flags & DP_FLOW_F_ALERT) != 0U;
     bool ioc = (policy_flags & DP_PCAP_FLOW_IOC) != 0U;
 
@@ -293,18 +295,23 @@ static void process_one(struct dp_pcap_worker *worker, const struct dp_pcap_poli
             session->rule_match = session_match ? 1U : 0U;
         }
     }
-    if (session != NULL && session->triggered != 0U) {
+    const bool new_alert = (meta->flags & DP_PCAP_PKT_ALERT) != 0U &&
+                           (policy->enable_mask & (1U << DP_PCAP_REASON_ALERT)) != 0U;
+    if (new_alert) {
+        reason = DP_PCAP_REASON_ALERT;
+    } else if (session != NULL && session->triggered != 0U) {
         reason = session->triggered; /* 已触发会话沿用触发原因 / keep the trigger reason */
     } else {
         reason = trigger_reason(policy, policy_flags, flow_flags, session_match, rule_store(meta),
-                                (meta->flags & PKT_META_F_PCAP_CANDIDATE) != 0U, session != NULL);
+                                meta->flags, session != NULL);
     }
     if (reason != DP_PCAP_REASON_NONE) {
         if (session != NULL) {
-            bool post = session->triggered != 0U;
+            bool post = session->triggered != 0U && !new_alert;
 
             if (!post) {
                 session->triggered = reason;
+                session->written_post = 0U;
                 session_replay(worker, batch, policy, session, index, session_id, snaplen);
             } else if (policy->post_packets != 0U &&
                        session->written_post >= policy->post_packets) {

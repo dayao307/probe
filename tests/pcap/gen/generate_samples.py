@@ -79,9 +79,11 @@ def udp_segment(source_port, destination_port, payload):
     return struct.pack("!HHHH", source_port, destination_port, len(payload) + 8, 0) + payload
 
 
-def ipv4_packet(protocol, transport, variant):
-    source = ipaddress.IPv4Address(f"192.0.2.{10 + variant}").packed
-    destination = ipaddress.IPv4Address(f"198.51.100.{20 + variant}").packed
+def ipv4_packet(protocol, transport, variant, *, src_variant=None, dst_variant=None):
+    src = variant if src_variant is None else src_variant
+    dst = variant if dst_variant is None else dst_variant
+    source = ipaddress.IPv4Address(f"192.0.2.{10 + src}").packed
+    destination = ipaddress.IPv4Address(f"198.51.100.{20 + dst}").packed
     header = struct.pack(
         "!BBHHHBBH4s4s",
         0x45,
@@ -105,12 +107,13 @@ def ipv6_packet(next_header, transport, variant):
     return ethernet(header + transport, ethertype=0x86DD, variant=variant)
 
 
-def write_pcap(path, packets):
+def write_pcap(path, packets, interval_ms=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as capture:
         capture.write(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-        for packet in packets:
-            capture.write(struct.pack("<IIII", 1, 0, len(packet), len(packet)))
+        for index, packet in enumerate(packets):
+            seconds, ms = divmod(index * interval_ms, 1000)
+            capture.write(struct.pack("<IIII", 1 + seconds, 1000 * ms, len(packet), len(packet)))
             capture.write(packet)
 
 
@@ -205,13 +208,6 @@ def attack_frame(category, variant):
         "worm": b"GET /replication-marker HTTP/1.1\r\n\r\n",
         "cryptomining": b"synthetic-mining-job-probe",
     }
-    if category == "scanning":
-        if variant == 4:
-            return ipv4_packet(1, struct.pack("!BBHHH", 8, 0, 0, 1, 1), variant)
-        if variant == 5:
-            return ipv4_packet(17, udp_segment(40000 + variant, 53, b"probe-scan"), variant)
-        flags = (0x02, 0x01, 0x00, 0x29)[variant]
-        return ipv4_packet(6, tcp_segment(40000 + variant, 20 + variant, b"", flags), variant)
     if category == "brute-force":
         services = ((22, b"probe-auth-attempt\n"), (3389, b"probe-rdp-attempt"),
                     (21, b"USER probe\r\nPASS probe\r\n"), (23, b"probe-telnet-attempt"),
@@ -219,22 +215,60 @@ def attack_frame(category, variant):
                     (80, b"Authorization: Basic cHJvYmU6cHJvYmU=\r\n"))
         port, payload = services[variant % len(services)]
         return ipv4_packet(6, tcp_segment(41000 + variant, port, payload), variant)
-    if category == "dos-ddos":
-        subtype = variant % 6
-        if subtype == 0:
-            return ipv4_packet(6, tcp_segment(42000 + variant, 80, b"", 0x02), variant)
-        if subtype == 1:
-            return ipv4_packet(17, udp_segment(42000 + variant, 80, b"probe-dos-marker"), variant)
-        if subtype == 2:
-            return ipv4_packet(1, struct.pack("!BBHHH", 8, 0, 0, variant + 1, 1), variant)
-        if subtype == 3:
-            return ipv4_packet(17, udp_segment(42000 + variant, 53, dns_query(variant)), variant)
-        if subtype == 4:
-            return ipv4_packet(17, udp_segment(42000 + variant, 123, bytes((0x23,)) + bytes(47)), variant)
-        return ipv4_packet(17, udp_segment(42000 + variant, 11211, b"\x00\x00get probe\r\n"), variant)
     payload = harmless_markers[category]
     destination_port = 3333 if category == "cryptomining" else 80
     return ipv4_packet(6, tcp_segment(43000 + variant, destination_port, payload), variant)
+
+
+def behavior_frame(category, variant, index, *, split_key=False, syn_ack=False):
+    if category == "scanning":
+        src, dst = variant, index
+        if split_key:
+            src = index
+        if variant < 4:
+            flags = 0x12 if syn_ack else (0x02, 0x01, 0, 0x29)[variant]
+            proto, segment = 6, tcp_segment(40000 + index, 8080 + index, b"", flags)
+        elif variant == 4:
+            proto, segment = 1, struct.pack("!BBHHH", 8, 0, 0, 1, index)
+        else:
+            proto, segment = 17, udp_segment(40000 + index, 33434 + index, b"")
+    else:
+        src, dst = index % 4, index % 3 if split_key else variant
+        if variant == 0:
+            proto, segment = 6, tcp_segment(42000 + index, 80, b"", 0x02)
+        elif variant == 2:
+            proto, segment = 1, struct.pack("!BBHHH", 8, 0, 0, src + 1, index)
+        else:
+            payloads = {1: (80, b"probe"), 3: (53, dns_query(variant)),
+                        4: (123, bytes((0x23,)) + bytes(47)), 5: (11211, b"version\r\n")}
+            port, payload = payloads[variant]
+            proto, segment = 17, udp_segment(42000 + index, port, payload)
+    return ipv4_packet(proto, segment, variant, src_variant=src, dst_variant=dst)
+
+
+def write_behavior(entries, category, name, variant):
+    path = PCAP_ROOT / "attacks" / category / f"sample-{variant + 1:02}.pcap"
+    count = 6 if category == "scanning" else 12
+    write_pcap(path, (behavior_frame(category, variant, i) for i in range(count)), 100)
+    add_entry(entries, "attack", category, name, path,
+              "仅离线多包时序；验证扫描按源或 DoS/DDoS 按目的计数，不发送报文")
+
+
+def write_behavior_controls(entries):
+    controls = [
+        ("single-syn", "scanning", 0, 1, 100, {}),
+        ("spaced-syn", "scanning", 0, 6, 2000, {}),
+        ("split-sources", "scanning", 0, 6, 100, {"split_key": True}),
+        ("syn-ack", "scanning", 0, 6, 100, {"syn_ack": True}),
+        ("split-destinations", "dos-ddos", 3, 12, 100, {"split_key": True}),
+        ("spaced-dns", "dos-ddos", 3, 12, 2000, {}),
+    ]
+    for name, category, variant, count, interval_ms, options in controls:
+        path = PCAP_ROOT / "protocols" / "behavior-controls" / f"{name}.pcap"
+        write_pcap(path, (behavior_frame(category, variant, i, **options) for i in range(count)),
+                   interval_ms)
+        add_entry(entries, "protocol", "behavior-controls", name, path,
+                  "行为规则负对照：单包、时间窗、地址分组或 TCP 标志不满足")
 
 
 def add_entry(entries, kind, category, name, path, points):
@@ -269,6 +303,22 @@ def generate_fuzz_seeds():
 
 
 def main():
+    if sys.argv[1:] == ["--behavior-only"]:
+        manifest_path = PCAP_ROOT / "MANIFEST.yaml"
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        updated = []
+        for category, name in ATTACKS:
+            if category in {"scanning", "dos-ddos"}:
+                for variant in range(6):
+                    write_behavior(updated, category, name, variant)
+        write_behavior_controls(updated)
+        by_path = {entry["file"]: entry for entry in updated}
+        manifest["samples"] = [by_path.pop(entry["file"], entry) for entry in manifest["samples"]]
+        manifest["samples"].extend(by_path.values())
+        manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False,
+                                                width=160),
+                                 encoding="utf-8")
+        return
     entries = []
     protocol_points = "基础链路层/网络层/传输层五元组与包数；应用层字段待 T12/解析器任务补充"
     for category, name in PROTOCOLS:
@@ -282,6 +332,9 @@ def main():
     attack_counts["dos-ddos"] = 6
     for category, name in ATTACKS:
         for variant in range(attack_counts[category]):
+            if category in {"scanning", "dos-ddos"}:
+                write_behavior(entries, category, name, variant)
+                continue
             path = PCAP_ROOT / "attacks" / category / f"sample-{variant + 1:02}.pcap"
             write_pcap(path, [attack_frame(category, variant)])
             add_entry(
@@ -293,6 +346,7 @@ def main():
                 "单个离线合成报文与无害标记；仅验证 PCAP 读取，不执行利用、认证或流量放大",
             )
 
+    write_behavior_controls(entries)
     subprocess.run(
         [sys.executable, str(ROOT / "tests" / "regress" / "create_smoke.py")],
         check=True,

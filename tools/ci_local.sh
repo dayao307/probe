@@ -157,6 +157,12 @@ native_build_and_tests() {
 
 go_checks() (
     cd "$ROOT/ctl" || exit 1
+    # ctl/rulecomp 经 #include 编译 dp/ 下 C 源，Go 构建缓存不跟踪这些文件；
+    # 以其内容摘要作为 CGO_CPPFLAGS，源码变化即强制重编。
+    local c_src_hash
+    c_src_hash="$(find "$ROOT/dp/detect" "$ROOT/dp/include" -type f \( -name '*.c' -o -name '*.h' \) \
+        -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-16)"
+    export CGO_CPPFLAGS="${CGO_CPPFLAGS:-} -DPROBE_C_SRC_HASH=0x$c_src_hash"
     go test -cover ./... || return 1
     go build ./... || return 1
     golangci-lint run --config "$ROOT/.golangci.yml" --timeout=3m ./...
@@ -415,6 +421,11 @@ fuzzer_check() {
     mkdir -p "$rule_corpus_dir" || return 1
     cp dp/detect/rule_seed_*.rules "$rule_corpus_dir/" || return 1
     build/fuzz/dp/detect/fuzz-rule -runs=1000 "$rule_corpus_dir" || fuzz_status=1
+    local mpm_corpus_dir="build/fuzz/corpus-mpm-ci-$(date +%s)"
+    mkdir -p "$mpm_corpus_dir" || return 1
+    printf 'PMPM\x01\x00\x01\x00\x01\x00\x01\x00' > "$mpm_corpus_dir/hdr.bin"
+    printf '\x05\x01alert tcp any any -> any any (content:"attack"; sid:1;)\n' > "$mpm_corpus_dir/rule.txt"
+    build/fuzz/dp/detect/fuzz-mpm -runs=1000 "$mpm_corpus_dir" || fuzz_status=1
     local mail_corpus_dir="build/fuzz/corpus-mail-ci-$(date +%s)"
     python3 tests/pcap/gen/generate_mail.py --fuzz-corpus "$mail_corpus_dir" || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}verbosity=1:log_path=$ROOT/build/logs/asan-mail-libfuzzer" \
@@ -440,6 +451,23 @@ fuzzer_check() {
     python3 tests/pcap/gen/generate_app.py --sig-fuzz-corpus "$app_sig_corpus_dir" || return 1
     build/fuzz/dp/app/fuzz-app-sig -runs=1000 "$app_sig_corpus_dir" || fuzz_status=1
     return "$fuzz_status"
+}
+
+# 以报告自身退出码判定：0 通过，77 表示本构建未编译 libhs 后端，记为跳过
+mpm_compile_report_gate() {
+    local name="MPM 3 万条规则编译耗时与内存报告（≤ 30 s、峰值 RSS ≤ 1024 MiB）"
+    local rc=0
+    printf '\n==== %s ====\n' "$name"
+    build/native/dp/detect/mpm-compile-report --count 30000 --max-seconds 30 --max-rss-mb 1024 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        PASSED+=("$name")
+        printf 'PASS: %s\n' "$name"
+    elif [ "$rc" -eq 77 ]; then
+        skip_gate "$name" "本构建未启用 libhs 后端，无法编译规则"
+    else
+        FAILED+=("$name")
+        printf 'FAIL: %s\n' "$name"
+    fi
 }
 
 optional_mpm_check() {
@@ -500,6 +528,8 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
         build/native/dp/app/app-ndpi-pcap bench tests/pcap/protocols/http-1x/t30-port-8443.pcap
     run_gate "自研特征库与 RCU 热路径微基准" \
         build/native/dp/app/app-ndpi-pcap sig-bench tests/pcap/protocols/http-1x/t30-sig-custom.pcap
+    run_gate "MPM 热路径块扫描微基准" build/native/dp/detect/bench-mpm
+    mpm_compile_report_gate
     if [ -f tests/pcap/MANIFEST.yaml ]; then
         run_gate "PCAP 样本许可证与大小检查" python3 tools/check_licenses.py tests/pcap/MANIFEST.yaml
     else

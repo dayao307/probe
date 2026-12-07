@@ -23,6 +23,7 @@ static const struct keyword keywords[] = {
     {"flow", RULE_KW_FLOW, 0},
     {"flowbits", RULE_KW_FLOWBITS, 0},
     {"threshold", RULE_KW_THRESHOLD, 0},
+    {"flags", RULE_KW_FLAGS, 0},
     {"sid", RULE_KW_SID, 0},
     {"rev", RULE_KW_REV, 0},
     {"msg", RULE_KW_MSG, 0},
@@ -315,6 +316,22 @@ static bool flowbits(const struct rule_parser *p, struct rule_slice s, struct ru
     return true;
 }
 
+static bool tcp_flags(const struct rule_parser *p, struct rule_slice s, struct rule_option *opt)
+{
+    const char names[] = "FSRPAUEC";
+    if (rule_equal(p, s, "0"))
+        return true;
+    for (size_t i = s.start; i < s.end; i++) {
+        unsigned int bit = 0;
+        for (; bit < sizeof(names) - 1 && p->rule->bytes[i] != (uint8_t)names[bit]; bit++) {
+        }
+        if (bit == sizeof(names) - 1 || (opt->data.number & (1U << bit)) != 0)
+            return false;
+        opt->data.number |= 1U << bit;
+    }
+    return true;
+}
+
 static bool threshold(const struct rule_parser *p, struct rule_slice s, struct rule_option *opt)
 {
     static const char *const keys[] = {"type", "track", "count", "seconds"};
@@ -444,6 +461,13 @@ static enum rule_status apply_option(struct rule_parser *p, struct option_state 
     case RULE_KW_THRESHOLD:
         if (!threshold(p, value, opt))
             return rule_fail(p, RULE_INVALID, value.start, "invalid threshold");
+        return RULE_OK;
+    case RULE_KW_FLAGS:
+        if (!tcp_flags(p, value, opt)) {
+            opt->kind = RULE_KW_UNSUPPORTED;
+            opt->data.text = rule_span_of(value);
+            p->rule->has_unsupported = true;
+        }
         return RULE_OK;
     case RULE_KW_SID:
     case RULE_KW_REV: {
