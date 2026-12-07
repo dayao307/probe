@@ -26,14 +26,15 @@ enum file_flags {
 };
 
 struct file_msg {
-    uint64_t epoch, id, session, offset, end, total, message;
+    uint64_t epoch, id, session, offset, end, total, message, declared;
     uint32_t txn, len;
-    uint16_t name_len, host_len, uri_len;
+    uint16_t name_len, host_len, uri_len, mime_len;
     uint8_t source, action, flags;
     struct smb_file_key smb;
     union {
         struct {
-            uint8_t name[FILE_RESTORE_NAME], host[FILE_HTTP_HOST], uri[FILE_HTTP_URI];
+            uint8_t name[FILE_RESTORE_NAME], host[FILE_HTTP_HOST], uri[FILE_HTTP_URI],
+                mime[FILE_RESTORE_MIME];
         } begin;
         uint8_t data[FILE_CHUNK];
     } payload;

@@ -184,11 +184,52 @@ static struct file_slot *slot_new(struct file_restore *r, const struct file_msg 
     return NULL;
 }
 
+static struct file_result describe(const struct file_slot *s, uint32_t size, enum file_magic magic,
+                                   bool complete)
+{
+    struct file_result result = {
+        .id = s->result_id,
+        .session_id = s->key.session,
+        .declared_size = s->key.declared,
+        .smb_session_id = s->key.smb.smb_session_id,
+        .smb_create_message_id = s->key.smb.create_message_id,
+        .txn_seq = s->key.txn,
+        .size = size,
+        .source = s->key.source,
+        .magic = magic,
+        .complete = complete,
+        .name_len = s->key.name_len,
+        .mime_len = s->key.mime_len,
+        .upload = (s->key.flags & FILE_UPLOAD) != 0U,
+    };
+    memcpy(result.name, s->key.payload.begin.name, result.name_len);
+    memcpy(result.mime, s->key.payload.begin.mime, result.mime_len);
+    return result;
+}
+
+static void terminal(struct file_restore *r, const struct file_result *result)
+{
+    if (r->cfg.terminal != NULL) {
+        r->cfg.terminal(r->cfg.terminal_arg, result);
+    }
+}
+
 static void slot_free(struct file_restore *r, struct file_slot *s, bool incomplete)
 {
     if (s->kind == FILE_SLOT_OBJECT) {
         if (incomplete) {
             r->stats.incomplete++;
+            if (r->cfg.terminal != NULL) {
+                uint32_t size = 0U;
+                for (uint32_t i = 0U; i < s->spans; ++i) {
+                    size += s->span[i].end - s->span[i].start;
+                }
+                const enum file_magic magic = s->spans != 0U && s->span[0].start == 0U
+                                                  ? file_restore_magic(s->data, s->span[0].end)
+                                                  : FILE_UNKNOWN;
+                const struct file_result result = describe(s, size, magic, false);
+                terminal(r, &result);
+            }
         }
         const uint32_t parent = (uint32_t)(s - r->slots);
         for (uint32_t i = 0U; i < r->cfg.active_files; ++i) {
@@ -305,17 +346,7 @@ static void publish(struct file_restore *r, struct file_slot *s, uint32_t n)
         slot_free(r, s, false);
         return;
     }
-    struct file_result result = {
-        .id = s->result_id,
-        .session_id = s->key.session,
-        .txn_seq = s->key.txn,
-        .size = n,
-        .source = s->key.source,
-        .magic = magic,
-        .name_len = s->key.name_len,
-        .upload = (s->key.flags & FILE_UPLOAD) != 0U,
-    };
-    memcpy(result.name, s->key.payload.begin.name, result.name_len);
+    struct file_result result = describe(s, n, magic, true);
     if (file_hash(s->data, n, &result)) {
         const enum file_repo_status rc = file_repo_put(&r->repo, s->data, n, result.sha256);
         r->stats.repository_full += rc == FILE_REPO_FULL;
@@ -328,6 +359,7 @@ static void publish(struct file_restore *r, struct file_slot *s, uint32_t n)
     } else {
         r->stats.io_error++;
     }
+    terminal(r, &result);
     slot_free(r, s, false);
 }
 
@@ -502,6 +534,15 @@ uint32_t file_restore_drain(struct file_restore *r, uint32_t budget, uint64_t no
         }
     }
     return n;
+}
+
+void file_restore_finish(struct file_restore *r)
+{
+    if (r != NULL) {
+        for (uint32_t i = 0U; i < r->cfg.active_files; ++i) {
+            slot_free(r, &r->slots[i], true);
+        }
+    }
 }
 
 void file_restore_read_stats(const struct file_restore *r, struct file_restore_stats *out)
