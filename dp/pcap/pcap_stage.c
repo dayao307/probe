@@ -235,8 +235,7 @@ static uint32_t trigger_reason(const struct dp_pcap_policy *policy, uint32_t pol
     } else if (candidate && !alert && !ioc && !filter_store) {
         alert = true;
     }
-    if ((enabled & (1U << DP_PCAP_REASON_ALERT)) != 0U &&
-        (alert || (packet_flags & DP_PCAP_PKT_ALERT) != 0U)) {
+    if ((enabled & (1U << DP_PCAP_REASON_ALERT)) != 0U && alert) {
         return DP_PCAP_REASON_ALERT;
     }
     if ((enabled & (1U << DP_PCAP_REASON_IOC)) != 0U && ioc) {
@@ -296,7 +295,11 @@ static void process_one(struct dp_pcap_worker *worker, const struct dp_pcap_poli
             session->rule_match = session_match ? 1U : 0U;
         }
     }
-    if (session != NULL && session->triggered != 0U) {
+    const bool new_alert = (meta->flags & DP_PCAP_PKT_ALERT) != 0U &&
+                           (policy->enable_mask & (1U << DP_PCAP_REASON_ALERT)) != 0U;
+    if (new_alert) {
+        reason = DP_PCAP_REASON_ALERT;
+    } else if (session != NULL && session->triggered != 0U) {
         reason = session->triggered; /* 已触发会话沿用触发原因 / keep the trigger reason */
     } else {
         reason = trigger_reason(policy, policy_flags, flow_flags, session_match, rule_store(meta),
@@ -304,10 +307,11 @@ static void process_one(struct dp_pcap_worker *worker, const struct dp_pcap_poli
     }
     if (reason != DP_PCAP_REASON_NONE) {
         if (session != NULL) {
-            bool post = session->triggered != 0U;
+            bool post = session->triggered != 0U && !new_alert;
 
             if (!post) {
                 session->triggered = reason;
+                session->written_post = 0U;
                 session_replay(worker, batch, policy, session, index, session_id, snaplen);
             } else if (policy->post_packets != 0U &&
                        session->written_post >= policy->post_packets) {
