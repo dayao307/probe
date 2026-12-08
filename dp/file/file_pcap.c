@@ -3,11 +3,30 @@
 
 #include "file_test_util.h"
 
+#include <stdlib.h>
+#include <time.h>
+
+#include "file_detection.h"
 #include "../proto/ftp/ftp.h"
 #include "../proto/http/http.h"
 #include "../proto/smtp/mail.h"
 
 static struct file_restore *restore;
+static struct file_detection *detection;
+static bool output_failed;
+
+static bool print_event(void *arg, const uint8_t *event, size_t length)
+{
+    (void)arg;
+    struct dp_output_json json;
+    if (!dp_output_serialize(event, length, &json)) {
+        output_failed = true;
+        return false;
+    }
+    printf("%.*s\n", (int)json.length, json.data);
+    dp_output_json_clear(&json);
+    return true;
+}
 
 static void result(void *arg, const struct file_result *r)
 {
@@ -27,7 +46,27 @@ static bool start(void)
     if (restore == NULL) {
         struct file_restore_config cfg = file_test_config();
         cfg.complete = result;
-        restore = file_restore_create(&cfg);
+        const char *scanner = getenv("T44_TEST_SCANNER");
+        if (scanner != NULL) {
+            const unsigned cpu = (unsigned)sched_getcpu();
+            const struct file_detection_config scan = {
+                .scan = {.scanner = scanner,
+                         .rules = getenv("T44_TEST_RULES"),
+                         .cpus = &cpu,
+                         .processes = 1U,
+                         .queue_slots = 64U,
+                         .scan_seconds = 3U},
+                .identity = {"probe", "00112233445566778899aabbccddeeff"},
+                .emit = print_event,
+            };
+            cfg.directory = getenv("T44_TEST_REPOSITORY");
+            cfg.repository_bytes = 1048576U;
+            cfg.repository_files = 64U;
+            detection = file_detection_create(&scan, &cfg);
+            restore = file_detection_restore(detection);
+        } else {
+            restore = file_restore_create(&cfg);
+        }
     }
     return restore != NULL;
 }
@@ -35,7 +74,25 @@ static bool start(void)
 static void finish(void)
 {
     (void)file_restore_drain(restore, file_test_config().queue_slots, 0U);
-    file_restore_destroy(restore);
+    if (detection != NULL) {
+        const struct timespec pause = {.tv_nsec = 1000000L};
+        file_detection_flush(detection);
+        size_t pending = 0U;
+        for (unsigned i = 0U; i < 10000U; ++i) {
+            pending = file_detection_pump(detection);
+            if (pending == 0U) {
+                break;
+            }
+            (void)nanosleep(&pause, NULL);
+        }
+        file_detection_destroy(detection);
+        detection = NULL;
+        if (pending != 0U || output_failed) {
+            exit(EXIT_FAILURE);
+        }
+    } else {
+        file_restore_destroy(restore);
+    }
     restore = NULL;
 }
 

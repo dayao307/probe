@@ -59,8 +59,11 @@ uint64_t file_restore_http(void *arg, const struct http_file_event *e)
         m.id = file_new_id(r);
         m.action = FILE_BEGIN;
         m.total = UINT64_MAX;
+        m.declared = (e->flags & HTTP_FILE_F_HAS_LENGTH) != 0U ? e->content_length : UINT64_MAX;
         m.name_len = copy_text(m.payload.begin.name, sizeof(m.payload.begin.name), e->filename.data,
                                e->filename.length);
+        m.mime_len = copy_text(m.payload.begin.mime, FILE_RESTORE_MIME, e->content_type.data,
+                               e->content_type.length);
         if ((e->flags & HTTP_FILE_F_RANGE) != 0U || e->status == 206U) {
             if ((e->flags & (HTTP_FILE_F_RANGE | HTTP_FILE_F_DECODED)) != HTTP_FILE_F_RANGE ||
                 e->range_start > e->range_end || e->range_end >= e->range_total ||
@@ -72,6 +75,7 @@ uint64_t file_restore_http(void *arg, const struct http_file_event *e)
             m.offset = e->range_start;
             m.end = e->range_end + 1U;
             m.total = e->range_total;
+            m.declared = m.total;
             m.host_len =
                 copy_text(m.payload.begin.host, FILE_HTTP_HOST, e->host.data, e->host.length);
             m.uri_len =
@@ -111,6 +115,7 @@ uint64_t file_restore_mail(void *arg, const struct mail_file_event *e)
                          .session = e->session_id,
                          .txn = e->txn_seq,
                          .total = UINT64_MAX,
+                         .declared = UINT64_MAX,
                          .flags = e->direction == 0U ? FILE_UPLOAD : 0U};
     const unsigned bad =
         MAIL_FILE_F_LIMIT | MAIL_FILE_F_GAP | MAIL_FILE_F_ERROR | MAIL_FILE_F_TRUNCATED;
@@ -121,6 +126,8 @@ uint64_t file_restore_mail(void *arg, const struct mail_file_event *e)
         m.action = FILE_BEGIN;
         m.name_len = copy_text(m.payload.begin.name, sizeof(m.payload.begin.name), e->filename.data,
                                e->filename.length);
+        m.mime_len = copy_text(m.payload.begin.mime, FILE_RESTORE_MIME, e->content_type.data,
+                               e->content_type.length);
         return m.id != 0U && file_send(r, &m) ? m.id : 0U;
     case MAIL_FILE_DATA:
         m.action = FILE_DATA;
@@ -151,6 +158,7 @@ void file_restore_ftp(void *arg, const struct ftp_file *e)
                          .txn = rec->txn_seq,
                          .offset = e->offset,
                          .total = UINT64_MAX,
+                         .declared = UINT64_MAX,
                          .flags = rec->direction == FTP_UPLOAD ? FILE_UPLOAD : 0U};
     switch (e->action) {
     case FTP_FILE_BEGIN:
@@ -189,6 +197,7 @@ void file_restore_smb(void *arg, const struct smb_file_chunk *e)
                          .message = e->message_id,
                          .offset = e->offset,
                          .total = UINT64_MAX,
+                         .declared = UINT64_MAX,
                          .flags = (e->has_key ? FILE_KEY : 0U) | (e->write ? FILE_WRITE : 0U)};
     switch (e->phase) {
     case SMB_FILE_BEGIN:
