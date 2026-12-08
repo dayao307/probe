@@ -1,8 +1,8 @@
 # 探针控制面
 
-`ctl/` 使用 Go 1.22。本文介绍 T50 第 1 部分的 `probe-ctl`；[规则相关编译代码](rulecomp/)、[情报导入工具](ioc/)及[话单上传工具](xdrup/)各自独立。
+`ctl/` 使用 Go 1.22。本文介绍 T50 第 1、2 部分的 `probe-ctl`；源码编译复用 [rulecomp](rulecomp/)，情报快照由[情报导入工具](ioc/)生成，[话单上传工具](xdrup/)独立运行。
 
-## 使用
+## 配置管理
 
 ```sh
 cd ctl
@@ -40,12 +40,40 @@ runtime.flags=0
 - 大对象生产接收尚待接口评审；进程被强制终止时可能留下暂存文件，服务停止后可清理私有目录中的遗留文件。
 - 本分片命令提供本地运维入口，不提供守护进程、配置审计保留策略、Web API 或配置历史清理；保存记录不代表已下发。
 
+## 规则编译与签名升级
+
+升级命令独立于 PostgreSQL。支持四种组件：`rules`（Suricata 规则源码）、`feature`（T33 应用特征 JSON）、`intel`（T43 PIOC v1 快照）和 `program`（单个目标架构的数据面可执行文件；不展开归档）。清单、签名及载荷可分别来自本地文件或 HTTPS；拒绝跳转。部署方在探针外用 Ed25519 对清单的**原始字节**签名，设备预置原始 32 字节公钥，签名文件为原始 64 字节。格式如下（真实 `size` 和 `sha256` 分别为载荷字节数和 64 位十六进制字符摘要）：
+
+```json
+{"schema":1,"kind":"rules","version":"2026.12.08","arch":"any","size":123,"sha256":"<hex>"}
+```
+
+程序类 `arch` 为设备 Go 架构（`amd64` 或 `arm64`），数据类为 `any`。情报载荷上限 1 GiB（与数据面 IOC 加载器一致），特征和程序上限 256 MiB，规则源上限 32 MiB。规则升级在本机子进程调度 `rulecomp.Compile`，编译块模式 MPM 镜像；源文件包含解析失败、不支持或没有 fast pattern 的规则时拒绝激活，不静默丢规则。编译超时会终止子进程，镜像随设备 libhs 和架构生成，不能跨架构分发。
+
+```sh
+# 仅对明确部署的联调适配器发送库切换请求；不指向 T20 v2 套接字。
+probe-ctl -upgrade-root /var/lib/probe/upgrades -upgrade-key /etc/probe/updates.pub \
+  -library-socket /run/probe/library-test.sock upgrade rules manifest.json manifest.sig local.rules
+probe-ctl -upgrade-root /var/lib/probe/upgrades -library-socket /run/probe/library-test.sock upgrade-rollback rules
+probe-ctl -upgrade-root /var/lib/probe/upgrades upgrade-show rules
+# 程序升级示例：三个输入也可替换为独立的 HTTPS URL。
+probe-ctl -upgrade-root /var/lib/probe/upgrades -upgrade-key /etc/probe/updates.pub \
+  -program-hook /etc/probe/activate-probe-dp upgrade program dp.json dp.sig probe-dp.next
+```
+
+- 升级根目录的父目录必须存在并由可信部署方控制；根目录由当前服务用户独占（0700）。每个组件用独立进程间文件锁和 A/B 目录，保留不可变修订，通过原子切换 `<组件>/current/artifact` 选择候选版本。切换前持久化 pending 记录，激活确认后才推进当前和上一确认版本。`upgrade-show` 显示版本、pending 和切换历史；`upgrade-rollback` 将上一确认版本重新激活。一个根目录只能由对同一消费方负责的控制入口使用。
+- 激活失败或超时时，用独立的最多 10 秒恢复窗口重放上一确认版本（首次升级则恢复部署基线）。若恢复失败、进程中断或提交结果不明，检查 `upgrade-show`，以同一适配器执行 `upgrade-reconcile <组件>` 重新激活磁盘记录的确认版本；pending 未解决前不接受其他切换。升级命令默认超时 2 分钟；可用 `-timeout` 覆盖。无自动后台恢复、跨实例事务或旧修订/历史清理。
+- `-program-hook` 是部署方预置的可信绝对路径，不来自升级包。钩子接收候选文件绝对路径作为唯一参数，必须同步完成重启且确认该版本通过健康检查后才返回 0；首次升级失败时传空参数，要求恢复原安装基线。部署层负责实现具体服务重启/基线和健康检查（RPM/systemd 打包归 T54；看门狗归 T50 第 3 部分）。升级仅支持单个程序，不是整机安装器。
+- T20 v2 仅支持运行期配置；特征、情报和规则的解析及 RCU 激活由消费方负责。控制面仅显式连接[待评审的库切换适配器](../docs/interface-change/T50-库切换下发.md)，目前使用 Unix Socket 协议 mock 验证，未接入生产数据面，也未测量实际热生效时间。
+
 ## 需求对照
 
 | 需求 | 本分片 |
 |---|---|
-| DP-IF-01、DP-REL-06 | 配置版本持久化、T20 RCU 下发与回滚；共享内存适配器在协议级 mock 验证 |
-| UI-SYS-04、UI-SYS-05、UI-SYS-07 | 提供版本化配置基础；策略界面、库及程序升级、专用审计不在本分片 |
+| DP-IF-01、DP-REL-06 | 配置通过 T20 RCU 下发；库激活用待评审适配器验证，失败重放确认版本 |
+| DP-SEC-03、UI-SYS-05 | 签名验证、在线/离线升级、版本/历史展示与回滚；不含 Web UI |
+| DP-FLT-07 | 在控制面预编译本机规则镜像；生产热切换仍待接口评审 |
+| UI-SYS-04、UI-SYS-07 | 提供版本化配置基础；策略界面和专用审计不在本分片 |
 | DP-IF-02、UI-SYS-01/02/06 | 统计、设备状态、告警与看门狗安排在 T50 第 3 部分 |
 
 ## 测试与依赖
@@ -53,6 +81,7 @@ runtime.flags=0
 ```sh
 cd ctl
 PROBE_CTL_TEST_POSTGRES=1 go test -v -cover ./internal/ctlconfig ./cmd/probe-ctl
+go test -cover ./internal/ctlupgrade ./cmd/probe-ctl ./rulecomp
 ```
 
 PostgreSQL 端到端测试启动隔离的 `postgres:16-alpine` 容器（仅绑定随机本地端口），以协议级 Unix Socket mock 验证内联/共享内存下发、拒绝保留原版本及回滚。Docker 不可用时默认跳过集成测试；设为 `1` 可要求运行，设为 `0` 可只跑单元测试。
@@ -63,5 +92,6 @@ PostgreSQL 端到端测试启动隔离的 `postgres:16-alpine` 容器（仅绑�
 ## 进度记录
 
 - 已完成：T50 第 1 部分——配置持久化、版本管理、配置下发及回滚、协议级 mock 与 Docker 集成测试。
-- 未完成：共享内存生产接收端待评审；规则/情报/程序升级与回滚、设备管理功能留待后续分片。
-- 下一步：本分片 PR 合入后，开始 T50 第 2 部分（规则编译调度和升级回滚）。
+- 已完成：T50 第 2 部分——本机规则编译调度，特征/情报/程序签名升级，版本历史、回滚和恢复入口。
+- 未完成：共享内存配置生产接收和库热切换接口待评审；未接真实部署钩子；设备管理功能留待后续分片。
+- 下一步：本分片 PR 合入后，开始 T50 第 3 部分（看门狗、统计采集、Prometheus 与设备告警）。
