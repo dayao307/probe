@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -173,6 +174,8 @@ func TestSeqlockConcurrent(t *testing.T) {
 			atomic.StoreUint64(&words[1+1], hb)   // heartbeat @8
 			atomic.StoreUint64(&words[1+8], hb*3) // packets @64
 			atomic.StoreUint64(&words[0], seq+2)
+			// 真实写者每秒发布一次；留出间隙，避免读者在弱序/race 模式下始终撞上写窗口。
+			time.Sleep(20 * time.Microsecond)
 		}
 	}()
 	defer func() { stop.Store(true); wg.Wait() }()
