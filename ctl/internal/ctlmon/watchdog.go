@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -207,7 +208,14 @@ func (w *watchdog) writeCrashLog(now time.Time, c *child, reason string) {
 }
 
 func pruneCrashLogs(dir, prefix string) {
-	matches, _ := filepath.Glob(filepath.Join(dir, prefix+"*.log"))
+	all, _ := filepath.Glob(filepath.Join(dir, prefix+"*.log"))
+	var matches []string
+	for _, m := range all {
+		ts := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(m), prefix), ".log")
+		if _, err := strconv.ParseInt(ts, 10, 64); err == nil {
+			matches = append(matches, m)
+		}
+	}
 	if len(matches) <= maxCrashLogs {
 		return
 	}
@@ -263,6 +271,9 @@ func (w *watchdog) observe(ctx context.Context, now time.Time, snap *Snapshot) {
 		return
 	}
 	if hung && now.Sub(w.startedAt) >= w.th.startGrace() {
+		w.handleHang(ctx, now)
+	} else if w.execMode() && w.child != nil && now.Sub(w.failedAt) >= w.th.downGrace() {
+		// 子进程存活但始终未发布健康快照（如启动即挂死）：同样中止后由 reap 重新拉起。
 		w.handleHang(ctx, now)
 	}
 	if !w.execMode() && now.Sub(w.failedAt) >= w.th.downGrace() && now.Sub(w.forcedAt) >= w.th.downGrace() {

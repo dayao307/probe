@@ -309,3 +309,23 @@ func TestMonitorRun(t *testing.T) {
 		t.Fatalf("systemd 通知错误: %v", got)
 	}
 }
+
+func TestLinkAlarmsRemovedPort(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Instances = []InstanceConfig{{Name: "dp0", StatsSHM: "/dev/shm/x", Unit: "u.service"}}
+	m := New(cfg, "", discard)
+	in := m.insts[0]
+	in.wd.status = StatusUp
+	t0 := time.Unix(1000, 0)
+	in.snap = &Snapshot{PID: 1, Ports: []PortSnap{{}, {}}}
+	m.linkAlarms(t0, in)
+	m.linkAlarms(t0.Add(time.Duration(cfg.Thresholds.LinkIdleS)*time.Second), in)
+	if len(m.book.Active()) != 2 {
+		t.Fatalf("两口均应告警: %+v", m.book.Active())
+	}
+	in.snap = &Snapshot{PID: 1, Ports: []PortSnap{{}}}
+	m.linkAlarms(t0.Add(time.Duration(cfg.Thresholds.LinkIdleS+1)*time.Second), in)
+	if _, ok := m.book.Get("link_down:dp0:1"); ok {
+		t.Fatal("已移除端口的告警未恢复")
+	}
+}

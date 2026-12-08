@@ -70,7 +70,7 @@ probe-ctl -upgrade-root /var/lib/probe/upgrades -upgrade-key /etc/probe/updates.
 
 `probe-ctl monitor -config /etc/probe/monitor.json` 常驻运行（不受 `-timeout` 限制，SIGTERM 退出），实现于 `ctl/internal/ctlmon`：
 
-- **看门狗**（DP-REL-02）：每 200 ms 以 seqlock 读取 T20 统计共享内存（`run.stats_shm`，布局 v2，每次重新打开以跟随重启后的新文件）。心跳 `stale_ms`（缺省 2 s）不变或某核卡死超过 `stale_ms` 判为挂死，先发 SIGABRT 留 core dump；进程消失、状态非 running 或挂死超过 `down_grace_ms`（5 s）仍未恢复，则执行 `systemctl reset-failed` + `restart`。重启后 PID 变化记一次重启并产生 `process_restart` 告警，恢复耗时见 `probe_dp_last_recovery_seconds`。
+- **看门狗**（DP-REL-02）：每 200 ms 以 seqlock 读取 T20 统计共享内存（`run.stats_shm`，布局 v2，每次重新打开以跟随重启后的新文件）。心跳 `stale_ms`（缺省 2 s，须大于数据面 `run.stats_interval_ms`，建议 ≥ 2 倍，否则两次发布之间会误判挂死）不变或某核卡死超过 `stale_ms` 判为挂死，先发 SIGABRT 留 core dump；进程消失、状态非 running 或挂死超过 `down_grace_ms`（5 s）仍未恢复，则执行 `systemctl reset-failed` + `restart`。重启后 PID 变化记一次重启并产生 `process_restart` 告警，恢复耗时见 `probe_dp_last_recovery_seconds`。
   - `unit` 模式：数据面由 systemd 管理（推荐 `Restart=always`、`RestartSec=1`、`LimitCORE=infinity`），probe-ctl 只检测并兜底重启。
   - `exec` 模式：probe-ctl 直接拉起数据面子进程（独立进程组），退出后 `restart_delay_ms`（1 s）内重启，把退出原因和最后 64 KiB 输出写入 `crash_dir`（保留最近 50 份），并放开 RLIMIT_CORE 软上限。
   - probe-ctl 自身应以 `Type=notify`、`WatchdogSec=10`、`Restart=always` 运行：启动后发 `READY=1`，每个采集周期发 `WATCHDOG=1`。unit 文件归 T54 打包。

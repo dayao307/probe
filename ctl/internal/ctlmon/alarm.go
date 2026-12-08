@@ -72,6 +72,17 @@ func (b *AlarmBook) Raise(now time.Time, id, typ, severity, instance, detail str
 	b.record(*a)
 }
 
+// RaiseEvent 同 Raise，但告警已活动时也记录一次事件（用于每次发生都需留痕的重复事件，如进程重启）。
+// RaiseEvent is Raise, but also records an event when the alarm is already active (repeated occurrences).
+func (b *AlarmBook) RaiseEvent(now time.Time, id, typ, severity, instance, detail string) {
+	a, ok := b.active[id]
+	repeat := ok && a.Severity == severity
+	b.Raise(now, id, typ, severity, instance, detail)
+	if repeat {
+		b.record(*a)
+	}
+}
+
 // Clear 恢复告警（不存在时无操作）。
 // Clear resolves an alarm (no-op if absent).
 func (b *AlarmBook) Clear(now time.Time, id string) {

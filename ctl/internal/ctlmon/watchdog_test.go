@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -184,5 +185,43 @@ func TestTailBuffer(t *testing.T) {
 	_, _ = b.Write([]byte("end"))
 	if s := b.String(); len(s) != crashTail || !strings.HasSuffix(s, "end") {
 		t.Fatalf("尾部缓冲错误: %d", len(s))
+	}
+}
+
+func TestWatchdogExecStartupHang(t *testing.T) {
+	w := newWatchdog(InstanceConfig{Name: "dp0", Exec: []string{"/bin/sleep", "30"}}, testThresholds(),
+		"/bin/true", t.TempDir(), discard)
+	defer w.stop()
+	ctx := context.Background()
+	t0 := time.Now()
+	w.observe(ctx, t0, nil)
+	w.observe(ctx, t0.Add(2*time.Second), nil)
+	if !w.abortedAt.IsZero() {
+		t.Fatal("down_grace 内不应中止")
+	}
+	w.observe(ctx, t0.Add(6*time.Second), nil)
+	select {
+	case <-w.child.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("从未发布快照的子进程未被中止")
+	}
+	w.observe(ctx, t0.Add(6100*time.Millisecond), nil)
+	if w.starts != 2 {
+		t.Fatalf("中止后未重新拉起: starts=%d", w.starts)
+	}
+}
+
+func TestPruneCrashLogsPrefix(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < maxCrashLogs+3; i++ {
+		writeFile(t, filepath.Join(dir, "dp0-backup-"+strconv.Itoa(i)+".log"), "x")
+	}
+	writeFile(t, filepath.Join(dir, "dp0-123.log"), "x")
+	pruneCrashLogs(dir, "dp0-")
+	if _, err := os.Stat(filepath.Join(dir, "dp0-123.log")); err != nil {
+		t.Fatal("同前缀其他实例的日志挤掉了本实例日志")
+	}
+	if logs, _ := filepath.Glob(filepath.Join(dir, "dp0-backup-*.log")); len(logs) != maxCrashLogs+3 {
+		t.Fatalf("误删其他实例日志: %d", len(logs))
 	}
 }

@@ -141,9 +141,9 @@ func (m *Monitor) Run(ctx context.Context) error {
 		m.watchOnce(ctx)
 		if now := m.now(); !now.Before(next) {
 			m.collect(ctx)
-			_ = sdNotify("WATCHDOG=1")
 			next = now.Add(ms(m.cfg.IntervalMS))
 		}
+		_ = sdNotify("WATCHDOG=1")
 		select {
 		case <-ctx.Done():
 			for _, in := range m.insts {
@@ -255,7 +255,7 @@ func (m *Monitor) processAlarms(now time.Time, in *instState) {
 	th := m.cfg.Thresholds
 	name := in.cfg.Name
 	for _, ev := range in.wd.drainEvents() {
-		m.book.Raise(now, AlarmProcessRestart+":"+name, AlarmProcessRestart, SevWarning, name,
+		m.book.RaiseEvent(now, AlarmProcessRestart+":"+name, AlarmProcessRestart, SevWarning, name,
 			fmt.Sprintf("pid %d -> %d: %s", ev.OldPID, ev.NewPID, ev.Reason))
 		in.restartEnd = now.Add(time.Duration(th.RestartHoldS) * time.Second)
 	}
@@ -286,6 +286,9 @@ func (m *Monitor) linkAlarms(now time.Time, in *instState) {
 		return
 	}
 	if in.rxPID != s.PID || len(in.rxLast) != len(s.Ports) {
+		for i := len(s.Ports); i < len(in.rxLast); i++ {
+			m.book.Clear(now, fmt.Sprintf("%s:%s:%d", AlarmLinkDown, in.cfg.Name, i))
+		}
 		in.rxPID, in.rxLast, in.rxChange = s.PID, make([]uint64, len(s.Ports)), make([]time.Time, len(s.Ports))
 		for i, p := range s.Ports {
 			in.rxLast[i], in.rxChange[i] = p.IPackets, now
@@ -494,20 +497,20 @@ func (m *Monitor) publish(ctx context.Context, now time.Time, host HostStats) er
 			[]string{"LTRIM", key + ":series", "0", strconv.Itoa(m.cfg.Redis.SeriesLen - 1)},
 			[]string{"EXPIRE", key + ":series", seriesTTL})
 	}
-	cmds = append(cmds, procs, []string{"EXPIRE", p + ":device:processes", ttl},
-		[]string{"HSET", p + ":device:status", "cpus", mustJSON(host.CPUs),
-			"memory", mustJSON(map[string]uint64{"total_bytes": host.MemTotal, "available_bytes": host.MemAvailable}),
-			"disks", mustJSON(host.Disks), "temperatures", mustJSON(host.Temps),
-			"uptime_s", strconv.FormatFloat(host.UptimeSec, 'f', 0, 64), "time_synced", strconv.FormatBool(host.TimeSynced),
-			"updated_ms", nowMS},
+	cmds = append(cmds, []string{"HSET", p + ":device:status", "cpus", mustJSON(host.CPUs),
+		"memory", mustJSON(map[string]uint64{"total_bytes": host.MemTotal, "available_bytes": host.MemAvailable}),
+		"disks", mustJSON(host.Disks), "temperatures", mustJSON(host.Temps),
+		"uptime_s", strconv.FormatFloat(host.UptimeSec, 'f', 0, 64), "time_synced", strconv.FormatBool(host.TimeSynced),
+		"updated_ms", nowMS},
 		[]string{"EXPIRE", p + ":device:status", ttl})
-	cmds = append(cmds, []string{"MULTI"}, []string{"DEL", p + ":alarm:active"})
+	cmds = append(cmds, []string{"MULTI"}, []string{"DEL", p + ":device:processes"}, procs,
+		[]string{"EXPIRE", p + ":device:processes", ttl}, []string{"DEL", p + ":alarm:active"})
 	if active := m.book.Active(); len(active) > 0 {
 		hset := []string{"HSET", p + ":alarm:active"}
 		for _, a := range active {
 			hset = append(hset, a.ID, mustJSON(a))
 		}
-		cmds = append(cmds, hset)
+		cmds = append(cmds, hset, []string{"EXPIRE", p + ":alarm:active", ttl})
 	}
 	cmds = append(cmds, []string{"EXEC"})
 	pending := m.book.Pending()
