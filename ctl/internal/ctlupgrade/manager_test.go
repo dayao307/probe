@@ -179,6 +179,30 @@ func TestPackageVerification(t *testing.T) {
 	}
 }
 
+func TestIntelManifestSize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int64
+		ok   bool
+	}{
+		{"above-default-cap", 512 << 20, true},
+		{"at-ioc-cap", 1 << 30, true},
+		{"above-ioc-cap", (1 << 30) + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key, src := packageFixture(t, Intel, "v1", "fixture", func(m *manifest) { m.Size = tc.size })
+			got, err := verifyManifest(deadline(t), Intel, key, src)
+			if tc.ok {
+				if err != nil || got.Size != tc.size {
+					t.Fatalf("manifest size = %d, err = %v, want %d", got.Size, err, tc.size)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "metadata") {
+				t.Fatalf("oversize manifest error = %v", err)
+			}
+		})
+	}
+}
+
 func TestHTTPSPackage(t *testing.T) {
 	key, src := packageFixture(t, Intel, "v1", "pioc fixture", nil)
 	files := map[string]string{"/manifest": src.Manifest, "/signature": src.Signature, "/payload": src.Payload}

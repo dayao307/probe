@@ -48,7 +48,7 @@ runtime.flags=0
 {"schema":1,"kind":"rules","version":"2026.12.08","arch":"any","size":123,"sha256":"<hex>"}
 ```
 
-程序类 `arch` 为设备 Go 架构（`amd64` 或 `arm64`），数据类为 `any`。载荷上限 256 MiB，规则源上限 32 MiB。规则升级在本机子进程调度 `rulecomp.Compile`，编译块模式 MPM 镜像；源文件包含解析失败、不支持或没有 fast pattern 的规则时拒绝激活，不静默丢规则。编译超时会终止子进程，镜像随设备 libhs 和架构生成，不能跨架构分发。
+程序类 `arch` 为设备 Go 架构（`amd64` 或 `arm64`），数据类为 `any`。情报载荷上限 1 GiB（与数据面 IOC 加载器一致），特征和程序上限 256 MiB，规则源上限 32 MiB。规则升级在本机子进程调度 `rulecomp.Compile`，编译块模式 MPM 镜像；源文件包含解析失败、不支持或没有 fast pattern 的规则时拒绝激活，不静默丢规则。编译超时会终止子进程，镜像随设备 libhs 和架构生成，不能跨架构分发。
 
 ```sh
 # 仅对明确部署的联调适配器发送库切换请求；不指向 T20 v2 套接字。

@@ -23,6 +23,8 @@ import (
 const (
 	maxManifest = 8 << 10
 	maxPayload  = 256 << 20
+	// 与数据面 IOC_LOAD_MAX_FILE_BYTES 对齐 / Matches the data-plane IOC_LOAD_MAX_FILE_BYTES.
+	maxIntelPayload = 1 << 30
 	// MaxRuleSourceSize 限制签名规则输入 / Maximum signed rule source size in bytes.
 	MaxRuleSourceSize = 32 << 20
 )
@@ -155,8 +157,11 @@ func verifyManifest(ctx context.Context, kind Kind, keyPath string, src Sources)
 		return m, fmt.Errorf("decode signed manifest: %w", err)
 	}
 	limit := int64(maxPayload)
-	if kind == Rules {
+	switch kind {
+	case Rules:
 		limit = MaxRuleSourceSize
+	case Intel:
+		limit = maxIntelPayload
 	}
 	arch := "any"
 	if kind == Program {
