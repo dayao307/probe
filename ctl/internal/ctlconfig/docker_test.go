@@ -2,9 +2,11 @@ package ctlconfig
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,8 +16,24 @@ func docker(t *testing.T, timeout time.Duration, args ...string) (string, error)
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	output, err := exec.CommandContext(ctx, "docker", args...).Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return strings.TrimSpace(string(exitErr.Stderr)), err
+	}
 	return strings.TrimSpace(string(output)), err
+}
+
+func TestDockerOutputExcludesPullProgress(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	const script = "#!/bin/sh\nprintf '拉取镜像\\n' >&2\nprintf 'container-id\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := docker(t, time.Second, "run"); err != nil || out != "container-id" {
+		t.Fatalf("容器 ID 包含其他输出: %q, %v", out, err)
+	}
 }
 
 func testPostgres(t *testing.T, isolation string) *Store {
