@@ -44,7 +44,7 @@ func parse(args []string, out io.Writer) (command, error) {
 	fs.DurationVar(&cmd.timeout, "timeout", 10*time.Second, "命令超时")
 	cmd.upgrade.flags(fs)
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(out, "用法：probe-ctl [选项] init | save <文件> | show | apply <版本> | rollback | reconcile"+upgradeUsage)
+		_, _ = fmt.Fprintln(out, "用法：probe-ctl [选项] init | save <文件> | show | apply <版本> | rollback | reconcile"+upgradeUsage+monitorUsage)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -146,6 +146,9 @@ func (cmd command) execute(ctx context.Context, s store, log *slog.Logger) error
 func run(parent context.Context, args []string, dsn string, log *slog.Logger) error {
 	if len(args) > 0 && args[0] == compileWorker {
 		return compileRules(args[1:])
+	}
+	if len(args) > 0 && args[0] == "monitor" {
+		return runMonitor(parent, args[1:], os.Stderr, log)
 	}
 	cmd, err := parse(args, os.Stderr)
 	if err != nil {
