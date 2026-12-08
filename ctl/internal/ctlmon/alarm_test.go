@@ -48,10 +48,10 @@ func TestAlarmRaiseEvent(t *testing.T) {
 	b := NewAlarmBook()
 	now := time.UnixMilli(1000)
 	b.RaiseEvent(now, "r", AlarmProcessRestart, SevWarning, "dp0", "1")
-	b.RaiseEvent(now, "r", AlarmProcessRestart, SevWarning, "dp0", "2")
+	b.RaiseEvent(time.UnixMilli(2000), "r", AlarmProcessRestart, SevWarning, "dp0", "2")
 	b.RaiseEvent(now, "r", AlarmProcessRestart, SevMajor, "dp0", "3")
 	p := b.Pending()
-	if len(p) != 3 || p[1].Detail != "2" || p[2].Severity != SevMajor {
+	if len(p) != 3 || p[1].Detail != "2" || p[1].RaisedMS != 2000 || p[2].Severity != SevMajor {
 		t.Fatalf("重复事件未逐次记录: %+v", p)
 	}
 }

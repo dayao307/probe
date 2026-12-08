@@ -272,7 +272,8 @@ func (w *watchdog) observe(ctx context.Context, now time.Time, snap *Snapshot) {
 	}
 	if hung && now.Sub(w.startedAt) >= w.th.startGrace() {
 		w.handleHang(ctx, now)
-	} else if w.execMode() && w.child != nil && now.Sub(w.failedAt) >= w.th.downGrace() {
+	} else if w.execMode() && w.child != nil && now.Sub(w.failedAt) >= w.th.downGrace() &&
+		now.Sub(w.startedAt) >= w.th.downGrace() {
 		// 子进程存活但始终未发布健康快照（如启动即挂死）：同样中止后由 reap 重新拉起。
 		w.handleHang(ctx, now)
 	}

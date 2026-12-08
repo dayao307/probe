@@ -79,7 +79,9 @@ func (b *AlarmBook) RaiseEvent(now time.Time, id, typ, severity, instance, detai
 	repeat := ok && a.Severity == severity
 	b.Raise(now, id, typ, severity, instance, detail)
 	if repeat {
-		b.record(*a)
+		ev := *a
+		ev.RaisedMS = now.UnixMilli()
+		b.record(ev)
 	}
 }
 

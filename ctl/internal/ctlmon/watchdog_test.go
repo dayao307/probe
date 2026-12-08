@@ -206,8 +206,12 @@ func TestWatchdogExecStartupHang(t *testing.T) {
 		t.Fatal("从未发布快照的子进程未被中止")
 	}
 	w.observe(ctx, t0.Add(6100*time.Millisecond), nil)
-	if w.starts != 2 {
+	if w.starts != 2 || !w.abortedAt.IsZero() {
 		t.Fatalf("中止后未重新拉起: starts=%d", w.starts)
+	}
+	w.observe(ctx, t0.Add(6200*time.Millisecond), nil)
+	if !w.abortedAt.IsZero() {
+		t.Fatal("新拉起的子进程不应立即被中止")
 	}
 }
 
