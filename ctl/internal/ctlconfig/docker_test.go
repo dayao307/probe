@@ -2,6 +2,7 @@ package ctlconfig
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -17,7 +18,7 @@ func docker(t *testing.T, timeout time.Duration, args ...string) (string, error)
 	return strings.TrimSpace(string(output)), err
 }
 
-func testPostgres(t *testing.T) *Store {
+func testPostgres(t *testing.T, isolation string) *Store {
 	t.Helper()
 	switch os.Getenv("PROBE_CTL_TEST_POSTGRES") {
 	case "0":
@@ -43,7 +44,11 @@ func testPostgres(t *testing.T) *Store {
 	if err != nil {
 		t.Fatalf("获取容器端口失败: %v: %s", err, addr)
 	}
-	store, err := OpenStore("postgres://postgres:probe_test@" + addr + "/postgres?sslmode=disable")
+	dsn := "postgres://postgres:probe_test@" + addr + "/postgres?sslmode=disable"
+	if isolation != "" {
+		dsn += "&default_transaction_isolation=" + url.QueryEscape(isolation)
+	}
+	store, err := OpenStore(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +71,7 @@ func testPostgres(t *testing.T) *Store {
 }
 
 func TestDockerPostgresPublishRollback(t *testing.T) {
-	store := testPostgres(t)
+	store := testPostgres(t, "")
 	dir := tmpfs(t)
 	first, second, rejected := config("1"), largeConfig(), config("65536")
 	path := socketMock(t, dir,
@@ -131,6 +136,92 @@ func TestDockerPostgresPublishRollback(t *testing.T) {
 	}
 	if got, err := store.Reconcile(ctx, path, dp); err != nil || got != (Active{Version: v1, Previous: v2, DPVersion: 5}) {
 		t.Fatalf("重新下发: %+v, %v", got, err)
+	}
+}
+
+type transportFunc func(context.Context, []byte) (uint32, error)
+
+func (f transportFunc) Apply(ctx context.Context, payload []byte) (uint32, error) {
+	return f(ctx, payload)
+}
+
+func TestDockerPostgresConcurrentApply(t *testing.T) {
+	s := testPostgres(t, "repeatable read")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const instance = "concurrent"
+	if err := s.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var isolation string
+	if err := s.db.QueryRowContext(ctx, "SHOW default_transaction_isolation").Scan(&isolation); err != nil || isolation != "repeatable read" {
+		t.Fatalf("会话默认隔离级别 = %q, %v", isolation, err)
+	}
+	v1, err := s.Save(ctx, instance, config("1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := s.Save(ctx, instance, config("2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	firstEntered, releaseFirst := make(chan struct{}), make(chan struct{})
+	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := s.Apply(ctx, instance, v1, transportFunc(func(ctx context.Context, _ []byte) (uint32, error) {
+			close(firstEntered)
+			select {
+			case <-releaseFirst:
+				return 2, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}))
+		firstDone <- err
+	}()
+	select {
+	case <-firstEntered:
+	case err := <-firstDone:
+		t.Fatalf("第一次下发未到达数据面: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	go func() {
+		_, err := s.Apply(ctx, instance, v2, transportFunc(func(context.Context, []byte) (uint32, error) {
+			return 3, nil
+		}))
+		secondDone <- err
+	}()
+	// 确认第二笔事务已在 PostgreSQL 等锁，而非等到第一笔提交后才开始。
+	for {
+		var waiting bool
+		err := s.db.QueryRowContext(ctx,
+			"SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)").Scan(&waiting)
+		if err != nil {
+			t.Fatalf("查询等待锁的事务: %v", err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-secondDone:
+			t.Fatalf("第二次下发在第一笔提交前结束: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("第一次下发: %v", err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("第二次下发: %v", err)
+	}
+	if got, err := s.Current(ctx, instance); err != nil || got != (Active{Version: v2, Previous: v1, DPVersion: 3}) {
+		t.Fatalf("生效记录与按序下发结果不一致: %+v, %v", got, err)
 	}
 }
 

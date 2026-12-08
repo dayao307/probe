@@ -122,7 +122,8 @@ func (s *Store) activate(ctx context.Context, instance string, id int64, rollbac
 	if _, ok := ctx.Deadline(); !ok {
 		return Active{}, errors.New("下发事务必须设置截止时间")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	// 等锁后的查询必须取得新快照，才能读到上一笔事务提交的生效版本。
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return Active{}, fmt.Errorf("启动配置下发事务: %w", err)
 	}
