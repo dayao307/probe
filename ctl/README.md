@@ -66,6 +66,53 @@ probe-ctl -upgrade-root /var/lib/probe/upgrades -upgrade-key /etc/probe/updates.
 - `-program-hook` 是部署方预置的可信绝对路径，不来自升级包。钩子接收候选文件绝对路径作为唯一参数，必须同步完成重启且确认该版本通过健康检查后才返回 0；首次升级失败时传空参数，要求恢复原安装基线。部署层负责实现具体服务重启/基线和健康检查（RPM/systemd 打包归 T54；看门狗归 T50 第 3 部分）。升级仅支持单个程序，不是整机安装器。
 - T20 v2 仅支持运行期配置；特征、情报和规则的解析及 RCU 激活由消费方负责。控制面仅显式连接[待评审的库切换适配器](../docs/interface-change/T50-库切换下发.md)，目前使用 Unix Socket 协议 mock 验证，未接入生产数据面，也未测量实际热生效时间。
 
+## 看门狗、统计与设备告警
+
+`probe-ctl monitor -config /etc/probe/monitor.json` 常驻运行（不受 `-timeout` 限制，SIGTERM 退出），实现于 `ctl/internal/ctlmon`：
+
+- **看门狗**（DP-REL-02）：每 200 ms 以 seqlock 读取 T20 统计共享内存（`run.stats_shm`，布局 v2，每次重新打开以跟随重启后的新文件）。心跳 `stale_ms`（缺省 2 s）不变或某核卡死超过 `stale_ms` 判为挂死，先发 SIGABRT 留 core dump；进程消失、状态非 running 或挂死超过 `down_grace_ms`（5 s）仍未恢复，则执行 `systemctl reset-failed` + `restart`。重启后 PID 变化记一次重启并产生 `process_restart` 告警，恢复耗时见 `probe_dp_last_recovery_seconds`。
+  - `unit` 模式：数据面由 systemd 管理（推荐 `Restart=always`、`RestartSec=1`、`LimitCORE=infinity`），probe-ctl 只检测并兜底重启。
+  - `exec` 模式：probe-ctl 直接拉起数据面子进程（独立进程组），退出后 `restart_delay_ms`（1 s）内重启，把退出原因和最后 64 KiB 输出写入 `crash_dir`（保留最近 50 份），并放开 RLIMIT_CORE 软上限。
+  - probe-ctl 自身应以 `Type=notify`、`WatchdogSec=10`、`Restart=always` 运行：启动后发 `READY=1`，每个采集周期发 `WATCHDOG=1`。unit 文件归 T54 打包。
+- **统计写 Redis**（DP-IF-02、UI-SYS-01/02）：每 `interval_ms`（1 s）一次流水线写入；64 位计数以十进制字符串保存，不回绕。
+
+  | 键 | 类型 | 内容 |
+  |---|---|---|
+  | `<prefix>:dp:<实例>:stats` | hash | 全部快照计数、`processing_drops`、过载级别/信号、核卡死数、pps、看门狗状态与重启次数 |
+  | `<prefix>:dp:<实例>:ports` / `:cores` | hash | 每口（imissed/rx_nombuf/pps/bps）与每核（角色、心跳、包/丢包/ring 满、pps）JSON |
+  | `<prefix>:dp:<实例>:series` | list | 秒级时序 JSON，保留 `series_len`（300）条 |
+  | `<prefix>:device:status` / `:processes` | hash | CPU（区分数据面/控制面核）、内存、磁盘、温度、运行时长、时间同步；各实例进程状态 |
+  | `<prefix>:alarm:active` | hash | 活动告警（MULTI/EXEC 原子替换） |
+  | `<prefix>:alarm:events` | list | 产生/升降级/恢复事件，保留 1000 条；Redis 不可用时内存暂存最多 1000 条 |
+
+  状态类键 TTL 为 `10×interval+30 s`，进程退出后自然过期。Redis 密码只从环境变量 `PROBE_CTL_REDIS_PASSWORD` 读取。
+- **Prometheus**：`metrics_listen`（缺省 `127.0.0.1:9469`）提供 `/metrics`（`probe_dp_*`、`probe_host_*`、`probe_alarm_*`、`probe_ctl_redis_*`）和 `/healthz`。计数器在 Prometheus 中为 float64，超过 2^53 损失精度，精确值以 Redis 为准。
+- **设备告警**（UI-SYS-06）：
+
+  | 类型 | 级别 | 产生 / 恢复 |
+  |---|---|---|
+  | `process_down` | critical | 非健康持续 `process_alarm_ms`（3 s）/ 恢复健康 |
+  | `process_restart` | warning | 观察到 PID 变化 / `restart_hold_s`（300 s）后 |
+  | `link_down` | major | 端口 `link_idle_s`（60 s）无收包 / 恢复收包 |
+  | `packet_loss` | major | `loss_window_s`（10 s）内（imissed+rx_nombuf+软件丢包）/ 总量 > `loss_ratio`（0.1%）且样本 ≥ `loss_min_packets` / 低于阈值一半 |
+  | `disk_full` | major | 使用率 ≥ `disk_high`（90%）/ < `disk_low`（85%） |
+  | `output_down` | major | probe-xdr-up 汇总有待传文件、最近失败晚于成功且 `output_stall_s`（300 s）无成功 / 失败早于成功或无待传 |
+  | `time_unsync` | major | 内核 `adjtimex` 报未同步或最大误差 > `time_max_error_ms`（500 ms）/ 恢复 |
+  | `license_expiry` | warning/critical | 到期前 `license_warn_days`（30 天）/ 已过期 |
+
+最小配置（未知字段报错，其余取缺省值）：
+
+```json
+{
+  "instances": [{"name": "dp0", "stats_shm": "/dev/shm/probe-dp-stats", "unit": "probe-dp.service"}],
+  "redis": {"addr": "127.0.0.1:6379", "prefix": "probe"},
+  "crash_dir": "/var/log/probe/crash",
+  "disk_paths": ["/", "/data"],
+  "dataplane_cpus": [2, 3, 4, 5],
+  "license_expires": "2027-12-31"
+}
+```
+
 ## 需求对照
 
 | 需求 | 本分片 |
@@ -74,7 +121,10 @@ probe-ctl -upgrade-root /var/lib/probe/upgrades -upgrade-key /etc/probe/updates.
 | DP-SEC-03、UI-SYS-05 | 签名验证、在线/离线升级、版本/历史展示与回滚；不含 Web UI |
 | DP-FLT-07 | 在控制面预编译本机规则镜像；生产热切换仍待接口评审 |
 | UI-SYS-04、UI-SYS-07 | 提供版本化配置基础；策略界面和专用审计不在本分片 |
-| DP-IF-02、UI-SYS-01/02/06 | 统计、设备状态、告警与看门狗安排在 T50 第 3 部分 |
+| DP-REL-02 | 心跳/卡死核检测，SIGABRT 留 core，systemd 或 exec 模式重启；缺省参数按 ≤10 s 恢复设计（未与真实数据面实测），exec 模式保存崩溃日志 |
+| DP-REL-04、DP-IF-02 | 网卡 imissed/rx_nombuf、ring 满、处理丢包分级上报；每秒写 Redis 与 Prometheus，64 位计数不回绕 |
+| UI-SYS-01/02 | CPU（数据面/控制面核）、内存、磁盘、温度、运行时长、进程状态；端口速率、核负载、过载级别；风扇/电源无标准接口未采集 |
+| UI-SYS-06 | 链路（收包停滞近似）、丢包、磁盘满、输出中断、进程重启/停止、时间不同步、许可到期告警 |
 
 ## 测试与依赖
 
@@ -82,6 +132,7 @@ probe-ctl -upgrade-root /var/lib/probe/upgrades -upgrade-key /etc/probe/updates.
 cd ctl
 PROBE_CTL_TEST_POSTGRES=1 go test -v -cover ./internal/ctlconfig ./cmd/probe-ctl
 go test -cover ./internal/ctlupgrade ./cmd/probe-ctl ./rulecomp
+go test -race -cover ./internal/ctlmon
 ```
 
 PostgreSQL 端到端测试启动隔离的 `postgres:16-alpine` 容器（仅绑定随机本地端口），以协议级 Unix Socket mock 验证内联/共享内存下发、拒绝保留原版本及回滚。Docker 不可用时默认跳过集成测试；设为 `1` 可要求运行，设为 `0` 可只跑单元测试。
@@ -93,5 +144,7 @@ PostgreSQL 端到端测试启动隔离的 `postgres:16-alpine` 容器（仅绑�
 
 - 已完成：T50 第 1 部分——配置持久化、版本管理、配置下发及回滚、协议级 mock 与 Docker 集成测试。
 - 已完成：T50 第 2 部分——本机规则编译调度，特征/情报/程序签名升级，版本历史、回滚和恢复入口。
-- 未完成：共享内存配置生产接收和库热切换接口待评审；未接真实部署钩子；设备管理功能留待后续分片。
-- 下一步：本分片 PR 合入后，开始 T50 第 3 部分（看门狗、统计采集、Prometheus 与设备告警）。
+- 未完成：共享内存配置生产接收和库热切换接口待评审；未接真实部署钩子。
+- 已完成：T50 第 3 部分——`probe-ctl monitor` 看门狗（systemd/exec）、统计写 Redis、Prometheus 指标、设备状态与告警。
+- 未完成：链路状态待 [T50 端口链路状态](../docs/interface-change/T50-端口链路状态.md) 评审；风扇/电源未采集；未与真实 DPDK 数据面和 systemd 单元联调（单元归 T54）；许可到期日暂由配置提供。
+- 下一步：本分片 PR 合入后，开始 T51 probe-ana。
