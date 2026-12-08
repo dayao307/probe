@@ -32,6 +32,7 @@ type command struct {
 	version int64
 	dp      ctlconfig.DataPlane
 	timeout time.Duration
+	upgrade upgradeCommand
 }
 
 func parse(args []string, out io.Writer) (command, error) {
@@ -41,8 +42,9 @@ func parse(args []string, out io.Writer) (command, error) {
 	fs.StringVar(&cmd.dp.Socket, "socket", "", "数据面控制套接字绝对路径")
 	fs.StringVar(&cmd.dp.SHMDir, "shm-dir", "", "启用待评审的大对象适配器；仅供联调")
 	fs.DurationVar(&cmd.timeout, "timeout", 10*time.Second, "命令超时")
+	cmd.upgrade.flags(fs)
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(out, "用法：probe-ctl [选项] init | save <文件> | show | apply <版本> | rollback | reconcile")
+		_, _ = fmt.Fprintln(out, "用法：probe-ctl [选项] init | save <文件> | show | apply <版本> | rollback | reconcile"+upgradeUsage)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -72,6 +74,9 @@ func parse(args []string, out io.Writer) (command, error) {
 		if len(args) != 1 {
 			return cmd, errors.New("该命令不接受额外参数")
 		}
+	case "upgrade", "upgrade-show", "upgrade-rollback", "upgrade-reconcile":
+		err := parseUpgrade(&cmd, fs, args[1:])
+		return cmd, err
 	default:
 		return cmd, errors.New("未知命令（参见 -help）")
 	}
@@ -139,12 +144,18 @@ func (cmd command) execute(ctx context.Context, s store, log *slog.Logger) error
 }
 
 func run(parent context.Context, args []string, dsn string, log *slog.Logger) error {
+	if len(args) > 0 && args[0] == compileWorker {
+		return compileRules(args[1:])
+	}
 	cmd, err := parse(args, os.Stderr)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, cmd.timeout)
 	defer cancel()
+	if cmd.upgrade.kind != "" {
+		return cmd.upgrade.execute(ctx, cmd.name, log)
+	}
 	s, err := ctlconfig.OpenStore(dsn)
 	if err != nil {
 		return err
@@ -158,7 +169,7 @@ func main() {
 	defer stop()
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(ctx, os.Args[1:], os.Getenv("PROBE_CTL_PG_DSN"), log); err != nil && !errors.Is(err, flag.ErrHelp) {
-		slog.Error("probe-ctl 命令失败", "error", err)
+		slog.Error("probe-ctl command failed", "error", err)
 		os.Exit(1)
 	}
 }
