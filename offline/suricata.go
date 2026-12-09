@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -146,12 +147,9 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 		_ = os.RemoveAll(tmpDir)
 	}()
 
-	configPath := r.cfg.ConfigFile
-	if strings.TrimSpace(configPath) == "" {
-		configPath = filepath.Join(tmpDir, "suricata.yaml")
-		if err := os.WriteFile(configPath, []byte(minimalSuricataYAML), 0o600); err != nil {
-			return fmt.Errorf("写入默认 Suricata 配置: %w", err)
-		}
+	configPath, err := prepareSuricataConfig(r.cfg.ConfigFile, tmpDir)
+	if err != nil {
+		return err
 	}
 
 	args := []string{
@@ -181,7 +179,7 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 		return fmt.Errorf("执行 Suricata 进程失败: %w", err)
 	}
 
-	evePath := resolveEVEPath(r.cfg.ConfigFile, tmpDir)
+	evePath := filepath.Join(tmpDir, "eve.json")
 	eveFile, err := os.Open(evePath)
 	if err != nil {
 		return fmt.Errorf("打开 Suricata EVE 输出 %s 失败（请检查 eve-log 配置）: %w", evePath, err)
@@ -202,115 +200,39 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 	return nil
 }
 
-func resolveEVEPath(configPath, logDir string) string {
-	filename := "eve.json"
-	if strings.TrimSpace(configPath) != "" {
-		if raw, err := os.ReadFile(configPath); err == nil {
-			if parsed := eveFilenameFromYAML(string(raw)); parsed != "" {
-				filename = parsed
-			}
+// prepareSuricataConfig 在独立临时目录中生成本次回扫使用的 Suricata YAML。
+// 指定外部配置时通过 include 继承其 vars/app-layer/stream 等参数，并覆写 outputs
+// 将告警统一输出到隔离目录的 eve.json，避免绝对路径追加串流、多 EVE 拆分或禁用段导致漏报。
+func prepareSuricataConfig(userConfig, tmpDir string) (string, error) {
+	configPath := filepath.Join(tmpDir, "suricata.yaml")
+	if strings.TrimSpace(userConfig) == "" {
+		if err := os.WriteFile(configPath, []byte(minimalSuricataYAML), 0o600); err != nil {
+			return "", fmt.Errorf("写入默认 Suricata 配置: %w", err)
 		}
+		return configPath, nil
 	}
-	if filepath.IsAbs(filename) {
-		return filename
+	absUserConfig, err := filepath.Abs(userConfig)
+	if err != nil {
+		return "", fmt.Errorf("解析自定义 Suricata 配置路径: %w", err)
 	}
-	return filepath.Join(logDir, filename)
-}
-
-func stripYAMLComment(line string) string {
-	var inSingle, inDouble bool
-	for i := 0; i < len(line); i++ {
-		switch line[i] {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			}
-		case '#':
-			if !inSingle && !inDouble {
-				return line[:i]
-			}
-		}
+	if _, err := os.Stat(absUserConfig); err != nil {
+		return "", fmt.Errorf("检查自定义 Suricata 配置 %s: %w", absUserConfig, err)
 	}
-	return line
-}
-
-func unquoteYAMLValue(raw string) string {
-	val := strings.TrimSpace(raw)
-	if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-		return val[1 : len(val)-1]
+	wrapper := fmt.Sprintf(`%%YAML 1.1
+---
+include: %s
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      types:
+        - alert:
+            payload: yes
+            metadata: yes
+`, strconv.Quote(absUserConfig))
+	if err := os.WriteFile(configPath, []byte(wrapper), 0o600); err != nil {
+		return "", fmt.Errorf("写入 Suricata 包装配置: %w", err)
 	}
-	return val
-}
-
-// eveFilenameFromYAML 从自定义 Suricata YAML 的 outputs.eve-log 段提取 filename。
-func eveFilenameFromYAML(content string) string {
-	inEve := false
-	eveIndent := -1
-	enabled := true
-	currentFile := ""
-	fallbackFile := ""
-
-	flushBlock := func() (string, bool) {
-		if !inEve {
-			return "", false
-		}
-		inEve = false
-		if currentFile != "" {
-			if enabled {
-				return currentFile, true
-			}
-			if fallbackFile == "" {
-				fallbackFile = currentFile
-			}
-		}
-		return "", false
-	}
-
-	for _, rawLine := range strings.Split(content, "\n") {
-		cleaned := strings.TrimRight(stripYAMLComment(rawLine), " \t\r")
-		trimmed := strings.TrimLeft(cleaned, " \t")
-		if trimmed == "" {
-			continue
-		}
-		indent := len(cleaned) - len(trimmed)
-
-		if inEve && indent <= eveIndent {
-			if found, ok := flushBlock(); ok {
-				return found
-			}
-		}
-
-		if trimmed == "eve-log:" || trimmed == "- eve-log:" {
-			if found, ok := flushBlock(); ok {
-				return found
-			}
-			inEve = true
-			eveIndent = indent
-			enabled = true
-			currentFile = ""
-			continue
-		}
-		if !inEve {
-			continue
-		}
-		key, val, ok := strings.Cut(trimmed, ":")
-		if !ok {
-			continue
-		}
-		switch strings.TrimSpace(key) {
-		case "enabled":
-			v := strings.ToLower(unquoteYAMLValue(val))
-			enabled = v == "yes" || v == "true" || v == "1" || v == "on"
-		case "filename":
-			currentFile = unquoteYAMLValue(val)
-		}
-	}
-	if found, ok := flushBlock(); ok {
-		return found
-	}
-	return fallbackFile
+	return configPath, nil
 }

@@ -131,22 +131,22 @@ func TestSuricataRunnerErrors(t *testing.T) {
 	}
 }
 
-func TestSuricataRunnerCustomEVEFilename(t *testing.T) {
+func TestSuricataRunnerCustomConfigWrapper(t *testing.T) {
 	dir := t.TempDir()
 	customYAML := filepath.Join(dir, "custom.yaml")
 	yamlBody := `%YAML 1.1
 ---
 outputs:
-  - fast:
-      enabled: yes
-      filename: fast.log
   - eve-log:
       enabled: no
-      filename: disabled-eve.json
+      filename: /var/log/suricata/disabled.json
+      xff:
+        enabled: yes
   - eve-log:
       enabled: yes
-      filetype: regular
-      filename: "custom-alerts.jsonl" # 自定义文件名
+      filename: /var/log/suricata/dns-only.json
+      types:
+        - dns
 `
 	if err := os.WriteFile(customYAML, []byte(yamlBody), 0o600); err != nil {
 		t.Fatal(err)
@@ -156,17 +156,21 @@ outputs:
 	writeFixture(t, rules)
 	writeFixture(t, pcap)
 
+	cfgCopy := filepath.Join(dir, "captured-wrapper.yaml")
 	mock := writeMockSuricata(t, `#!/bin/sh
 set -e
 logdir=""
+cfg=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -l) logdir="$2"; shift 2 ;;
+    -c) cfg="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
-cat > "$logdir/custom-alerts.jsonl" <<'EOF'
-{"timestamp":"2026-12-09T09:00:01.000000+0000","flow_id":99,"event_type":"alert","src_ip":"10.0.0.1","src_port":1234,"dest_ip":"10.0.0.2","dest_port":443,"proto":"TCP","alert":{"signature_id":888,"rev":1,"signature":"Custom EVE Alert","severity":2}}
+cp "$cfg" "`+cfgCopy+`"
+cat > "$logdir/eve.json" <<'EOF'
+{"timestamp":"2026-12-09T09:00:01.000000+0000","flow_id":99,"event_type":"alert","src_ip":"10.0.0.1","src_port":1234,"dest_ip":"10.0.0.2","dest_port":443,"proto":"TCP","alert":{"signature_id":888,"rev":1,"signature":"Custom Config Alert","severity":2}}
 EOF
 `)
 	runner, err := NewSuricataRunner(SuricataConfig{
@@ -180,22 +184,35 @@ EOF
 	}
 	var out bytes.Buffer
 	if err := runner.Replay(context.Background(), pcap, &out); err != nil {
-		t.Fatalf("自定义 EVE 文件名回扫失败: %v", err)
+		t.Fatalf("自定义配置包装回扫失败: %v", err)
 	}
 	var alert OfflineAlert
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &alert); err != nil {
 		t.Fatalf("解析输出告警失败: %v", err)
 	}
 	if alert.RuleID != 888 {
-		t.Fatalf("自定义 EVE 文件名告警不符: %+v", alert)
+		t.Fatalf("自定义配置告警不符: %+v", alert)
 	}
 
-	absYAML := filepath.Join(dir, "abs.yaml")
-	absEVE := filepath.Join(dir, "abs-eve.json")
-	if err := os.WriteFile(absYAML, []byte("outputs:\n  - eve-log:\n      enabled: yes\n      filename: '"+absEVE+"'\n"), 0o600); err != nil {
+	wrapperBytes, err := os.ReadFile(cfgCopy)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveEVEPath(absYAML, "/ignored"); got != absEVE {
-		t.Fatalf("resolveEVEPath 绝对路径 = %q，期望 %q", got, absEVE)
+	wrapperText := string(wrapperBytes)
+	if !strings.Contains(wrapperText, "include: ") || !strings.Contains(wrapperText, customYAML) ||
+		!strings.Contains(wrapperText, "filename: eve.json") {
+		t.Fatalf("包装配置未正确 include 用户配置或覆写 eve.json:\n%s", wrapperText)
+	}
+
+	missingRunner, err := NewSuricataRunner(SuricataConfig{
+		Binary:     mock,
+		ConfigFile: filepath.Join(dir, "missing.yaml"),
+		RulesFile:  rules,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := missingRunner.Replay(context.Background(), pcap, &bytes.Buffer{}); err == nil {
+		t.Fatal("不存在的自定义 Suricata 配置应报错")
 	}
 }
