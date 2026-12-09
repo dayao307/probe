@@ -62,6 +62,7 @@ else
 endif
 
 subdir('dp')
+subdir('offline')
 subdir('tests/unit')
 subdir('tests/bench')
 if get_option('fuzzing')

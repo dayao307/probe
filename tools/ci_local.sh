@@ -165,12 +165,16 @@ go_checks() (
     export CGO_CPPFLAGS="${CGO_CPPFLAGS:-} -DPROBE_C_SRC_HASH=0x$c_src_hash"
     go test -cover ./... || return 1
     go build ./... || return 1
+    golangci-lint run --config "$ROOT/.golangci.yml" --timeout=3m ./... || return 1
+    cd "$ROOT/offline" || return 1
+    go test -cover ./... || return 1
+    go build -o "$ROOT/build/native/offline/probe-offline" . || return 1
     golangci-lint run --config "$ROOT/.golangci.yml" --timeout=3m ./...
 )
 
 format_check() {
     local -a sources=()
-    mapfile -d '' sources < <(find dp tests -type f \( -name '*.c' -o -name '*.h' \) -print0)
+    mapfile -d '' sources < <(find dp tests offline -type f \( -name '*.c' -o -name '*.h' \) -print0)
     if [ "${#sources[@]}" -eq 0 ]; then
         printf '没有 C 源文件\n' >&2
         return 1
@@ -190,12 +194,13 @@ tidy_check() {
         return 1
     fi
     mapfile -d '' dp_sources < <(
-        python3 - "$ROOT/build/native/compile_commands.json" "$ROOT/dp" <<'PY'
+        python3 - "$ROOT/build/native/compile_commands.json" "$ROOT/dp" "$ROOT/offline/native" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-database_path, dp_root = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
+database_path = Path(sys.argv[1])
+source_roots = {Path(root).resolve() for root in sys.argv[2:]}
 entries = json.loads(database_path.read_text(encoding="utf-8"))
 sources = set()
 for entry in entries:
@@ -203,11 +208,7 @@ for entry in entries:
     if not source.is_absolute():
         source = Path(entry["directory"]) / source
     source = source.resolve()
-    try:
-        source.relative_to(dp_root)
-    except ValueError:
-        continue
-    if source.suffix == ".c":
+    if source.suffix == ".c" and source_roots.intersection(source.parents):
         sources.add(source)
 
 for source in sorted(sources):
