@@ -167,6 +167,33 @@ func TestFloodAndReflectionThresholds(t *testing.T) {
 	}
 }
 
+func TestReflectionBaselineSkipsRequestOnlyWindows(t *testing.T) {
+	config := DefaultConfig()
+	config.ReflectionBytesPerSecond = 100
+	config.BaselineWarmup = 2
+	config.BaselineAlpha = 1
+	for _, kind := range []string{dnsReflection, ntpReflection, memcachedReflection} {
+		t.Run(kind, func(t *testing.T) {
+			e := engine(t, config)
+			for i, window := range []struct {
+				responseBytes uint64
+				findings      int
+			}{
+				{0, 0}, {0, 0}, {0, 0},
+				{100, 1}, {100, 1}, {100, 0},
+				{0, 0}, {100, 0},
+			} {
+				got := analyze(t, e, Batch{Start: int64(i), Duration: 1, Traffic: []Traffic{
+					{Kind: kind, Target: target, RequestBytes: 20, ResponseBytes: window.responseBytes},
+				}})
+				if len(got.Findings) != window.findings {
+					t.Fatalf("窗口 %d：预期 %d 条告警，实际 %+v", i, window.findings, got.Findings)
+				}
+			}
+		})
+	}
+}
+
 func TestBaselineWarmupAndExpiry(t *testing.T) {
 	c := DefaultConfig()
 	c.UDPPacketsPerSecond, c.BaselineWarmup, c.BaselineRetention, c.BaselineMultiplier = 100, 2, 5, 2

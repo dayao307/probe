@@ -239,6 +239,7 @@ func (e *Engine) detectTraffic(batch Batch, counters map[trafficKey]Traffic, res
 	for _, key := range keys {
 		signal := counters[key]
 		count, floor := signal.Packets, e.config.ReflectionBytesPerSecond
+		learn := true
 		var ratio float64
 		switch key.kind {
 		case synFlood:
@@ -249,6 +250,7 @@ func (e *Engine) detectTraffic(batch Batch, counters map[trafficKey]Traffic, res
 			floor = e.config.ICMPPacketsPerSecond
 		default:
 			count = signal.ResponseBytes
+			learn = count != 0
 			if signal.RequestBytes != 0 {
 				ratio = float64(count) / float64(signal.RequestBytes)
 			}
@@ -263,6 +265,9 @@ func (e *Engine) detectTraffic(batch Batch, counters map[trafficKey]Traffic, res
 				Kind: key.kind, Start: batch.Start, Duration: batch.Duration, Target: key.target,
 				Count: count, Rate: rate, Ratio: ratio,
 			})
+		}
+		if !learn {
+			continue
 		}
 		if !tracked && len(e.baselines) == e.config.MaxBaselineKeys {
 			result.UntrackedBaselineKeys++
