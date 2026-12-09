@@ -181,7 +181,7 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 		return fmt.Errorf("执行 Suricata 进程失败: %w", err)
 	}
 
-	evePath := filepath.Join(tmpDir, "eve.json")
+	evePath := resolveEVEPath(r.cfg.ConfigFile, tmpDir)
 	eveFile, err := os.Open(evePath)
 	if err != nil {
 		return fmt.Errorf("打开 Suricata EVE 输出 %s 失败（请检查 eve-log 配置）: %w", evePath, err)
@@ -200,4 +200,117 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 		return fmt.Errorf("转换 Suricata EVE 告警失败: %w", err)
 	}
 	return nil
+}
+
+func resolveEVEPath(configPath, logDir string) string {
+	filename := "eve.json"
+	if strings.TrimSpace(configPath) != "" {
+		if raw, err := os.ReadFile(configPath); err == nil {
+			if parsed := eveFilenameFromYAML(string(raw)); parsed != "" {
+				filename = parsed
+			}
+		}
+	}
+	if filepath.IsAbs(filename) {
+		return filename
+	}
+	return filepath.Join(logDir, filename)
+}
+
+func stripYAMLComment(line string) string {
+	var inSingle, inDouble bool
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '#':
+			if !inSingle && !inDouble {
+				return line[:i]
+			}
+		}
+	}
+	return line
+}
+
+func unquoteYAMLValue(raw string) string {
+	val := strings.TrimSpace(raw)
+	if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+		return val[1 : len(val)-1]
+	}
+	return val
+}
+
+// eveFilenameFromYAML 从自定义 Suricata YAML 的 outputs.eve-log 段提取 filename。
+func eveFilenameFromYAML(content string) string {
+	inEve := false
+	eveIndent := -1
+	enabled := true
+	currentFile := ""
+	fallbackFile := ""
+
+	flushBlock := func() (string, bool) {
+		if !inEve {
+			return "", false
+		}
+		inEve = false
+		if currentFile != "" {
+			if enabled {
+				return currentFile, true
+			}
+			if fallbackFile == "" {
+				fallbackFile = currentFile
+			}
+		}
+		return "", false
+	}
+
+	for _, rawLine := range strings.Split(content, "\n") {
+		cleaned := strings.TrimRight(stripYAMLComment(rawLine), " \t\r")
+		trimmed := strings.TrimLeft(cleaned, " \t")
+		if trimmed == "" {
+			continue
+		}
+		indent := len(cleaned) - len(trimmed)
+
+		if inEve && indent <= eveIndent {
+			if found, ok := flushBlock(); ok {
+				return found
+			}
+		}
+
+		if trimmed == "eve-log:" || trimmed == "- eve-log:" {
+			if found, ok := flushBlock(); ok {
+				return found
+			}
+			inEve = true
+			eveIndent = indent
+			enabled = true
+			currentFile = ""
+			continue
+		}
+		if !inEve {
+			continue
+		}
+		key, val, ok := strings.Cut(trimmed, ":")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "enabled":
+			v := strings.ToLower(unquoteYAMLValue(val))
+			enabled = v == "yes" || v == "true" || v == "1" || v == "on"
+		case "filename":
+			currentFile = unquoteYAMLValue(val)
+		}
+	}
+	if found, ok := flushBlock(); ok {
+		return found
+	}
+	return fallbackFile
 }
