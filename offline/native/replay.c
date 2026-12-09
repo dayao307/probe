@@ -43,7 +43,7 @@ struct replay {
 struct rule_set {
     struct rule **items;
     uint32_t *target_sids;
-    size_t count, target_count, unsupported_count;
+    size_t count, parsed_count, target_count, unsupported_count;
     const char *unsupported_reason;
     bool retro, reads_flowbits, needs_suricata, failed;
 };
@@ -97,6 +97,7 @@ static void add_rule(const struct rule_record *record, void *arg)
         set->failed = true;
         return;
     }
+    set->parsed_count++;
     const bool target = set->retro || record->rule->tier == RULE_T3;
     if (!target && !uses_flowbits(record->rule, false))
         return;
@@ -170,13 +171,13 @@ static struct engine_db *load_rules(const char *path, struct rule_set *set)
     rule_file_finish(&parser, add_rule, set);
     const bool failed = set->failed || ferror(input);
     fclose(input);
-    if (failed || set->target_count == 0U) {
+    if (failed || set->parsed_count == 0U) {
         if (!set->failed)
             fprintf(stderr, "Could not read a nonempty replay rule set from %s\n", path);
         set->failed = true;
         return NULL;
     }
-    if (set->needs_suricata)
+    if (set->target_count == 0U || set->needs_suricata)
         return NULL;
     if (!prepare_rules(set))
         return NULL;
@@ -476,10 +477,13 @@ int main(int argc, char **argv)
         (set.items == NULL || set.target_sids == NULL) ? NULL : load_rules(rules_path, &set);
     int exit_code = REPLAY_EXIT_ERROR;
     if (check_only) {
-        if (!set.failed && (db != NULL || set.needs_suricata) && emit_check_report(&set, mode))
+        if (!set.failed && (db != NULL || set.needs_suricata || set.target_count == 0U) &&
+            emit_check_report(&set, mode))
             exit_code = set.needs_suricata ? REPLAY_EXIT_UNSUPPORTED : REPLAY_EXIT_OK;
     } else if (set.needs_suricata && !set.failed) {
         exit_code = REPLAY_EXIT_UNSUPPORTED;
+    } else if (!set.failed && set.target_count == 0U) {
+        exit_code = REPLAY_EXIT_OK;
     } else if (db != NULL) {
         struct replay *r = calloc(1, sizeof(*r));
         if (r != NULL) {

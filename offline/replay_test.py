@@ -139,4 +139,18 @@ with TemporaryDirectory() as directory:
         [offline, "--check", bad_rules], capture_output=True, text=True, check=False,
     )
     assert check_bad.returncode == 1 and not check_bad.stdout, check_bad
+    t1_only = Path(directory) / "t1_only.rules"
+    t1_only.write_text('alert tcp any any -> any any (content:"GET "; sid:840; metadata:tier T1;)\n')
+    check_t1 = subprocess.run(
+        [offline, "--check", "--mode=offline", t1_only],
+        capture_output=True, text=True, check=False,
+    )
+    assert check_t1.returncode == 0, check_t1
+    t1_report = json.loads(check_t1.stdout)
+    assert t1_report["engine"] == "native" and t1_report["target_sids"] == [], t1_report
+    t1_replay = subprocess.run(
+        [offline, "--mode=offline", t1_only, capture],
+        capture_output=True, text=True, check=False,
+    )
+    assert t1_replay.returncode == 0 and not t1_replay.stdout, t1_replay
 print("T3 net_pcap hits match T42 RTC and pipeline3; retro and --check verified")
