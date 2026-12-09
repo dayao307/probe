@@ -54,6 +54,13 @@ static void state_free(void *ptr, bool hugepages)
 struct engine_worker *engine_worker_create(const struct engine_db *db, int socket_id,
                                            bool hugepages)
 {
+    return engine_worker_create_with_flowbit_slots(db, socket_id, hugepages, ENGINE_FLOW_SLOTS);
+}
+
+struct engine_worker *engine_worker_create_with_flowbit_slots(const struct engine_db *db,
+                                                              int socket_id, bool hugepages,
+                                                              size_t flowbit_slots)
+{
     if (db == NULL)
         return NULL;
     struct engine_worker *w =
@@ -65,12 +72,13 @@ struct engine_worker *engine_worker_create(const struct engine_db *db, int socke
     w->hugepages = hugepages;
     w->db = db;
     if (db->name_count != 0) {
-        w->state.flow_bits =
-            state_alloc("detect-flowbits", ENGINE_FLOW_SLOTS * sizeof(*w->state.flow_bits),
-                        socket_id, hugepages);
+        if (flowbit_slots == 0 || flowbit_slots > SIZE_MAX / sizeof(*w->state.flow_bits))
+            goto fail;
+        w->state.flow_bits = state_alloc(
+            "detect-flowbits", flowbit_slots * sizeof(*w->state.flow_bits), socket_id, hugepages);
         if (w->state.flow_bits == NULL)
             goto fail;
-        for (uint32_t i = 0; i < ENGINE_FLOW_SLOTS; i++) {
+        for (size_t i = 0; i < flowbit_slots; i++) {
             w->state.flow_bits[i].next = w->state.free_bits;
             w->state.free_bits = &w->state.flow_bits[i];
         }
