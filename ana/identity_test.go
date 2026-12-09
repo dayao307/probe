@@ -198,3 +198,23 @@ func TestIdentityReclaimsExpiredCapacityBeforeNextFlush(t *testing.T) {
 		t.Fatal("expired auth blocked the new IP or MAC")
 	}
 }
+
+func TestIdentityRetainsNewOwnerCredentialUntilDHCPAck(t *testing.T) {
+	m := identityMap(t, 8)
+	ip := addr("192.0.2.1")
+	const oldMAC = "02:00:00:00:00:01"
+	const newMAC = "02:00:00:00:00:02"
+	batch := Batch{Start: 1, Duration: 9, Identities: []IdentityEvent{
+		{TimestampNS: second, Source: "dhcp", IP: ip, MAC: oldMAC, Lease: 40},
+		{TimestampNS: 2 * second, Source: "auth", IP: ip, MAC: oldMAC, Account: "alice"},
+		{TimestampNS: 3 * second, Source: "auth", IP: ip, MAC: newMAC, Account: "bob"},
+		{TimestampNS: 4 * second, Source: "dhcp", IP: ip, MAC: newMAC, Lease: 20},
+	}}
+	if dropped, err := m.Observe(batch); dropped != 0 || err != nil {
+		t.Fatalf("unexpected drops=%d, err=%v", dropped, err)
+	}
+	if len(m.pending) != 2 || m.pending[0].Account != "alice" || m.pending[1].Account != "bob" ||
+		m.pending[1].AtNS != 4*second || m.pending[1].ExpiresNS != 24*second {
+		t.Fatalf("expected reassignment only after DHCP ACK, got %+v", m.pending)
+	}
+}

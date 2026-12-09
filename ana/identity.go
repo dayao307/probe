@@ -217,7 +217,8 @@ func (m *IdentityMap) Observe(batch Batch) (int, error) {
 			owner.leaseMAC, owner.leaseEnd = mac, expiration(ev.TimestampNS, ev.Lease*second)
 		} else {
 			if ip.IsValid() && owner.leaseEnd > ev.TimestampNS && hasMAC && owner.leaseMAC != mac {
-				continue
+				// 租约仍属旧客户端；只保存经验证的 MAC 身份。 / Keep only the verified MAC credential until reassignment.
+				ip = netip.Addr{}
 			}
 			owner.auth = credential{ev.Account, expiration(ev.TimestampNS, m.ttl)}
 			owner.authMAC = mac
