@@ -69,7 +69,7 @@ func TestClickHouseKafkaIntegration(t *testing.T) {
 {"ts":"2026-12-02 00:00:02","device_id":"d","record_id":"4","direction":"out","dns_qname":"NEW.EXAMPLE."}
 `))
 	sql("INSERT INTO probe_xdr_session FORMAT JSONEachRow", strings.NewReader(`
-{"start_ts":"2026-12-02 02:00:00","device_id":"d","record_id":"5","dst_ip":"192.0.2.1","asset_dst":"core'asset","is_final":true,"direction":"out","up_bytes":100,"duration_ms":600000}
+{"start_ts":"2026-12-01 23:50:00","end_ts":"2026-12-01 23:59:00","device_id":"d","record_id":"interim","session_id":"5","dst_ip":"192.0.2.1","asset_dst":"core'asset","is_final":false,"direction":"out","up_bytes":90,"duration_ms":540000}
 `))
 	sql("INSERT INTO probe_xdr_http FORMAT JSONEachRow", strings.NewReader(`
 {"ts":"2026-12-02 02:00:00","device_id":"d","record_id":"6","http_host":"EXAMPLE.TEST","http_uri":"/Match"}
@@ -89,20 +89,34 @@ func TestClickHouseKafkaIntegration(t *testing.T) {
 	defer p.close()
 	out := alertOutput{db: ch, kafka: p}
 	since, until := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	for _, opts := range []metadataOptions{
-		{rule: "new-domain", baseline: 48 * time.Hour},
-		{rule: "off-hours", asset: "core'asset", timezone: "UTC", workStart: 9, workEnd: 18},
-		{rule: "low-rate", duration: time.Minute, maxRate: 200},
-		{rule: "multi-location", locations: 2},
-	} {
+	runTemplate := func(opts metadataOptions, start, end time.Time) {
+		t.Helper()
 		rule, params, err := opts.template()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := opts.scan(ctx, ch, out, rule, since, until, time.Minute, params, nil); err != nil {
+		if err := opts.scan(ctx, ch, out, rule, start, end, time.Minute, params, nil); err != nil {
 			t.Fatalf("template %s: %v", opts.rule, err)
 		}
 	}
+	sessionRules := []metadataOptions{
+		{rule: "off-hours", asset: "core'asset", timezone: "UTC", workStart: 9, workEnd: 18},
+		{rule: "low-rate", duration: time.Minute, maxRate: 200},
+	}
+	for _, opts := range sessionRules {
+		runTemplate(opts, since.Add(-time.Hour), since)
+	}
+	if early := sql("SELECT count() FROM probe_xdr_alert", nil); early != "0\n" {
+		t.Fatalf("interim session produced an alert: %s", early)
+	}
+	sql("INSERT INTO probe_xdr_session FORMAT JSONEachRow", strings.NewReader(`
+{"start_ts":"2026-12-01 23:50:00","end_ts":"2026-12-02 00:00:00","device_id":"d","record_id":"5","session_id":"5","dst_ip":"192.0.2.1","asset_dst":"core'asset","is_final":true,"direction":"out","up_bytes":100,"duration_ms":600000}
+`))
+	for _, opts := range sessionRules {
+		runTemplate(opts, since, until)
+	}
+	runTemplate(metadataOptions{rule: "new-domain", baseline: 48 * time.Hour}, since, until)
+	runTemplate(metadataOptions{rule: "multi-location", locations: 2}, since, until)
 	iocs := []byte(`{"type":"ip","value":"192.0.2.1","source":"test"}
 {"type":"domain","value":"old.example","source":"test"}
 {"type":"url","value":"http://example.test/Match","source":"test"}
@@ -119,8 +133,8 @@ FROM probe_xdr_alert ORDER BY rule_id, ioc FORMAT TSV`, nil)
 		"0\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t1796176800000000000\n" +
 		"0\thttp://example.test/Match\t1796176800000000000\n" +
 		"0\told.example\t1796083200123456789\n" +
-		"1\t\t1796169601000000000\n2\t\t1796176800000000000\n" +
-		"3\t\t1796176800000000000\n4\t\t1796176860000000000\n"
+		"1\t\t1796169601000000000\n2\t\t1796169000000000000\n" +
+		"3\t\t1796169000000000000\n4\t\t1796176860000000000\n"
 	if rows != want {
 		t.Fatalf("unexpected stored results:\n%s\nwant:\n%s", rows, want)
 	}
