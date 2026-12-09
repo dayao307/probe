@@ -21,6 +21,7 @@ const (
 )
 
 type Config struct {
+	BehaviorConfig
 	HostScan                 uint64  `json:"host_scan"`
 	PortScan                 uint64  `json:"port_scan"`
 	ScanMinFailures          uint64  `json:"scan_min_failures"`
@@ -41,7 +42,8 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		HostScan: 64, PortScan: 32,
+		BehaviorConfig: defaultBehavior(),
+		HostScan:       64, PortScan: 32,
 		SYNPacketsPerSecond: 10000, UDPPacketsPerSecond: 50000, ICMPPacketsPerSecond: 10000,
 		ReflectionBytesPerSecond: 1000000, ReflectionRatio: 5,
 		BaselineWarmup: 3, BaselineAlpha: 0.2, BaselineMultiplier: 3, BaselineRetention: 600,
@@ -57,6 +59,10 @@ type Batch struct {
 	SYNTargets   []netip.Addr      `json:"syn_targets"`
 	Traffic      []Traffic         `json:"traffic"`
 	AuthFailures []AuthFailure     `json:"auth_failures"`
+	DNS          []DNSQuery        `json:"dns_queries"`
+	Outbound     []Outbound        `json:"outbound_sessions"`
+	Minutes      []TrafficMinute   `json:"traffic_minutes"`
+	Identities   []IdentityEvent   `json:"identity_events"`
 }
 
 type Traffic struct {
@@ -80,12 +86,20 @@ type Finding struct {
 	Rate        float64    `json:"rate,omitempty"`
 	Ratio       float64    `json:"ratio,omitempty"`
 	Partial     bool       `json:"partial,omitempty"`
+	Domain      string     `json:"domain,omitempty"`
+	Scope       string     `json:"scope,omitempty"`
+	Key         string     `json:"key,omitempty"`
+	Reference   string     `json:"reference,omitempty"`
+	Baseline    float64    `json:"baseline_bytes,omitempty"`
+	CV          *float64   `json:"interval_cv,omitempty"`
 }
 
 type Result struct {
 	Findings              []Finding
 	UntrackedAuthFailures int
 	UntrackedBaselineKeys int
+	UntrackedHeartbeat    int
+	UntrackedHistory      int
 }
 
 type trafficKey struct {
@@ -105,6 +119,8 @@ type Engine struct {
 	end       int64
 	baselines map[trafficKey]baseline
 	auth      map[authKey][]int64
+	beats     map[peer]*heartbeat
+	history   map[historyKey]*history
 }
 
 func New(config Config) (*Engine, error) {
@@ -127,7 +143,13 @@ func New(config Config) (*Engine, error) {
 		config.MaxAuthKeys > 1000000/config.AuthFailures {
 		return nil, fmt.Errorf("扫描、放大、基线或认证阈值超出范围")
 	}
-	return &Engine{config: config, baselines: make(map[trafficKey]baseline), auth: make(map[authKey][]int64)}, nil
+	if err := config.BehaviorConfig.validate(); err != nil {
+		return nil, err
+	}
+	return &Engine{
+		config: config, baselines: make(map[trafficKey]baseline), auth: make(map[authKey][]int64),
+		beats: make(map[peer]*heartbeat), history: make(map[historyKey]*history),
+	}, nil
 }
 
 func validIP(ip netip.Addr) bool {
@@ -152,6 +174,9 @@ func (e *Engine) Analyze(batch Batch) (Result, error) {
 		return Result{}, err
 	}
 	if err := validateAuth(batch); err != nil {
+		return Result{}, err
+	}
+	if err := validateBehavior(batch); err != nil {
 		return Result{}, err
 	}
 
@@ -179,6 +204,9 @@ func (e *Engine) Analyze(batch Batch) (Result, error) {
 	}
 	e.detectTraffic(batch, counters, &result)
 	e.detectAuth(batch, &result)
+	e.detectDNS(batch, &result)
+	e.detectHeartbeat(batch, &result)
+	e.detectHistory(batch, &result)
 	slices.SortFunc(result.Findings, compareFindings)
 	return result, nil
 }
@@ -308,5 +336,12 @@ func compareFindings(a, b Finding) int {
 	if order := a.Target.Compare(b.Target); order != 0 {
 		return order
 	}
-	return strings.Compare(a.Service, b.Service)
+	for _, fields := range [][2]string{
+		{a.Service, b.Service}, {a.Domain, b.Domain}, {a.Scope, b.Scope}, {a.Key, b.Key}, {a.Reference, b.Reference},
+	} {
+		if order := strings.Compare(fields[0], fields[1]); order != 0 {
+			return order
+		}
+	}
+	return 0
 }
