@@ -20,6 +20,8 @@ type scheduler struct {
 	since, until     time.Time
 	log              *slog.Logger
 	replay           replayFunc
+	delivery         *alertOutput
+	deviceID         string
 }
 
 func (s scheduler) loop(ctx context.Context, interval time.Duration) error {
@@ -88,7 +90,7 @@ func (s scheduler) scan(ctx context.Context, pcap, target string) error {
 		if !entry.Mode().IsRegular() {
 			return errors.New("告警结果路径不是普通文件")
 		}
-		return nil
+		return s.deliver(ctx, pcap, target)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("查询告警结果: %w", err)
 	}
@@ -126,5 +128,5 @@ func (s scheduler) scan(ctx context.Context, pcap, target string) error {
 		}
 	}
 	s.log.Info("PCAP 回扫完成", "pcap", pcap, "result", target)
-	return nil
+	return s.deliver(ctx, pcap, target)
 }

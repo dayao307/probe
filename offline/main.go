@@ -27,25 +27,38 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	binary := flags.String("engine", "probe-offline-replay", "自研回扫可执行文件")
 	suricataBin := flags.String("suricata", defaultSuricataBinary, "Suricata 7 可执行文件路径")
 	suricataCfg := flags.String("suricata-config", "", "可选 Suricata 7 YAML 配置文件（留空使用内置最小离线配置）")
-	mode := flags.String("mode", modeOffline, "回扫模式：offline（T3 规则回扫）或 retro（新规则回扫）")
+	mode := flags.String("mode", modeOffline, "Job mode: offline, retro, ioc, or metadata")
 	engineMode := flags.String("engine-mode", engineModeAuto, "引擎选择策略：auto（自动回退 Suricata）、native 或 suricata")
 	rules := flags.String("rules", "", "已发布的规则快照路径")
 	captures := flags.String("pcap-dir", "", "已归档策略 PCAP 目录")
 	output := flags.String("output-dir", "", "本地告警结果目录（每个规则版本独立配置）")
-	sinceRaw := flags.String("since", "", "可选回扫起始时间（RFC3339 或 Unix 秒，用于新规则回扫筛选 PCAP）")
-	untilRaw := flags.String("until", "", "可选回扫截止时间（RFC3339 或 Unix 秒，用于新规则回扫筛选 PCAP）")
+	sinceRaw := flags.String("since", "", "Scan start time (RFC3339 or Unix seconds)")
+	untilRaw := flags.String("until", "", "Scan end time (RFC3339 or Unix seconds)")
 	interval := flags.Duration("interval", 15*time.Minute, "调度间隔")
-	timeout := flags.Duration("timeout", 10*time.Minute, "单个 PCAP 回扫超时")
+	timeout := flags.Duration("timeout", 10*time.Minute, "Timeout for each PCAP scan, delivery or metadata job")
 	once := flags.Bool("once", false, "只执行一批（retro 模式默认单批执行）")
+	chURL := flags.String("clickhouse-url", "", "ClickHouse HTTP(S) endpoint for alert writeback")
+	brokers := flags.String("kafka-brokers", "", "Kafka bootstrap servers for alert delivery")
+	topic := flags.String("kafka-topic", "probe.xdr.alert", "Kafka alert topic")
+	device := flags.String("device-id", "", "Device ID for PCAP replay alerts")
+	var metadata metadataOptions
+	metadata.flags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return fmt.Errorf("解析调度参数: %w", err)
 	}
-	if flags.NArg() != 0 || *rules == "" || *captures == "" || *output == "" ||
-		*interval <= 0 || *timeout <= 0 {
-		return errors.New("需要 -rules、-pcap-dir、-output-dir，且调度间隔和超时必须为正数")
+	if flags.NArg() != 0 || *interval <= 0 || *timeout <= 0 {
+		return errors.New("unexpected arguments or nonpositive interval/timeout")
+	}
+	metadataJob := *mode == "ioc" || *mode == "metadata"
+	if !metadataJob && (*rules == "" || *captures == "" || *output == "") {
+		return errors.New("PCAP replay requires -rules, -pcap-dir and -output-dir")
+	}
+	if (*chURL == "") != (*brokers == "") || (metadataJob && *chURL == "") ||
+		(*chURL != "" && *topic == "") {
+		return errors.New("alert delivery requires -clickhouse-url, -kafka-brokers and a nonempty -kafka-topic")
 	}
 	since, err := parseTimeFlag(*sinceRaw)
 	if err != nil {
@@ -57,6 +70,22 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	if !since.IsZero() && !until.IsZero() && since.After(until) {
 		return errors.New("-since 不能晚于 -until")
+	}
+	var delivery *alertOutput
+	if *chURL != "" {
+		db, err := newClickHouse(*chURL, os.Getenv("PROBE_CLICKHOUSE_USER"), os.Getenv("PROBE_CLICKHOUSE_PASSWORD"))
+		if err != nil {
+			return err
+		}
+		kafka, err := newKafkaProducer(*brokers, *topic)
+		if err != nil {
+			return err
+		}
+		defer kafka.close()
+		delivery = &alertOutput{db: db, kafka: kafka}
+	}
+	if metadataJob {
+		return metadata.run(ctx, *mode, *once, since, until, *interval, *timeout, *delivery, log)
 	}
 	replay, selectedEngine, err := BuildReplayFunc(ctx, EngineRouterConfig{
 		Mode:           *mode,
@@ -79,6 +108,8 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		until:    until,
 		log:      log,
 		replay:   replay,
+		delivery: delivery,
+		deviceID: *device,
 	}
 	if *once || *mode == modeRetro {
 		return s.batch(ctx)
