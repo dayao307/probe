@@ -392,7 +392,7 @@ int main(int argc, char **argv)
     struct engine_db *db = set.items == NULL ? NULL : load_rules(argv[1], &set);
     struct replay *r = calloc(1, sizeof(*r));
     if (r != NULL && db != NULL)
-        r->engine = engine_worker_create(db, 0, false);
+        r->engine = engine_worker_create_with_flowbit_slots(db, 0, false, REPLAY_FLOW_CAPACITY);
     const bool ok = r != NULL && r->engine != NULL && replay_pcap(r, argv[2]) == 0;
     if (r != NULL)
         engine_worker_destroy(r->engine);

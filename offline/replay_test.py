@@ -41,6 +41,18 @@ def pcapng_copy(source):
     return b"".join(blocks)
 
 
+def concurrent_flows(source, ports):
+    raw = source.read_bytes()
+    size = struct.unpack_from("<I", raw, 32)[0]
+    frame = raw[40:40 + size]
+    assert frame[12:14] == b"\x08\x00" and frame[23] == 6
+    tcp_offset = 14 + (frame[14] & 0x0F) * 4
+    return raw[:24] + b"".join(
+        raw[24:40] + frame[:tcp_offset] + struct.pack("!H", port) + frame[tcp_offset + 2:]
+        for port in ports
+    )
+
+
 with TemporaryDirectory() as directory:
     online_rules = Path(directory) / "online.rules"
     online_rules.write_text(rules)
@@ -83,6 +95,13 @@ with TemporaryDirectory() as directory:
     )
     output = subprocess.check_output([offline, offline_rules, capture], text=True)
     assert [json.loads(line)["rule_id"] for line in output.splitlines()] == [822], output
+    ports = range(40000, 40000 + 4097)
+    concurrent = Path(directory) / "concurrent.pcap"
+    concurrent.write_bytes(concurrent_flows(capture, ports))
+    output = subprocess.check_output([offline, offline_rules, concurrent], text=True)
+    assert [(a["rule_id"], a["src_port"]) for a in map(json.loads, output.splitlines())] == [
+        (822, port) for port in ports
+    ]
     offline_rules.write_text('alert tcp any any -> any any (dsize:2; sid:815;)\n')
     unsupported = subprocess.run([offline, offline_rules, capture], capture_output=True, check=False)
     assert unsupported.returncode != 0 and not unsupported.stdout, unsupported

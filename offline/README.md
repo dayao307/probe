@@ -35,14 +35,15 @@ build/native/offline/probe-offline -engine "$PWD/build/native/offline/probe-offl
 `go test -cover ./...`（在 `offline/` 下）验证调度行为；
 `meson test -C build/native offline-replay --print-errorlogs` 对同一 PCAP 比较
 回扫与 T42 RTC/pipeline3 测试入口的 SID、版本和命中范围，并验证 PCAPNG 与报文
-读取错误处理。
+读取错误处理，以及 4,097 个同时活跃的 flowbits 会话均产生预期告警。
 
 ## 设计决策与已知限制
 
 - 规则快照及已关闭的 PCAP 在扫描期间应保持不变；规则版本、输入挂载使用独立
   输出目录。已发布文件用于重启后跳过已完成分片，不提供跨输入目录去重。结果目录
   应为本地可信文件系统并支持硬链接；不保证断电后的持久性。
-- 单进程顺序扫描，每片独立会话与阈值状态，限 65,536 个并发会话；跨分片的会话、
+- 单进程顺序扫描，每片独立会话与阈值状态，限 65,536 个并发会话。离线 T42
+  worker 的 flowbit 槽数与会话表对齐，在线默认仍为 4,096；跨分片的会话、
   重组、阈值窗口不连续。只处理已留存的报文。DPDK PMD 时间戳为微秒，PCAPNG
   纳秒的低三位会丢失，逆序时间不会让内部检测时钟倒退。
 - 当前只提供逐包载荷和五元组、会话方向、TCP 标志。需要应用层缓冲区、TCP

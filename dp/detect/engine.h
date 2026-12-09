@@ -87,6 +87,12 @@ void engine_db_destroy(struct engine_db *db);
  */
 struct engine_worker *engine_worker_create(const struct engine_db *db, int socket_id,
                                            bool hugepages);
+/* 显式指定每 worker 的 flowbit 槽数；规则使用 flowbits 时须大于零。
+ * Set per-worker flowbit slots explicitly; must be nonzero if rules use flowbits.
+ */
+struct engine_worker *engine_worker_create_with_flowbit_slots(const struct engine_db *db,
+                                                              int socket_id, bool hugepages,
+                                                              size_t flowbit_slots);
 void engine_worker_destroy(struct engine_worker *worker);
 const struct engine_stats *engine_worker_stats(const struct engine_worker *worker);
 
