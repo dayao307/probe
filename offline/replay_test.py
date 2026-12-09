@@ -104,5 +104,58 @@ with TemporaryDirectory() as directory:
     ]
     offline_rules.write_text('alert tcp any any -> any any (dsize:2; sid:815;)\n')
     unsupported = subprocess.run([offline, offline_rules, capture], capture_output=True, check=False)
-    assert unsupported.returncode != 0 and not unsupported.stdout, unsupported
-print("T3 net_pcap hits match T42 RTC and pipeline3; unsupported rules rejected")
+    assert unsupported.returncode == 2 and not unsupported.stdout, unsupported
+    check_unsup = subprocess.run(
+        [offline, "--check", "--mode=offline", offline_rules],
+        capture_output=True, text=True, check=False,
+    )
+    assert check_unsup.returncode == 2, check_unsup
+    unsup_report = json.loads(check_unsup.stdout)
+    assert unsup_report["engine"] == "suricata" and unsup_report["target_sids"] == [815], unsup_report
+    check_retro_ok = subprocess.run(
+        [offline, "--check", "--mode=retro", online_rules],
+        capture_output=True, text=True, check=False,
+    )
+    assert check_retro_ok.returncode == 0, check_retro_ok
+    retro_report = json.loads(check_retro_ok.stdout)
+    assert retro_report["engine"] == "native" and retro_report["target_sids"] == [811, 812, 813], retro_report
+    retro_out = subprocess.check_output([offline, "--mode=retro", online_rules, capture], text=True)
+    retro_alerts = [json.loads(line) for line in retro_out.splitlines()]
+    assert [a["rule_id"] for a in retro_alerts] == [811, 812], retro_alerts
+    assert all(a["detect_mode"] == "retro" for a in retro_alerts), retro_alerts
+    retro_unsup = Path(directory) / "retro_unsup.rules"
+    retro_unsup.write_text(
+        'alert http any any -> any any (http.uri; content:"/admin"; sid:830;)\n'
+    )
+    check_retro_unsup = subprocess.run(
+        [offline, "--check", "--mode=retro", retro_unsup],
+        capture_output=True, text=True, check=False,
+    )
+    assert check_retro_unsup.returncode == 2, check_retro_unsup
+    assert json.loads(check_retro_unsup.stdout)["engine"] == "suricata"
+    bad_rules = Path(directory) / "bad.rules"
+    bad_rules.write_text("not a valid rule\n")
+    check_bad = subprocess.run(
+        [offline, "--check", bad_rules], capture_output=True, text=True, check=False,
+    )
+    assert check_bad.returncode == 1 and not check_bad.stdout, check_bad
+    t1_only = Path(directory) / "t1_only.rules"
+    t1_only.write_text('alert tcp any any -> any any (content:"GET "; sid:840; metadata:tier T1;)\n')
+    check_t1 = subprocess.run(
+        [offline, "--check", "--mode=offline", t1_only],
+        capture_output=True, text=True, check=False,
+    )
+    assert check_t1.returncode == 0, check_t1
+    t1_report = json.loads(check_t1.stdout)
+    assert t1_report["engine"] == "native" and t1_report["target_sids"] == [], t1_report
+    t1_replay = subprocess.run(
+        [offline, "--mode=offline", t1_only, capture],
+        capture_output=True, text=True, check=False,
+    )
+    assert t1_replay.returncode == 0 and not t1_replay.stdout, t1_replay
+    t1_corrupt = subprocess.run(
+        [offline, "--mode=offline", t1_only, corrupt],
+        capture_output=True, text=True, check=False,
+    )
+    assert t1_corrupt.returncode != 0, t1_corrupt
+print("T3 net_pcap hits match T42 RTC and pipeline3; retro and --check verified")

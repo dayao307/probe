@@ -40,7 +40,7 @@
 | 29 | T44 | 待评审 | 第 1 部分：#48；第 2 部分：本 PR | 2/2 | 文件还原与有界仓库；独立 YARA 进程池、HTTP 沙箱、命中告警和文件话单 |
 | 30 | T50 | 待评审 | 第 1 部分：#56；第 2 部分：#57；第 3 部分：本 PR | 3/3 | 看门狗（systemd/exec，SIGABRT 留 core）、统计每秒写 Redis、Prometheus `/metrics`、8 类设备告警；链路状态与库切换生产接收待接口评审 |
 | 31 | T51 | 待验收 | 第 1 部分：#59；第 2 部分：本 PR | 2/2 | DGA、DNS 隧道、C2 心跳、历史流量基线、IP→账号增量与 `ip_user`；x86 与鲲鹏原生均 0 FAIL；生产接线待接口评审 |
-| 32 | T52 | 进行中 | 第 1 部分：本 PR | 1/3 | Go 周期调度、net_pcap 自研 T3 逐包回扫；生产检测输入与告警落库待接入 |
+| 32 | T52 | 进行中 | 第 1 部分：#61；第 2 部分：本 PR | 2/3 | 调度器、T3 自研逐包回扫、Suricata 7 独立进程封装（EVE JSON 转本产品告警）与新规则回扫已完成；情报回溯与 ClickHouse/Kafka 回写待第 3 部分 |
 | 33 | T53 | 未开始 | — | 0 | |
 | 34 | T54 | 未开始 | — | 0 | |
 | 35 | T70 | 未开始 | — | 0 | 数据面端到端，不含界面 |
@@ -62,6 +62,18 @@
 | 暂缓 | T6B | 暂缓 | — | 0 | 等用户恢复 Web 工作 |
 
 ## 交接记录（最新在最上）
+
+### 2026-12-09｜T52 第 2 部分 Suricata 7 兼容引擎封装与新规则回扫
+
+- **任务**：T52 第 2 部分（`feature/T52-part2`，基于已合入第 1 部分 #61 的 `origin/main` `3a7e696`）。
+- **完成内容**：
+  - `offline/suricata.go` 与 `offline/eve.go`：实现 Suricata 7 独立外部进程封装（`suricata -r <pcap> -S <rules> -l <tmp>`，禁用 `unix-command`，不链接也不拷贝任何 Suricata GPL 代码），将 EVE JSON `event_type=alert` 转换为本产品离线告警格式（含五元组、协议号、VLAN、SID/rev、severity、CVE 归一化与去重、MITRE tactic/technique、attack_result、Base64 解码与 4096B payload 截断、`detect_mode`、`detect_delay_s`、`pcap_ref` 与 SID 白名单过滤）。
+  - `offline/native/replay.c` 与 `offline/router.go`：扩展 `probe-offline-replay` 支持 `--check` 兼容性检查（退出码 `0`=自研支持、`2`=自动改用 Suricata、`1`=致命错误）与 `--mode=offline|retro`；`probe-offline` 新增 `-mode`（`offline`/`retro`）、`-engine-mode`（`auto`/`native`/`suricata`）、`-suricata`、`-suricata-config`、`-since`、`-until`；支持新规则/0day 回扫（全部规则参与，含未支持关键字时自动改用 Suricata 7，支持 T26 分片文件名时间戳及文件 ModTime 时间范围筛选，输出 `detect_mode=retro`）。
+  - 补充 `offline/eve_test.go`、`offline/suricata_test.go`、`offline/router_test.go` 并扩展 `offline/scheduler_test.go` 与 `offline/replay_test.py`，Go 单测覆盖率 84.9%；更新 `offline/README.md` 架构、用法、GPLv2 合规声明与进度。
+- **未完成事项**：ClickHouse 情报回溯、元数据 SQL 关联规则模板、告警写回 ClickHouse `alert` 表与 Kafka 结果发布（归属第 3 部分）。
+- **验证**：x86 原生 `tools/ci_local.sh` 35 通过 / 5 跳过 / 0 失败；鲲鹏 ARM64 原生 `tools/ci_local.sh` 34 通过 / 3 跳过 / 0 失败；Go 单测覆盖率 84.9%，`offline-replay` 与 ASan/UBSan 全部通过；鲲鹏环境实测 `/opt/probe-deps/suricata/bin/suricata`（7.0.11 RELEASE）独立进程链路通过。
+- **接口变更申请**：沿用 [T52 离线检测接线与告警](interface-change/T52-离线检测接线与告警.md)；未修改冻结的 `dp/include/` 和 `schema/`。
+- **下一步**：本分片合入后开始 **T52 第 3 部分**（`feature/T52-part3`），见 [T52 probe-offline](AI开发提示词.md#t52-probe-offline)「续接提示词（第 3 个会话）」。
 
 ### 2026-12-09｜T52 第 1 部分调度与 T3 规则回扫
 

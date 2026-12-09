@@ -19,17 +19,22 @@
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <strings.h>
 #include <yyjson.h>
 
 #define REPLAY_FLOW_CAPACITY 65536U
 #define REPLAY_FRAME_CAPACITY UINT16_MAX
+#define REPLAY_EXIT_OK 0
+#define REPLAY_EXIT_ERROR 1
+#define REPLAY_EXIT_UNSUPPORTED 2
 
 /* 回扫进程独占此状态 / State owned by one replay process. */
 struct replay {
     struct engine_worker *engine;
     struct flow_worker *flows;
     struct rte_hash *sessions;
+    const char *detect_mode;
     uint64_t first_ns, clock_ns, packet_ns, sequence;
     uint8_t payload[REPLAY_FRAME_CAPACITY];
     bool failed;
@@ -37,8 +42,10 @@ struct replay {
 
 struct rule_set {
     struct rule **items;
-    size_t count, t3_count;
-    bool reads_flowbits, failed;
+    uint32_t *target_sids;
+    size_t count, parsed_count, target_count, unsupported_count;
+    const char *unsupported_reason;
+    bool retro, reads_flowbits, needs_suricata, failed;
 };
 
 static bool supported(const struct rule *r)
@@ -72,6 +79,14 @@ static bool uses_flowbits(const struct rule *r, bool reads)
     return false;
 }
 
+static void mark_unsupported(struct rule_set *set, const char *reason)
+{
+    set->needs_suricata = true;
+    set->unsupported_count++;
+    if (set->unsupported_reason == NULL)
+        set->unsupported_reason = reason;
+}
+
 static void add_rule(const struct rule_record *record, void *arg)
 {
     struct rule_set *set = arg;
@@ -82,19 +97,32 @@ static void add_rule(const struct rule_record *record, void *arg)
         set->failed = true;
         return;
     }
-    const bool t3 = record->rule->tier == RULE_T3;
-    if (!t3 && !uses_flowbits(record->rule, false))
+    set->parsed_count++;
+    const bool target = set->retro || record->rule->tier == RULE_T3;
+    if (!target && !uses_flowbits(record->rule, false))
         return;
-    if ((t3 && !supported(record->rule)) || set->count == ENGINE_MAX_RULES ||
+    if (target) {
+        if (set->target_count == ENGINE_MAX_RULES) {
+            fprintf(stderr, "Replay rule capacity exceeded on line %zu\n", record->first_line);
+            set->failed = true;
+            return;
+        }
+        set->target_sids[set->target_count++] = record->rule->sid;
+        set->reads_flowbits |= uses_flowbits(record->rule, true);
+        if (!supported(record->rule)) {
+            mark_unsupported(set,
+                             "rule uses unsupported keywords, app-layer buffer, or stream state");
+            return;
+        }
+    }
+    if (set->needs_suricata)
+        return;
+    if (set->count == ENGINE_MAX_RULES ||
         rule_parse(record->text, record->length, &set->items[set->count], NULL) != RULE_OK) {
-        fprintf(stderr, "Unsupported rule or replay capacity exceeded on line %zu\n",
+        fprintf(stderr, "Replay capacity exceeded or rule copy failed on line %zu\n",
                 record->first_line);
         set->failed = true;
         return;
-    }
-    if (t3) {
-        set->t3_count++;
-        set->reads_flowbits |= uses_flowbits(record->rule, true);
     }
     set->count++;
 }
@@ -103,15 +131,16 @@ static bool prepare_rules(struct rule_set *set)
 {
     for (size_t i = 0; i < set->count; i++) {
         struct rule *r = set->items[i];
-        if (r->tier != RULE_T3 && set->reads_flowbits && !supported(r)) {
+        if (!set->retro && r->tier != RULE_T3 && set->reads_flowbits && !supported(r)) {
             fprintf(stderr, "Unsupported flowbits producer in mixed-tier rules: SID %u\n", r->sid);
+            mark_unsupported(set, "flowbits producer rule is unsupported by native replay");
             return false;
         }
     }
     size_t kept = 0;
     for (size_t i = 0; i < set->count; i++) {
         struct rule *r = set->items[i];
-        if (r->tier == RULE_T3) {
+        if (set->retro || r->tier == RULE_T3) {
             r->tier = RULE_T1;
         } else if (set->reads_flowbits) {
             /* 保留状态变更，不输出非 T3 告警 / Retain state changes without non-T3 alerts. */
@@ -131,6 +160,7 @@ static struct engine_db *load_rules(const char *path, struct rule_set *set)
     FILE *input = fopen(path, "rb");
     if (input == NULL) {
         perror(path);
+        set->failed = true;
         return NULL;
     }
     struct rule_file parser = {0};
@@ -141,17 +171,22 @@ static struct engine_db *load_rules(const char *path, struct rule_set *set)
     rule_file_finish(&parser, add_rule, set);
     const bool failed = set->failed || ferror(input);
     fclose(input);
-    if (failed || set->t3_count == 0U) {
+    if (failed || set->parsed_count == 0U) {
         if (!set->failed)
             fprintf(stderr, "Could not read a nonempty replay rule set from %s\n", path);
+        set->failed = true;
         return NULL;
     }
+    if (set->target_count == 0U || set->needs_suricata)
+        return NULL;
     if (!prepare_rules(set))
         return NULL;
     struct engine_error err = {0};
     struct engine_db *db = engine_compile((const struct rule *const *)set->items, set->count, &err);
-    if (db == NULL)
+    if (db == NULL) {
         fprintf(stderr, "Cannot compile replay rule %zu: %s\n", err.rule_index, err.reason);
+        mark_unsupported(set, err.reason != NULL ? err.reason : "engine compilation unsupported");
+    }
     return db;
 }
 
@@ -203,7 +238,7 @@ static void emit(void *arg, const struct engine_alert *alert)
         yyjson_mut_obj_add_strn(doc, obj, field(DP_XDR_ALERT_FIELD_CATEGORY),
                                 (const char *)alert->rule_bytes + alert->classtype.offset,
                                 alert->classtype.length) &&
-        yyjson_mut_obj_add_str(doc, obj, "detect_mode", "offline") &&
+        yyjson_mut_obj_add_str(doc, obj, "detect_mode", r->detect_mode) &&
         yyjson_mut_obj_add_uint(doc, obj, "rule_rev", alert->rev);
     yyjson_mut_val *hits = ok ? yyjson_mut_obj_add_arr(doc, obj, "hits") : NULL;
     r->failed = hits == NULL;
@@ -265,6 +300,32 @@ static void scan(struct replay *r, struct rte_mbuf *packet, uint64_t ns)
         .tcp_flags = info.tcp_flags,
     };
     engine_scan(r->engine, &buf, have_buf ? 1U : 0U, meta, &ctx, emit, r);
+}
+
+static int validate_pcap(const char *path)
+{
+    char pcap_error[PCAP_ERRBUF_SIZE];
+    pcap_t *capture = pcap_open_offline(path, pcap_error);
+    if (capture == NULL) {
+        fprintf(stderr, "Cannot open PCAP: %s\n", pcap_error);
+        return -1;
+    }
+    if (pcap_datalink(capture) != DLT_EN10MB) {
+        fprintf(stderr, "PCAP must contain Ethernet frames\n");
+        pcap_close(capture);
+        return -1;
+    }
+    struct pcap_pkthdr *hdr = NULL;
+    const u_char *data = NULL;
+    int status;
+    while ((status = pcap_next_ex(capture, &hdr, &data)) == 1) {
+    }
+    pcap_close(capture);
+    if (status != -2) {
+        fprintf(stderr, "Truncated or invalid PCAP: %s\n", path);
+        return -1;
+    }
+    return 0;
 }
 
 static int replay_pcap(struct replay *r, const char *path)
@@ -382,26 +443,95 @@ done:
     return result;
 }
 
+static bool emit_check_report(const struct rule_set *set, const char *mode)
+{
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    if (doc == NULL)
+        return false;
+    yyjson_mut_val *obj = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, obj);
+    bool ok =
+        yyjson_mut_obj_add_str(doc, obj, "engine", set->needs_suricata ? "suricata" : "native") &&
+        yyjson_mut_obj_add_str(doc, obj, "mode", mode) &&
+        yyjson_mut_obj_add_uint(doc, obj, "rule_count", set->target_count) &&
+        yyjson_mut_obj_add_uint(doc, obj, "unsupported_count", set->unsupported_count);
+    if (ok && set->unsupported_reason != NULL)
+        ok = yyjson_mut_obj_add_str(doc, obj, "reason", set->unsupported_reason);
+    yyjson_mut_val *sids = ok ? yyjson_mut_obj_add_arr(doc, obj, "target_sids") : NULL;
+    ok = sids != NULL;
+    for (size_t i = 0; ok && i < set->target_count; i++)
+        ok = yyjson_mut_arr_add_uint(doc, sids, set->target_sids[i]);
+    yyjson_write_err err;
+    if (ok)
+        ok = yyjson_mut_write_fp(stdout, doc, 0, NULL, &err) && putchar('\n') != EOF &&
+             fflush(stdout) == 0;
+    yyjson_mut_doc_free(doc);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
-        fprintf(stderr, "Usage: %s <rules> <pcap>\n", argv[0]);
-        return EXIT_FAILURE;
+    bool check_only = false;
+    const char *mode = "offline";
+    int argi = 1;
+    while (argi < argc && strncmp(argv[argi], "--", 2) == 0) {
+        if (strcmp(argv[argi], "--check") == 0) {
+            check_only = true;
+        } else if (strcmp(argv[argi], "--mode=offline") == 0) {
+            mode = "offline";
+        } else if (strcmp(argv[argi], "--mode=retro") == 0) {
+            mode = "retro";
+        } else {
+            fprintf(stderr, "Unknown option: %s\n", argv[argi]);
+            return REPLAY_EXIT_ERROR;
+        }
+        argi++;
     }
-    struct rule_set set = {.items = calloc(ENGINE_MAX_RULES, sizeof(*set.items))};
-    struct engine_db *db = set.items == NULL ? NULL : load_rules(argv[1], &set);
-    struct replay *r = calloc(1, sizeof(*r));
-    if (r != NULL && db != NULL)
-        r->engine = engine_worker_create_with_flowbit_slots(db, 0, false, REPLAY_FLOW_CAPACITY);
-    const bool ok = r != NULL && r->engine != NULL && replay_pcap(r, argv[2]) == 0;
-    if (r != NULL)
-        engine_worker_destroy(r->engine);
-    free(r);
+    const int remaining = argc - argi;
+    if ((check_only && remaining != 1) || (!check_only && remaining != 2)) {
+        fprintf(stderr, "Usage: %s [--check] [--mode=offline|retro] <rules> [<pcap>]\n", argv[0]);
+        return REPLAY_EXIT_ERROR;
+    }
+    const char *rules_path = argv[argi];
+    const char *pcap_path = check_only ? NULL : argv[argi + 1];
+    struct rule_set set = {
+        .items = calloc(ENGINE_MAX_RULES, sizeof(*set.items)),
+        .target_sids = calloc(ENGINE_MAX_RULES, sizeof(*set.target_sids)),
+        .retro = strcmp(mode, "retro") == 0,
+    };
+    struct engine_db *db = NULL;
+    if (set.items == NULL || set.target_sids == NULL) {
+        set.failed = true;
+    } else {
+        db = load_rules(rules_path, &set);
+    }
+    int exit_code = REPLAY_EXIT_ERROR;
+    if (check_only) {
+        if (!set.failed && (db != NULL || set.needs_suricata || set.target_count == 0U) &&
+            emit_check_report(&set, mode))
+            exit_code = set.needs_suricata ? REPLAY_EXIT_UNSUPPORTED : REPLAY_EXIT_OK;
+    } else if (set.needs_suricata && !set.failed) {
+        exit_code = REPLAY_EXIT_UNSUPPORTED;
+    } else if (!set.failed && set.target_count == 0U) {
+        if (validate_pcap(pcap_path) == 0)
+            exit_code = REPLAY_EXIT_OK;
+    } else if (db != NULL) {
+        struct replay *r = calloc(1, sizeof(*r));
+        if (r != NULL) {
+            r->detect_mode = mode;
+            r->engine = engine_worker_create_with_flowbit_slots(db, 0, false, REPLAY_FLOW_CAPACITY);
+            if (r->engine != NULL && replay_pcap(r, pcap_path) == 0)
+                exit_code = REPLAY_EXIT_OK;
+            engine_worker_destroy(r->engine);
+            free(r);
+        }
+    }
     engine_db_destroy(db);
     for (size_t i = 0; i < set.count; i++)
         rule_free(set.items[i]);
     free(set.items);
-    if (!ok)
-        fprintf(stderr, "Replay failed: %s\n", argv[2]);
-    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    free(set.target_sids);
+    if (exit_code != REPLAY_EXIT_OK && !check_only)
+        fprintf(stderr, "Replay failed: %s\n", pcap_path);
+    return exit_code;
 }
