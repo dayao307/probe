@@ -63,6 +63,57 @@ EOF
 		t.Fatalf("T3 SID 过滤结果不符: %+v", alert)
 	}
 
+	// 强制 -engine-mode=suricata 且 mode=offline 时，同样只输出 T3 告警，不泄漏 T1/T2 规则命中。
+	forcedFn, forcedEngine, err := BuildReplayFunc(context.Background(), EngineRouterConfig{
+		Mode:           modeOffline,
+		EngineMode:     engineModeSuricata,
+		SuricataBinary: mockSuri,
+		RulesFile:      rules,
+		Checker: func(context.Context, string, string) (RuleCheckResult, error) {
+			return RuleCheckResult{
+				Engine:     engineModeNative,
+				Mode:       modeOffline,
+				RuleCount:  1,
+				TargetSIDs: []uint32{200},
+			}, nil
+		},
+	}, testLogger())
+	if err != nil || forcedEngine != engineModeSuricata {
+		t.Fatalf("forced suricata BuildReplayFunc = (%q, %v)", forcedEngine, err)
+	}
+	out.Reset()
+	if err := forcedFn(context.Background(), pcap, &out); err != nil {
+		t.Fatalf("强制 Suricata offline 回扫失败: %v", err)
+	}
+	var forcedAlert OfflineAlert
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &forcedAlert); err != nil {
+		t.Fatalf("解析强制 Suricata 输出失败: %v", err)
+	}
+	if forcedAlert.RuleID != 200 || forcedAlert.DetectMode != modeOffline {
+		t.Fatalf("强制 Suricata offline T3 过滤不符: %+v", forcedAlert)
+	}
+
+	// offline 模式若无任何 T3 规则，应过滤掉全部非 T3 告警。
+	emptyT3Fn, _, err := BuildReplayFunc(context.Background(), EngineRouterConfig{
+		Mode:           modeOffline,
+		EngineMode:     engineModeSuricata,
+		SuricataBinary: mockSuri,
+		RulesFile:      rules,
+		Checker: func(context.Context, string, string) (RuleCheckResult, error) {
+			return RuleCheckResult{Engine: engineModeSuricata, Mode: modeOffline}, nil
+		},
+	}, testLogger())
+	if err != nil {
+		t.Fatalf("empty T3 BuildReplayFunc 失败: %v", err)
+	}
+	out.Reset()
+	if err := emptyT3Fn(context.Background(), pcap, &out); err != nil {
+		t.Fatalf("empty T3 回扫失败: %v", err)
+	}
+	if len(bytes.TrimSpace(out.Bytes())) != 0 {
+		t.Fatalf("无 T3 规则时不应输出非 T3 告警，实际: %s", out.String())
+	}
+
 	// retro 模式自动回退 Suricata 时，输出规则文件中全部规则告警，detect_mode=retro。
 	retroFn, retroEngine, err := BuildReplayFunc(context.Background(), EngineRouterConfig{
 		Mode:           modeRetro,

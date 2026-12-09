@@ -95,14 +95,25 @@ func newNativeReplayFunc(binary, mode, rulesPath string) replayFunc {
 }
 
 func sidSet(sids []uint32) map[uint32]struct{} {
-	if len(sids) == 0 {
-		return nil
-	}
 	set := make(map[uint32]struct{}, len(sids))
 	for _, sid := range sids {
 		set[sid] = struct{}{}
 	}
 	return set
+}
+
+func runRuleCheck(ctx context.Context, cfg EngineRouterConfig) (RuleCheckResult, error) {
+	checker := cfg.Checker
+	if checker == nil {
+		checker = nativeRuleChecker(cfg.NativeBinary)
+	}
+	checkCtx := ctx
+	var cancel context.CancelFunc
+	if cfg.CheckTimeout > 0 {
+		checkCtx, cancel = context.WithTimeout(ctx, cfg.CheckTimeout)
+		defer cancel()
+	}
+	return checker(checkCtx, cfg.Mode, cfg.RulesFile)
 }
 
 // BuildReplayFunc 根据运行模式与规则兼容性自动选择自研引擎或 Suricata 7 兼容引擎。
@@ -117,29 +128,28 @@ func BuildReplayFunc(ctx context.Context, cfg EngineRouterConfig, log *slog.Logg
 	case engineModeNative:
 		return newNativeReplayFunc(cfg.NativeBinary, cfg.Mode, cfg.RulesFile), engineModeNative, nil
 	case engineModeSuricata:
+		var allowed map[uint32]struct{}
+		if cfg.Mode == modeOffline && (cfg.Checker != nil || strings.TrimSpace(cfg.NativeBinary) != "") {
+			report, err := runRuleCheck(ctx, cfg)
+			if err != nil {
+				return nil, "", err
+			}
+			allowed = sidSet(report.TargetSIDs)
+		}
 		runner, err := NewSuricataRunner(SuricataConfig{
-			Binary:     cfg.SuricataBinary,
-			ConfigFile: cfg.SuricataConfig,
-			RulesFile:  cfg.RulesFile,
-			DetectMode: cfg.Mode,
-			Now:        cfg.Now,
+			Binary:      cfg.SuricataBinary,
+			ConfigFile:  cfg.SuricataConfig,
+			RulesFile:   cfg.RulesFile,
+			DetectMode:  cfg.Mode,
+			AllowedSIDs: allowed,
+			Now:         cfg.Now,
 		})
 		if err != nil {
 			return nil, "", err
 		}
 		return runner.Replay, engineModeSuricata, nil
 	case engineModeAuto:
-		checker := cfg.Checker
-		if checker == nil {
-			checker = nativeRuleChecker(cfg.NativeBinary)
-		}
-		checkCtx := ctx
-		var cancel context.CancelFunc
-		if cfg.CheckTimeout > 0 {
-			checkCtx, cancel = context.WithTimeout(ctx, cfg.CheckTimeout)
-			defer cancel()
-		}
-		report, err := checker(checkCtx, cfg.Mode, cfg.RulesFile)
+		report, err := runRuleCheck(ctx, cfg)
 		if err != nil {
 			return nil, "", err
 		}
@@ -153,7 +163,7 @@ func BuildReplayFunc(ctx context.Context, cfg EngineRouterConfig, log *slog.Logg
 			"rule_count", report.RuleCount, "unsupported_count", report.UnsupportedCount,
 			"reason", report.Reason)
 		var allowed map[uint32]struct{}
-		if cfg.Mode == modeOffline && len(report.TargetSIDs) > 0 {
+		if cfg.Mode == modeOffline {
 			allowed = sidSet(report.TargetSIDs)
 		}
 		runner, err := NewSuricataRunner(SuricataConfig{
