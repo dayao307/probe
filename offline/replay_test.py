@@ -153,4 +153,9 @@ with TemporaryDirectory() as directory:
         capture_output=True, text=True, check=False,
     )
     assert t1_replay.returncode == 0 and not t1_replay.stdout, t1_replay
+    t1_corrupt = subprocess.run(
+        [offline, "--mode=offline", t1_only, corrupt],
+        capture_output=True, text=True, check=False,
+    )
+    assert t1_corrupt.returncode != 0, t1_corrupt
 print("T3 net_pcap hits match T42 RTC and pipeline3; retro and --check verified")

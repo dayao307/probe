@@ -302,6 +302,32 @@ static void scan(struct replay *r, struct rte_mbuf *packet, uint64_t ns)
     engine_scan(r->engine, &buf, have_buf ? 1U : 0U, meta, &ctx, emit, r);
 }
 
+static int validate_pcap(const char *path)
+{
+    char pcap_error[PCAP_ERRBUF_SIZE];
+    pcap_t *capture = pcap_open_offline(path, pcap_error);
+    if (capture == NULL) {
+        fprintf(stderr, "Cannot open PCAP: %s\n", pcap_error);
+        return -1;
+    }
+    if (pcap_datalink(capture) != DLT_EN10MB) {
+        fprintf(stderr, "PCAP must contain Ethernet frames\n");
+        pcap_close(capture);
+        return -1;
+    }
+    struct pcap_pkthdr *hdr = NULL;
+    const u_char *data = NULL;
+    int status;
+    while ((status = pcap_next_ex(capture, &hdr, &data)) == 1) {
+    }
+    pcap_close(capture);
+    if (status != -2) {
+        fprintf(stderr, "Truncated or invalid PCAP: %s\n", path);
+        return -1;
+    }
+    return 0;
+}
+
 static int replay_pcap(struct replay *r, const char *path)
 {
     char pcap_error[PCAP_ERRBUF_SIZE];
@@ -473,8 +499,12 @@ int main(int argc, char **argv)
         .target_sids = calloc(ENGINE_MAX_RULES, sizeof(*set.target_sids)),
         .retro = strcmp(mode, "retro") == 0,
     };
-    struct engine_db *db =
-        (set.items == NULL || set.target_sids == NULL) ? NULL : load_rules(rules_path, &set);
+    struct engine_db *db = NULL;
+    if (set.items == NULL || set.target_sids == NULL) {
+        set.failed = true;
+    } else {
+        db = load_rules(rules_path, &set);
+    }
     int exit_code = REPLAY_EXIT_ERROR;
     if (check_only) {
         if (!set.failed && (db != NULL || set.needs_suricata || set.target_count == 0U) &&
@@ -483,7 +513,8 @@ int main(int argc, char **argv)
     } else if (set.needs_suricata && !set.failed) {
         exit_code = REPLAY_EXIT_UNSUPPORTED;
     } else if (!set.failed && set.target_count == 0U) {
-        exit_code = REPLAY_EXIT_OK;
+        if (validate_pcap(pcap_path) == 0)
+            exit_code = REPLAY_EXIT_OK;
     } else if (db != NULL) {
         struct replay *r = calloc(1, sizeof(*r));
         if (r != NULL) {
