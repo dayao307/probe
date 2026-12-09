@@ -203,6 +203,12 @@ EOF
 	if !strings.Contains(string(recordedArgs), "-c\n"+customYAML+"\n--include\n") {
 		t.Fatalf("应保留自定义配置为 -c 主配置并通过 --include 覆写输出，实际参数:\n%s", string(recordedArgs))
 	}
+	argLines := strings.Split(strings.TrimSpace(string(recordedArgs)), "\n")
+	for i := 0; i+1 < len(argLines); i++ {
+		if argLines[i] == "--include" && !filepath.IsAbs(argLines[i+1]) {
+			t.Fatalf("--include 路径必须为绝对路径，实际: %q", argLines[i+1])
+		}
+	}
 	overrideBytes, err := os.ReadFile(overrideCopy)
 	if err != nil {
 		t.Fatal(err)

@@ -145,6 +145,10 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 	defer func() {
 		_ = os.RemoveAll(tmpDir)
 	}()
+	tmpDir, err = filepath.Abs(tmpDir)
+	if err != nil {
+		return fmt.Errorf("解析 Suricata 临时日志目录绝对路径: %w", err)
+	}
 
 	configPath, overridePath, err := prepareSuricataConfig(r.cfg.ConfigFile, tmpDir)
 	if err != nil {
