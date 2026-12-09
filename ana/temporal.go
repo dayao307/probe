@@ -16,18 +16,29 @@ type heartbeat struct {
 	alert     bool
 }
 
+func (e *Engine) pruneBeats(at, maxGap int64) int64 {
+	oldest := at
+	for key, beat := range e.beats {
+		if at-beat.last > maxGap {
+			delete(e.beats, key)
+		} else {
+			oldest = min(oldest, beat.last)
+		}
+	}
+	return oldest
+}
+
 func (e *Engine) detectHeartbeat(batch Batch, result *Result) {
 	c := e.config
 	maxGap := c.BeatMaxSeconds * second
-	for key, beat := range e.beats {
-		if batch.Start*second-beat.last > maxGap {
-			delete(e.beats, key)
-		}
-	}
+	oldest := e.pruneBeats(batch.Start*second, maxGap)
 	for _, event := range batch.Outbound {
 		key := peer{event.Source.Unmap(), event.Target.Unmap()}
 		beat := e.beats[key]
 		if beat == nil {
+			if len(e.beats) >= c.BeatKeys && event.TimestampNS-oldest > maxGap {
+				oldest = e.pruneBeats(event.TimestampNS, maxGap)
+			}
 			if len(e.beats) >= c.BeatKeys {
 				result.UntrackedHeartbeat++
 				continue

@@ -89,6 +89,22 @@ func TestHistoryUsesScopeAndWeeklyReference(t *testing.T) {
 	}
 }
 
+func TestHeartbeatReclaimsPeerExpiredWithinWindow(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.BeatKeys, cfg.BeatIntervals, cfg.BeatMaxSeconds = 1, 2, 20
+	e := engine(t, cfg)
+	client, old, next := addr("192.0.2.1"), addr("198.51.100.1"), addr("198.51.100.2")
+	analyze(t, e, Batch{Start: 0, Duration: 1, Outbound: []Outbound{{0, client, old}}})
+	got := analyze(t, e, Batch{Start: 1, Duration: 30, Outbound: []Outbound{
+		{20 * second, client, next}, {21 * second, client, next},
+		{23 * second, client, next}, {25 * second, client, next},
+	}})
+	if got.UntrackedHeartbeat != 1 || len(got.Findings) != 1 ||
+		got.Findings[0].Target != next || got.Findings[0].TimestampNS != 25*second {
+		t.Fatalf("unexpected findings or stale capacity drops: %+v", got)
+	}
+}
+
 func TestBehaviorInputValidation(t *testing.T) {
 	ip := addr("192.0.2.1")
 	for _, c := range []Batch{
