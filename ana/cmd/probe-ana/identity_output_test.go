@@ -177,3 +177,19 @@ func TestRunPublishesOnTickWithoutAnotherWindow(t *testing.T) {
 		t.Fatalf("unexpected EOF result: %v, store rows %+v", err, sink.rows)
 	}
 }
+
+func TestRunFlushesAcceptedChangesOnInputError(t *testing.T) {
+	const input = `{"start_unix_s":1,"duration_s":1,"identity_events":[{"ts_unix_ns":1000000000,"source":"radius","ip":"192.0.2.10","account":"alice"}]}
+{"invalid":true}
+`
+	identity, err := ana.NewIdentityMap(100, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &tickSink{published: make(chan []ana.IPUser, 1)}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	err = runWithIdentity(strings.NewReader(input), io.Discard, logger, ana.DefaultConfig(), identity, sink, nil)
+	if err == nil || !strings.Contains(err.Error(), "invalid") || len(sink.rows) != 1 || len(sink.published) != 1 {
+		t.Fatalf("expected input error and delivery of accepted changes: %v, stored %d, published %d", err, len(sink.rows), len(sink.published))
+	}
+}

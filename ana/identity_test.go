@@ -61,8 +61,8 @@ func TestIdentityJoinsLeasesAndRevokesOnReassignment(t *testing.T) {
 	if err := m.Validate(b); err != nil {
 		t.Fatal(err)
 	}
-	if dropped := m.Observe(b); dropped != 0 {
-		t.Fatalf("unexpected capacity drops: %d", dropped)
+	if dropped, err := m.Observe(b); dropped != 0 || err != nil {
+		t.Fatalf("unexpected capacity drops: %d, %v", dropped, err)
 	}
 	sink := &identityRecorder{}
 	if err := m.Flush(context.Background(), sink, 20*second); err != nil {
@@ -76,7 +76,9 @@ func TestIdentityJoinsLeasesAndRevokesOnReassignment(t *testing.T) {
 		sink.delta[1].Account != "carol" || sink.delta[1].ExpiresNS != 25*second {
 		t.Fatalf("unexpected rows %+v, delta %+v", sink.rows, sink.delta)
 	}
-	m.Observe(Batch{Start: 200, Duration: 10})
+	if _, err := m.Observe(Batch{Start: 200, Duration: 10}); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.Flush(context.Background(), sink, 210*second); err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +97,8 @@ func TestIdentityFlushRetriesWithoutStoringTwice(t *testing.T) {
 	if err := m.Validate(b); err != nil {
 		t.Fatal(err)
 	}
-	if dropped := m.Observe(b); dropped != 1 {
-		t.Fatalf("dropped %d, want 1", dropped)
+	if dropped, err := m.Observe(b); dropped != 1 || err != nil {
+		t.Fatalf("dropped %d, want 1, error: %v", dropped, err)
 	}
 	fail := errors.New("not available")
 	sink := &identityRecorder{storeErr: fail, pubErr: fail}
@@ -122,11 +124,13 @@ func TestIdentityDoesNotTransferUnverifiedAuthAcrossLeaseGap(t *testing.T) {
 	ip := addr("192.0.2.7")
 	const mac = "02:00:00:00:00:01"
 	m := identityMap(t, 1)
-	m.Observe(Batch{Start: 1, Duration: 10, Identities: []IdentityEvent{
+	if _, err := m.Observe(Batch{Start: 1, Duration: 10, Identities: []IdentityEvent{
 		{TimestampNS: second, Source: "dhcp", IP: ip, MAC: mac, Lease: 2},
 		{TimestampNS: 3 * second, Source: "auth", IP: ip, Account: "unverified lease owner"},
 		{TimestampNS: 4 * second, Source: "dhcp", IP: ip, MAC: mac, Lease: 10},
-	}})
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	sink := &identityRecorder{}
 	if err := m.Flush(context.Background(), sink, 10*second); err != nil {
 		t.Fatal(err)
@@ -153,5 +157,24 @@ func TestInvalidIdentityInput(t *testing.T) {
 	}
 	if _, err := NewIdentityMap(0, 1); err == nil {
 		t.Error("accepted zero TTL")
+	}
+}
+
+func TestIdentityQueueCountsActualChanges(t *testing.T) {
+	m := identityMap(t, 1)
+	m.stored = make([]IPUser, maxPending)
+	ip := addr("192.0.2.7")
+	batch := Batch{Start: 1, Duration: 10, Identities: []IdentityEvent{
+		{TimestampNS: second, Source: "dhcp", IP: ip, MAC: "02:00:00:00:00:01", Lease: 10},
+		{TimestampNS: 2 * second, Source: "auth", IP: ip, Account: "alice"},
+	}}
+	if err := m.Validate(batch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Observe(batch); err == nil || !strings.Contains(err.Error(), "pending capacity exceeded") {
+		t.Fatalf("unexpected queue result: %v", err)
+	}
+	if owner := m.ips[ip]; owner.leaseEnd != 11*second || owner.binding.Account != "" || len(m.pending) != 0 {
+		t.Fatalf("no-change event was rejected or overflow mutated state: %+v", owner)
 	}
 }

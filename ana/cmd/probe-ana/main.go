@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -84,6 +85,12 @@ func runWithIdentity(input io.Reader, output io.Writer, logger *slog.Logger, con
 	in := make(chan inputWindow)
 	go readWindows(ctx, input, in)
 	writer := json.NewEncoder(output)
+	finish := func(err error) error {
+		if identity == nil {
+			return err
+		}
+		return errors.Join(err, identity.Flush(ctx, sink, time.Now().UnixNano()))
+	}
 	for {
 		select {
 		case at, open := <-ticks:
@@ -96,16 +103,13 @@ func runWithIdentity(input io.Reader, output io.Writer, logger *slog.Logger, con
 			}
 		case window, open := <-in:
 			if !open {
-				if identity != nil {
-					return identity.Flush(ctx, sink, time.Now().UnixNano())
-				}
-				return nil
+				return finish(nil)
 			}
 			if window.err != nil {
-				return window.err
+				return finish(window.err)
 			}
 			if err := analyzeWindow(engine, identity, writer, logger, window); err != nil {
-				return err
+				return finish(err)
 			}
 		}
 	}
@@ -127,7 +131,10 @@ func analyzeWindow(engine *ana.Engine, identity *ana.IdentityMap, writer *json.E
 	}
 	dropped := 0
 	if identity != nil {
-		dropped = identity.Observe(batch)
+		dropped, err = identity.Observe(batch)
+		if err != nil {
+			return fmt.Errorf("line %d: %w", line, err)
+		}
 	}
 	if result.UntrackedBaselineKeys != 0 || result.UntrackedAuthFailures != 0 ||
 		result.UntrackedHeartbeat != 0 || result.UntrackedHistory != 0 || dropped != 0 {

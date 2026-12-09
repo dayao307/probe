@@ -127,8 +127,8 @@ func (m *IdentityMap) Validate(batch Batch) error {
 	if batch.Start < 0 || batch.Duration < 1 || batch.Duration > 60 || batch.Start > math.MaxInt64/second-batch.Duration {
 		return fmt.Errorf("invalid identity event window")
 	}
-	if len(batch.Identities) > maxPending-len(m.pending)-len(m.stored) {
-		return fmt.Errorf("IP-account pending capacity exceeded")
+	if len(batch.Identities) > maxBatchItems {
+		return fmt.Errorf("identity event window exceeds capacity")
 	}
 	previous := batch.Start * second
 	for i, ev := range batch.Identities {
@@ -170,18 +170,22 @@ func expiration(at, ttl int64) int64 {
 	return at + ttl
 }
 
-func (m *IdentityMap) append(change IPUser) {
+func (m *IdentityMap) append(change IPUser) error {
 	id := historyID{change.IP, change.AtNS}
 	if i, ok := m.index[id]; ok {
 		m.pending[i] = change
-		return
+		return nil
+	}
+	if len(m.pending)+len(m.stored) >= maxPending {
+		return fmt.Errorf("IP-account pending capacity exceeded")
 	}
 	m.index[id] = len(m.pending)
 	m.pending = append(m.pending, change)
+	return nil
 }
 
-// Observe 应用于验证后的有序事件，返回因容量跳过的记录数。 / Applies validated ordered events, returning capacity drops.
-func (m *IdentityMap) Observe(batch Batch) int {
+// Observe 应用于验证后的有序事件；写入队列满时保留已接收的前缀。 / Applies validated events, keeping the accepted prefix if the queue fills.
+func (m *IdentityMap) Observe(batch Batch) (int, error) {
 	m.watermark = (batch.Start + batch.Duration) * second
 	dropped := 0
 	for _, ev := range batch.Identities {
@@ -197,6 +201,7 @@ func (m *IdentityMap) Observe(batch Batch) int {
 			dropped++
 			continue
 		}
+		previousLeaseMAC := owner.leaseMAC
 		if ev.Source == "dhcp" {
 			// 租约换主时只保留该 MAC 的身份。 / A changed lease keeps only the new MAC's identity.
 			if owner.authMAC != mac && (owner.leaseMAC != mac || owner.leaseEnd <= ev.TimestampNS) {
@@ -205,27 +210,13 @@ func (m *IdentityMap) Observe(batch Batch) int {
 			if known := m.macs[mac]; known.expiry > owner.auth.expiry {
 				owner.auth, owner.authMAC = known, mac
 			}
-			if owner.leaseMAC != mac && m.leased[owner.leaseMAC] == ip {
-				delete(m.leased, owner.leaseMAC)
-			}
 			owner.leaseMAC, owner.leaseEnd = mac, expiration(ev.TimestampNS, ev.Lease*second)
-			m.leased[mac] = ip
 		} else {
 			if ip.IsValid() && owner.leaseEnd > ev.TimestampNS && hasMAC && owner.leaseMAC != mac {
 				continue
 			}
 			owner.auth = credential{ev.Account, expiration(ev.TimestampNS, m.ttl)}
 			owner.authMAC = mac
-			if hasMAC {
-				if _, known := m.macs[mac]; known || len(m.macs) < m.limit {
-					m.macs[mac] = owner.auth
-				} else {
-					dropped++
-				}
-			}
-		}
-		if !ip.IsValid() {
-			continue
 		}
 		change := IPUser{IP: ip, AtNS: ev.TimestampNS, ExpiresNS: owner.auth.expiry, Source: ev.Source, Account: owner.auth.account}
 		if owner.leaseEnd > ev.TimestampNS {
@@ -234,15 +225,31 @@ func (m *IdentityMap) Observe(batch Batch) int {
 		if change.ExpiresNS <= ev.TimestampNS || change.Account == "" {
 			change.Account, change.ExpiresNS = "", ev.TimestampNS
 		}
-		if change.Account != owner.binding.Account || change.ExpiresNS != owner.binding.ExpiresNS {
+		if ip.IsValid() && (change.Account != owner.binding.Account || change.ExpiresNS != owner.binding.ExpiresNS) {
 			if change.Account != "" || (owner.binding.Account != "" && owner.binding.ExpiresNS > ev.TimestampNS) {
-				m.append(change)
+				if err := m.append(change); err != nil {
+					return dropped, err
+				}
 			}
 			owner.binding = change
 		}
-		m.ips[ip] = owner
+		if ev.Source == "dhcp" {
+			if previousLeaseMAC != mac && m.leased[previousLeaseMAC] == ip {
+				delete(m.leased, previousLeaseMAC)
+			}
+			m.leased[mac] = ip
+		} else if hasMAC {
+			if _, known := m.macs[mac]; known || len(m.macs) < m.limit {
+				m.macs[mac] = owner.auth
+			} else {
+				dropped++
+			}
+		}
+		if ip.IsValid() {
+			m.ips[ip] = owner
+		}
 	}
-	return dropped
+	return dropped, nil
 }
 
 // Flush 先写历史再发布已持久化增量，失败时保留待重试数据。 / Persists history, then publishes it; retains failed batches.
