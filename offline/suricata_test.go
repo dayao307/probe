@@ -77,6 +77,15 @@ EOF
 			t.Fatalf("Suricata 参数缺少 %q，实际:\n%s", want, argText)
 		}
 	}
+
+	for _, group := range []string{
+		"HOME_NET:", "EXTERNAL_NET:", "HTTP_SERVERS:", "SMTP_SERVERS:",
+		"SQL_SERVERS:", "DNS_SERVERS:", "TELNET_SERVERS:", "DC_SERVERS:",
+	} {
+		if !strings.Contains(minimalSuricataYAML, group) {
+			t.Fatalf("默认 Suricata 配置缺少标准变量组 %s", group)
+		}
+	}
 }
 
 func TestSuricataRunnerErrors(t *testing.T) {
