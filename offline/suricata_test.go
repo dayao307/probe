@@ -156,19 +156,21 @@ outputs:
 	writeFixture(t, rules)
 	writeFixture(t, pcap)
 
-	cfgCopy := filepath.Join(dir, "captured-wrapper.yaml")
+	argsLog := filepath.Join(dir, "custom-args.txt")
+	overrideCopy := filepath.Join(dir, "captured-override.yaml")
 	mock := writeMockSuricata(t, `#!/bin/sh
 set -e
+printf '%s\n' "$@" > "`+argsLog+`"
 logdir=""
-cfg=""
+inc=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -l) logdir="$2"; shift 2 ;;
-    -c) cfg="$2"; shift 2 ;;
+    --include) inc="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
-cp "$cfg" "`+cfgCopy+`"
+cp "$inc" "`+overrideCopy+`"
 cat > "$logdir/eve.json" <<'EOF'
 {"timestamp":"2026-12-09T09:00:01.000000+0000","flow_id":99,"event_type":"alert","src_ip":"10.0.0.1","src_port":1234,"dest_ip":"10.0.0.2","dest_port":443,"proto":"TCP","alert":{"signature_id":888,"rev":1,"signature":"Custom Config Alert","severity":2}}
 EOF
@@ -184,7 +186,7 @@ EOF
 	}
 	var out bytes.Buffer
 	if err := runner.Replay(context.Background(), pcap, &out); err != nil {
-		t.Fatalf("自定义配置包装回扫失败: %v", err)
+		t.Fatalf("自定义配置覆写回扫失败: %v", err)
 	}
 	var alert OfflineAlert
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &alert); err != nil {
@@ -194,14 +196,19 @@ EOF
 		t.Fatalf("自定义配置告警不符: %+v", alert)
 	}
 
-	wrapperBytes, err := os.ReadFile(cfgCopy)
+	recordedArgs, err := os.ReadFile(argsLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapperText := string(wrapperBytes)
-	if !strings.Contains(wrapperText, "include: ") || !strings.Contains(wrapperText, customYAML) ||
-		!strings.Contains(wrapperText, "filename: eve.json") {
-		t.Fatalf("包装配置未正确 include 用户配置或覆写 eve.json:\n%s", wrapperText)
+	if !strings.Contains(string(recordedArgs), "-c\n"+customYAML+"\n--include\n") {
+		t.Fatalf("应保留自定义配置为 -c 主配置并通过 --include 覆写输出，实际参数:\n%s", string(recordedArgs))
+	}
+	overrideBytes, err := os.ReadFile(overrideCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(overrideBytes), "filename: eve.json") {
+		t.Fatalf("覆写配置未指定 eve.json:\n%s", string(overrideBytes))
 	}
 
 	missingRunner, err := NewSuricataRunner(SuricataConfig{

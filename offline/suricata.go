@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -147,13 +146,16 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 		_ = os.RemoveAll(tmpDir)
 	}()
 
-	configPath, err := prepareSuricataConfig(r.cfg.ConfigFile, tmpDir)
+	configPath, overridePath, err := prepareSuricataConfig(r.cfg.ConfigFile, tmpDir)
 	if err != nil {
 		return err
 	}
 
-	args := []string{
-		"-c", configPath,
+	args := []string{"-c", configPath}
+	if overridePath != "" {
+		args = append(args, "--include", overridePath)
+	}
+	args = append(args,
 		"-S", r.cfg.RulesFile,
 		"-r", pcapPath,
 		"-k", "none",
@@ -161,7 +163,7 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 		"--init-errors-fatal",
 		"-l", tmpDir,
 		"--set", "unix-command.enabled=no",
-	}
+	)
 
 	cmd := exec.CommandContext(ctx, r.cfg.Binary, args...)
 	stderr := &boundedBuffer{max: maxStderrCapture}
@@ -200,27 +202,8 @@ func (r *SuricataRunner) Replay(ctx context.Context, pcapPath string, result io.
 	return nil
 }
 
-// prepareSuricataConfig 在独立临时目录中生成本次回扫使用的 Suricata YAML。
-// 指定外部配置时通过 include 继承其 vars/app-layer/stream 等参数，并覆写 outputs
-// 将告警统一输出到隔离目录的 eve.json，避免绝对路径追加串流、多 EVE 拆分或禁用段导致漏报。
-func prepareSuricataConfig(userConfig, tmpDir string) (string, error) {
-	configPath := filepath.Join(tmpDir, "suricata.yaml")
-	if strings.TrimSpace(userConfig) == "" {
-		if err := os.WriteFile(configPath, []byte(minimalSuricataYAML), 0o600); err != nil {
-			return "", fmt.Errorf("写入默认 Suricata 配置: %w", err)
-		}
-		return configPath, nil
-	}
-	absUserConfig, err := filepath.Abs(userConfig)
-	if err != nil {
-		return "", fmt.Errorf("解析自定义 Suricata 配置路径: %w", err)
-	}
-	if _, err := os.Stat(absUserConfig); err != nil {
-		return "", fmt.Errorf("检查自定义 Suricata 配置 %s: %w", absUserConfig, err)
-	}
-	wrapper := fmt.Sprintf(`%%YAML 1.1
+const suricataEVEOverrideYAML = `%YAML 1.1
 ---
-include: %s
 outputs:
   - eve-log:
       enabled: yes
@@ -230,9 +213,29 @@ outputs:
         - alert:
             payload: yes
             metadata: yes
-`, strconv.Quote(absUserConfig))
-	if err := os.WriteFile(configPath, []byte(wrapper), 0o600); err != nil {
-		return "", fmt.Errorf("写入 Suricata 包装配置: %w", err)
+`
+
+// prepareSuricataConfig 准备本次回扫的 Suricata 配置路径与可选 --include 覆写文件。
+// 指定外部配置时保留其为主配置（确保相对 include 与外部文件按原目录解析），
+// 再通过 Suricata 7 的 --include 覆写 outputs 到隔离目录的 eve.json。
+func prepareSuricataConfig(userConfig, tmpDir string) (string, string, error) {
+	if strings.TrimSpace(userConfig) == "" {
+		configPath := filepath.Join(tmpDir, "suricata.yaml")
+		if err := os.WriteFile(configPath, []byte(minimalSuricataYAML), 0o600); err != nil {
+			return "", "", fmt.Errorf("写入默认 Suricata 配置: %w", err)
+		}
+		return configPath, "", nil
 	}
-	return configPath, nil
+	absUserConfig, err := filepath.Abs(userConfig)
+	if err != nil {
+		return "", "", fmt.Errorf("解析自定义 Suricata 配置路径: %w", err)
+	}
+	if _, err := os.Stat(absUserConfig); err != nil {
+		return "", "", fmt.Errorf("检查自定义 Suricata 配置 %s: %w", absUserConfig, err)
+	}
+	overridePath := filepath.Join(tmpDir, "eve-override.yaml")
+	if err := os.WriteFile(overridePath, []byte(suricataEVEOverrideYAML), 0o600); err != nil {
+		return "", "", fmt.Errorf("写入 Suricata 输出覆写配置: %w", err)
+	}
+	return absUserConfig, overridePath, nil
 }
