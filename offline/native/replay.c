@@ -37,8 +37,8 @@ struct replay {
 
 struct rule_set {
     struct rule **items;
-    size_t count;
-    bool failed;
+    size_t count, t3_count;
+    bool reads_flowbits, failed;
 };
 
 static bool supported(const struct rule *r)
@@ -57,6 +57,21 @@ static bool supported(const struct rule *r)
              strncasecmp((const char *)r->bytes + r->protocol.offset, "http", 4U) == 0);
 }
 
+static bool uses_flowbits(const struct rule *r, bool reads)
+{
+    for (uint8_t i = 0; i < r->option_count; i++) {
+        const struct rule_option *o = &r->options[i];
+        if (o->kind != RULE_KW_FLOWBITS)
+            continue;
+        const enum rule_flowbit_op op = o->data.flowbits.operation;
+        if (reads
+                ? (op == RULE_FLOWBIT_ISSET || op == RULE_FLOWBIT_ISNOTSET)
+                : (op == RULE_FLOWBIT_SET || op == RULE_FLOWBIT_UNSET || op == RULE_FLOWBIT_TOGGLE))
+            return true;
+    }
+    return false;
+}
+
 static void add_rule(const struct rule_record *record, void *arg)
 {
     struct rule_set *set = arg;
@@ -67,17 +82,48 @@ static void add_rule(const struct rule_record *record, void *arg)
         set->failed = true;
         return;
     }
-    if (record->rule->tier != RULE_T3)
+    const bool t3 = record->rule->tier == RULE_T3;
+    if (!t3 && !uses_flowbits(record->rule, false))
         return;
-    if (!supported(record->rule) || set->count == ENGINE_MAX_RULES ||
+    if ((t3 && !supported(record->rule)) || set->count == ENGINE_MAX_RULES ||
         rule_parse(record->text, record->length, &set->items[set->count], NULL) != RULE_OK) {
         fprintf(stderr, "Unsupported rule or replay capacity exceeded on line %zu\n",
                 record->first_line);
         set->failed = true;
         return;
     }
-    set->items[set->count]->tier = RULE_T1;
+    if (t3) {
+        set->t3_count++;
+        set->reads_flowbits |= uses_flowbits(record->rule, true);
+    }
     set->count++;
+}
+
+static bool prepare_rules(struct rule_set *set)
+{
+    for (size_t i = 0; i < set->count; i++) {
+        struct rule *r = set->items[i];
+        if (r->tier != RULE_T3 && set->reads_flowbits && !supported(r)) {
+            fprintf(stderr, "Unsupported flowbits producer in mixed-tier rules: SID %u\n", r->sid);
+            return false;
+        }
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < set->count; i++) {
+        struct rule *r = set->items[i];
+        if (r->tier == RULE_T3) {
+            r->tier = RULE_T1;
+        } else if (set->reads_flowbits) {
+            /* 保留状态变更，不输出非 T3 告警 / Retain state changes without non-T3 alerts. */
+            r->action = RULE_PASS;
+        } else {
+            rule_free(r);
+            continue;
+        }
+        set->items[kept++] = r;
+    }
+    set->count = kept;
+    return true;
 }
 
 static struct engine_db *load_rules(const char *path, struct rule_set *set)
@@ -95,11 +141,13 @@ static struct engine_db *load_rules(const char *path, struct rule_set *set)
     rule_file_finish(&parser, add_rule, set);
     const bool failed = set->failed || ferror(input);
     fclose(input);
-    if (failed || set->count == 0U) {
+    if (failed || set->t3_count == 0U) {
         if (!set->failed)
             fprintf(stderr, "Could not read a nonempty replay rule set from %s\n", path);
         return NULL;
     }
+    if (!prepare_rules(set))
+        return NULL;
     struct engine_error err = {0};
     struct engine_db *db = engine_compile((const struct rule *const *)set->items, set->count, &err);
     if (db == NULL)

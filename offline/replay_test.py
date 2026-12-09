@@ -72,6 +72,17 @@ with TemporaryDirectory() as directory:
     corrupt.write_bytes(capture.read_bytes() + b"truncated")
     incomplete = subprocess.run([offline, offline_rules, corrupt], capture_output=True, check=False)
     assert incomplete.returncode != 0, incomplete
+    offline_rules.write_text(
+        'alert tcp any any -> any any (content:"GET "; flowbits:set,seed; sid:820;)\n'
+        'alert tcp any any -> any any (content:"GET "; flowbits:isset,seed; '
+        'flowbits:set,request; sid:821; metadata:tier T2;)\n'
+        'alert tcp any any -> any any (content:"GET "; flowbits:isset,request; '
+        'sid:822; metadata:tier T3;)\n'
+        'alert tcp any any -> any any (content:"GET "; flowbits:isnotset,request; '
+        'sid:823; metadata:tier T3;)\n'
+    )
+    output = subprocess.check_output([offline, offline_rules, capture], text=True)
+    assert [json.loads(line)["rule_id"] for line in output.splitlines()] == [822], output
     offline_rules.write_text('alert tcp any any -> any any (dsize:2; sid:815;)\n')
     unsupported = subprocess.run([offline, offline_rules, capture], capture_output=True, check=False)
     assert unsupported.returncode != 0 and not unsupported.stdout, unsupported
