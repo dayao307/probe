@@ -178,3 +178,23 @@ func TestIdentityQueueCountsActualChanges(t *testing.T) {
 		t.Fatalf("no-change event was rejected or overflow mutated state: %+v", owner)
 	}
 }
+
+func TestIdentityReclaimsExpiredCapacityBeforeNextFlush(t *testing.T) {
+	m := identityMap(t, 1)
+	first, next := addr("192.0.2.1"), addr("192.0.2.2")
+	for _, batch := range []Batch{
+		{Start: 1, Duration: 1, Identities: []IdentityEvent{
+			{TimestampNS: second, Source: "auth", IP: first, MAC: "02:00:00:00:00:01", Account: "alice"},
+		}},
+		{Start: 101, Duration: 1, Identities: []IdentityEvent{
+			{TimestampNS: 101 * second, Source: "radius", IP: next, MAC: "02:00:00:00:00:02", Account: "bob"},
+		}},
+	} {
+		if dropped, err := m.Observe(batch); dropped != 0 || err != nil {
+			t.Fatalf("failed to reclaim expired capacity: drops=%d, err=%v", dropped, err)
+		}
+	}
+	if _, exists := m.ips[first]; exists || len(m.macs) != 1 || m.ips[next].binding.Account != "bob" {
+		t.Fatal("expired auth blocked the new IP or MAC")
+	}
+}

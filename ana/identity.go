@@ -188,7 +188,11 @@ func (m *IdentityMap) append(change IPUser) error {
 func (m *IdentityMap) Observe(batch Batch) (int, error) {
 	m.watermark = (batch.Start + batch.Duration) * second
 	dropped := 0
+	var nextSweep int64
 	for _, ev := range batch.Identities {
+		if (len(m.ips) == m.limit || len(m.macs) == m.limit) && ev.TimestampNS >= nextSweep {
+			nextSweep = m.pruneExpired(ev.TimestampNS)
+		}
 		ip := ev.IP.Unmap()
 		mac, hasMAC := parseMAC(ev.MAC)
 		if !ip.IsValid() && hasMAC {
@@ -241,33 +245,45 @@ func (m *IdentityMap) Observe(batch Batch) (int, error) {
 		} else if hasMAC {
 			if _, known := m.macs[mac]; known || len(m.macs) < m.limit {
 				m.macs[mac] = owner.auth
+				nextSweep = min(nextSweep, owner.auth.expiry)
 			} else {
 				dropped++
 			}
 		}
 		if ip.IsValid() {
 			m.ips[ip] = owner
+			nextSweep = min(nextSweep, max(owner.leaseEnd, owner.binding.ExpiresNS))
 		}
 	}
 	return dropped, nil
 }
 
-// Flush 先写历史再发布已持久化增量，失败时保留待重试数据。 / Persists history, then publishes it; retains failed batches.
-func (m *IdentityMap) Flush(ctx context.Context, sink IdentitySink, nowNS int64) error {
-	nowNS = min(nowNS, m.watermark)
+func (m *IdentityMap) pruneExpired(nowNS int64) int64 {
+	next := int64(math.MaxInt64)
 	for ip, owner := range m.ips {
-		if owner.leaseEnd <= nowNS && owner.binding.ExpiresNS <= nowNS {
+		expiry := max(owner.leaseEnd, owner.binding.ExpiresNS)
+		if expiry <= nowNS {
 			delete(m.ips, ip)
 			if m.leased[owner.leaseMAC] == ip {
 				delete(m.leased, owner.leaseMAC)
 			}
+		} else {
+			next = min(next, expiry)
 		}
 	}
 	for mac, credential := range m.macs {
 		if credential.expiry <= nowNS {
 			delete(m.macs, mac)
+		} else {
+			next = min(next, credential.expiry)
 		}
 	}
+	return next
+}
+
+// Flush 先写历史再发布已持久化增量，失败时保留待重试数据。 / Persists history, then publishes it; retains failed batches.
+func (m *IdentityMap) Flush(ctx context.Context, sink IdentitySink, nowNS int64) error {
+	m.pruneExpired(min(nowNS, m.watermark))
 	if len(m.pending) != 0 {
 		if err := sink.Store(ctx, m.pending); err != nil {
 			return fmt.Errorf("store IP-account history: %w", err)
