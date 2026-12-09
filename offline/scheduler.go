@@ -17,6 +17,7 @@ type replayFunc func(context.Context, string, io.Writer) error
 type scheduler struct {
 	captures, output string
 	timeout          time.Duration
+	since, until     time.Time
 	log              *slog.Logger
 	replay           replayFunc
 }
@@ -51,6 +52,13 @@ func (s scheduler) batch(ctx context.Context) error {
 		}
 		ext := filepath.Ext(path)
 		if !entry.Type().IsRegular() || (ext != ".pcap" && ext != ".pcapng") {
+			return nil
+		}
+		matched, err := inTimeRange(path, entry, s.since, s.until)
+		if err != nil {
+			return err
+		}
+		if !matched {
 			return nil
 		}
 		relative, err := filepath.Rel(s.captures, path)
