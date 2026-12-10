@@ -22,11 +22,15 @@ jobs:
       - name: 安装构建依赖
         run: ./tools/setup_env.sh
       - uses: actions/setup-python@v5
+        id: ml-python
         with:
           python-version: '3.11'
+          update-environment: false
       - name: 安装离线模型门禁依赖
+        env:
+          ML_PYTHON: ${{ steps.ml-python.outputs.python-path }}
         run: |
-          python -m venv offline/ml/.venv
+          "$ML_PYTHON" -m venv offline/ml/.venv
           offline/ml/.venv/bin/python -m pip install -r offline/ml/requirements-test.txt
       - name: 运行本地质量门禁
         run: ./tools/ci_local.sh
