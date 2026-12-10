@@ -2,6 +2,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 -B "$root/tests/test_host_setup.py"
+python3 -B "$root/tests/test_release.py"
 python3 -B "$root/tests/test_launch.py"
 python3 -B "$root/tests/test_units.py"
 

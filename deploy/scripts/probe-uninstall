@@ -1,0 +1,145 @@
+#!/usr/bin/python3
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+PACKAGES = ("probe", "probe-offline")
+UNIT = re.compile(r"probe-(?:ctl|ana|dp@[A-Za-z0-9_-]+)\.service")
+STATE = Path("/var/lib/probe")
+LOCK = Path("/run/probe-uninstall")
+UNIT_PATHS = (Path("/etc/systemd/system"), Path("/run/systemd/system"))
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def statuses(*args):
+    output = run("systemctl", *args, "--no-legend", "--plain", "--no-pager",
+                 "probe-*.service", capture_output=True, text=True).stdout
+    return {parts[0]: parts[1:] for line in output.splitlines()
+            if (parts := line.split()) and UNIT.fullmatch(parts[0])}
+
+
+def locked_uninstall(backup_dir):
+    LOCK.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(LOCK, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("卸载锁目录的属主或权限不正确")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        uninstall(backup_dir)
+    finally:
+        os.close(fd)
+
+
+def enabled_units():
+    files = statuses("list-unit-files")
+    groups = []
+    links = {}
+    for directory, state in zip(UNIT_PATHS, ("enabled", "enabled-runtime")):
+        units = {unit for unit, info in files.items() if info and info[0] == state}
+        for suffix in ("wants", "requires", "upholds"):
+            for link in sorted(directory.glob(f"*.{suffix}/probe-*.service")):
+                if UNIT.fullmatch(link.name) and link.is_symlink():
+                    units.add(link.name)
+                    links[link] = link.readlink()
+        groups.append(sorted(units))
+    return groups[0], groups[1], links
+
+
+def restore_services(active, enabled, runtime, links):
+    for directory, flags, units in zip(UNIT_PATHS, ([], ["--runtime"]), (enabled, runtime)):
+        saved = {link.name for link in links if link.parent.parent == directory}
+        remaining = [unit for unit in units if unit not in saved]
+        if remaining:
+            subprocess.run(["systemctl", "enable", *flags, *remaining], check=False)
+    for link, target in links.items():
+        try:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if not link.is_symlink() or link.readlink() != target:
+                link.symlink_to(target)
+        except OSError as exc:
+            print(f"未能恢复单元链接 {link}：{exc}", file=sys.stderr)
+    if links:
+        subprocess.run(["systemctl", "daemon-reload"], check=False)
+    if active:
+        subprocess.run(["systemctl", "start", *active], check=False)
+
+
+def uninstall(backup_dir):
+    if any(parent in (Path("/etc/probe"), STATE, Path("/opt/probe"), Path("/etc/systemd"))
+           for parent in (backup_dir.resolve(), *backup_dir.resolve().parents)):
+        raise ValueError("备份目录必须位于探针和 systemd 管理目录之外")
+    installed = set(run("rpm", "-qa", "--queryformat", "%{NAME}\\n",
+                        capture_output=True, text=True).stdout.splitlines())
+    packages = [package for package in PACKAGES if package in installed]
+    if not packages:
+        print("探针 RPM 已卸载")
+        return
+    run("rpm", "-e", "--test", *packages)
+    active = list(statuses("list-units", "--state=active,activating"))
+    enabled, runtime, links = enabled_units()
+    backup = Path(tempfile.mkdtemp(prefix="probe-uninstall-", dir=backup_dir))
+    paths = ["/etc/probe", str(STATE), *(f"/etc/systemd/system/{unit}.d"
+              for unit in set(active + enabled + runtime)),
+             "/etc/systemd/system/probe-mgmt.slice.d",
+             "/etc/systemd/system/probe-mgmt-db.slice.d"]
+    paths = [path.lstrip("/") for path in paths if Path(path).exists()]
+    paths.extend(str(link).lstrip("/") for link in links)
+    archive = backup / "site.tar"
+    run("tar", "-C", "/", "-cf", str(archive), "-T", "/dev/null", "--", *paths)
+    with (backup / "packages.txt").open("w") as out:
+        run("rpm", "-q", *packages, stdout=out)
+    (backup / "services.txt").write_text(
+        f"active: {' '.join(active)}\nenabled: {' '.join(enabled)}\n"
+        f"enabled-runtime: {' '.join(runtime)}\n"
+        + "".join(f"link: {link} -> {target}\n" for link, target in links.items()))
+    for path in (archive, backup / "packages.txt", backup / "services.txt", backup, backup.parent):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    print(f"卸载备份：{backup}", flush=True)
+    try:
+        if active:
+            run("systemctl", "stop", *active)
+        if runtime:
+            run("systemctl", "disable", "--runtime", *runtime)
+        if enabled:
+            run("systemctl", "disable", *enabled)
+        run("rpm", "-e", *packages)
+    except subprocess.CalledProcessError:
+        restore_services(active, enabled, runtime, links)
+        raise
+    (STATE / "program-current").unlink(missing_ok=True)
+    run("systemctl", "daemon-reload")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="停止并卸载探针 RPM；保留站点配置及业务数据")
+    parser.add_argument("--backup-dir", type=Path)
+    parser.add_argument("--yes", action="store_true")
+    args = parser.parse_args()
+    if not args.yes:
+        print("仅预演：备份站点状态、停用探针服务、卸载探针 RPM；保留业务数据")
+        return
+    if os.geteuid() or not args.backup_dir or not args.backup_dir.is_dir():
+        parser.error("--yes 需要 root 和已有的 --backup-dir")
+    try:
+        locked_uninstall(args.backup_dir)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"卸载未完成：{exc}\n")
+
+
+if __name__ == "__main__":
+    main()

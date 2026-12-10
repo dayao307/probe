@@ -10,6 +10,22 @@ DEPLOY = Path(__file__).resolve().parents[1]
 
 
 class LauncherTest(unittest.TestCase):
+    def test_program_override_only_applies_to_dataplane(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for directory in ("bin", "libexec", "lib/pmds"):
+                (root / directory).mkdir(parents=True)
+            (root / "lib/pmds/librte_net_pcap.so.25").touch()
+            script = (DEPLOY / "rpm/launch.sh").read_text().replace(
+                "/opt/probe", str(root)).replace("/var/lib/probe", str(root))
+            script = script.replace('export LD_PRELOAD="${LD_PRELOAD%:}"', ':')
+            (root / "program-current").symlink_to("/bin/false")
+            for name, status in (("probe-dp", 1), ("probe-offline-replay", 0)):
+                launcher = root / "bin" / name
+                launcher.write_text(script)
+                (root / "libexec" / name).symlink_to("/bin/true")
+                self.assertEqual(subprocess.run(["bash", launcher], check=False).returncode, status)
+
     def test_private_pmds_are_loaded_only_for_dpdk_consumers(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

@@ -11,6 +11,9 @@ if [[ "$program" == probe-dp || "$program" == probe-offline-replay ]]; then
     printf -v LD_PRELOAD '%s:' "${drivers[@]}"
     export LD_PRELOAD="${LD_PRELOAD%:}"
 fi
+if [[ "$program" == probe-dp && "$root" == /opt/probe && -L /var/lib/probe/program-current ]]; then
+    exec /var/lib/probe/program-current "$@"
+fi
 if [[ "$program" == probe-offline ]]; then
     export PATH="$root/bin:$PATH"
 fi

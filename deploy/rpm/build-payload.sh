@@ -91,6 +91,9 @@ build() {
     done
     install -m 0755 tools/probe-cli/probe-cli "$payload/bin/probe-cli"
     install -m 0755 deploy/scripts/probe-host-setup "$payload/bin/probe-host-setup"
+    install -m 0755 deploy/scripts/probe-db-init "$payload/bin/probe-db-init"
+    install -m 0755 deploy/scripts/probe-program-hook "$payload/bin/probe-program-hook"
+    install -m 0755 deploy/scripts/probe-uninstall "$payload/bin/probe-uninstall"
 
     # 动态加载的 PMD 也需要解析全部传递依赖。
     for driver in "$payload/libexec/"* "$payload/lib/"*.so.* "$payload/lib/pmds/"*.so.*; do
@@ -114,9 +117,10 @@ build() {
 
 install_payload() {
     local dest="$1" unitdir="$2"
-    install -d "$dest/opt/probe/share" "$dest/etc/probe/dp" "$dest$unitdir"
+    install -d "$dest/opt/probe/share/db" "$dest/etc/probe/dp" "$dest$unitdir"
     cp -a "$payload"/{bin,lib,libexec} "$dest/opt/probe/"
     install -m 0644 deploy/profiles/* "$dest/opt/probe/share/"
+    install -m 0644 schema/gen/clickhouse.sql dp/pcap/pcap_index.sql ana/ip_user.sql "$dest/opt/probe/share/db/"
     install -m 0644 deploy/systemd/* "$dest$unitdir/"
 }
 

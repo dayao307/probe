@@ -12,7 +12,7 @@ Summary:        旁路网络安全探针
 License:        Proprietary and BSD-3-Clause and BSD-2-Clause and MIT and LGPL-3.0-only
 ExclusiveArch:  x86_64 aarch64
 Source0:        %{name}-%{version}.tar.gz
-Requires:       bash, coreutils, python3, systemd, util-linux
+Requires:       bash, coreutils, python3, rpm, systemd, tar, util-linux
 
 %ifarch x86_64
 %package offline
@@ -47,6 +47,9 @@ bash deploy/rpm/build-payload.sh install "%{buildroot}" "%{_unitdir}"
 %{probe_root}/bin/probe-xdr-up
 %{probe_root}/bin/probe-cli
 %{probe_root}/bin/probe-host-setup
+%{probe_root}/bin/probe-db-init
+%{probe_root}/bin/probe-program-hook
+%{probe_root}/bin/probe-uninstall
 %{probe_root}/libexec/probe-dp
 %{probe_root}/libexec/probe-ctl
 %{probe_root}/libexec/probe-ana
