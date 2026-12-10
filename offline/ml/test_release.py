@@ -25,7 +25,9 @@ class ReleaseTests(unittest.TestCase):
         for task, names in (("tls", TLS_FEATURES), ("dga", DGA_FEATURES)):
             pairs = [((0,) * len(names), 0), ((1,) * len(names), 1)] * 20
             cls.models[task] = export_model(train(pairs), task, names, 0.5)
-        cls.traffic = build_traffic([minute(MONDAY, 42)], [session(MONDAY, "peer")],
+        asset = "研发服务器 A"
+        cls.traffic = build_traffic([minute(MONDAY, 42, "asset", asset)],
+                                    [session(MONDAY, "peer") | {"asset": asset}],
                                     MONDAY, MONDAY + 60, 1)
 
     def test_cli_stages_complete_snapshot_deterministically(self):

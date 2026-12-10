@@ -99,8 +99,8 @@ mkdir -p artifacts
 
 输入是 UTF-8 JSONL，每行一个对象，严格使用下列字段：
 
-- 分钟计数兼容 T51 的 `TrafficMinute` 投影，例如 `{"start_unix_s":345600,"scope":"link","key":"uplink","bytes":1024}`。`scope` 为 `link` 或 `asset`；`bytes` 为完整 UTC 分钟的无符号 64 位字节数。调用方负责计量层一致、汇聚和封口。重复的 `(scope,key,start_unix_s)`、非整分钟或越界数据会拒绝。明确的零值计入基线，缺失分钟不补零；不能从结束话单把整个会话字节算到一个分钟。
-- 会话画像投影，例如 `{"start_unix_s":345600,"asset":"server-a","peer":"peer-b","transport":"tcp","service_port":443}`。每个资产视角对同一会话只提供一条；同一会话若涉及两个已纳管资产，可以各有一条。调用方从 T12 会话话单及可信资产/会话方向映射去重并选出服务端口（不计临时客户端端口，不确定的端口及非 TCP/UDP 不输入）。时间用会话开始的 UTC Unix 秒。只聚合计数，不读取负载；ID 为区分大小写的 1–128 个可打印非空格 ASCII 字符，同一部署域内稳定，建议输入脱敏 ID。分钟资产键与会话资产 ID 应使用同一命名空间。
+- 分钟计数兼容 T51 的 `TrafficMinute` 投影，例如 `{"start_unix_s":345600,"scope":"link","key":"uplink","bytes":1024}`。`scope` 为 `link` 或 `asset`；`key` 为 1–256 字节的 UTF-8 字符串（可含空格，按原值匹配）；`bytes` 为完整 UTC 分钟的无符号 64 位字节数。调用方负责计量层一致、汇聚和封口。重复的 `(scope,key,start_unix_s)`、非整分钟或越界数据会拒绝。明确的零值计入基线，缺失分钟不补零；不能从结束话单把整个会话字节算到一个分钟。
+- 会话画像投影，例如 `{"start_unix_s":345600,"asset":"server-a","peer":"peer-b","transport":"tcp","service_port":443}`。每个资产视角对同一会话只提供一条；同一会话若涉及两个已纳管资产，可以各有一条。调用方从 T12 会话话单及可信资产/会话方向映射去重并选出服务端口（不计临时客户端端口，不确定的端口及非 TCP/UDP 不输入）。时间用会话开始的 UTC Unix 秒。只聚合计数，不读取负载；分钟资产键与会话 `asset` 使用相同的格式和命名空间；`peer` 为 1–128 个可打印非空格 ASCII 字符。使用部署域内稳定的 ID，建议脱敏。
 
 `probe-traffic-v1` 顶层包含 `format`、参考期 `start_unix_s`（含）和 `end_unix_s`（不含，均为整分钟）、`min_samples`、`baselines`、`assets`。
 

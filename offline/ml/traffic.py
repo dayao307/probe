@@ -15,7 +15,17 @@ MINUTE_FIELDS = {"start_unix_s", "scope", "key", "bytes"}
 SESSION_FIELDS = {"start_unix_s", "asset", "peer", "transport", "service_port"}
 
 
-def text_key(value):
+def scope_key(value):
+    """匹配近线流量键的字节上限。 / Match the nearline traffic key byte limit."""
+    if not isinstance(value, str):
+        return False
+    try:
+        return 0 < len(value.encode("utf-8")) <= 256
+    except UnicodeEncodeError:
+        return False
+
+
+def peer_id(value):
     return isinstance(value, str) and 0 < len(value) <= 128 and all(
         33 <= ord(char) <= 126 for char in value
     )
@@ -56,7 +66,7 @@ def build_traffic(minutes, sessions, start, end, minimum=3):
             raise ValueError(f"invalid minute row {index}")
         ts, scope, key, count = (row[name] for name in ("start_unix_s", "scope", "key", "bytes"))
         if (not integer(ts, start, end - 1) or ts % 60 or scope not in ("link", "asset")
-                or not text_key(key) or not integer(count, 0, UINT64_MAX)):
+                or not scope_key(key) or not integer(count, 0, UINT64_MAX)):
             raise ValueError(f"invalid minute row {index}")
         observation = (ts, scope, key)
         if observation in seen:
@@ -71,7 +81,7 @@ def build_traffic(minutes, sessions, start, end, minimum=3):
         ts, asset, peer, transport, port = (
             row[name] for name in ("start_unix_s", "asset", "peer", "transport", "service_port")
         )
-        if (not integer(ts, start, end - 1) or not text_key(asset) or not text_key(peer)
+        if (not integer(ts, start, end - 1) or not scope_key(asset) or not peer_id(peer)
                 or transport not in ("tcp", "udp") or not integer(port, 1, 65535)):
             raise ValueError(f"invalid session row {index}")
         services, peers, hours = assets[asset]

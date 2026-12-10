@@ -10,7 +10,7 @@ from pathlib import Path
 
 from features import DGA_FEATURES, TLS_BASE_FEATURES, TLS_FEATURES
 from traffic import FORMAT as TRAFFIC_FORMAT
-from traffic import MAX_TIME, UINT64_MAX, WEEK_HOURS, integer, text_key, unique_object
+from traffic import MAX_TIME, UINT64_MAX, WEEK_HOURS, integer, peer_id, scope_key, unique_object
 
 BUNDLE_FORMAT = "probe-model-bundle-v1"
 CONTROL_FORMAT = "probe-model-control-v1"
@@ -95,7 +95,7 @@ def service_key(row):
 
 
 def peer_key(row):
-    return row["peer"] if fields(row, "peer", "sessions") and text_key(row["peer"]) else None
+    return row["peer"] if fields(row, "peer", "sessions") and peer_id(row["peer"]) else None
 
 
 def hour_key(row):
@@ -116,7 +116,7 @@ def validate_traffic(snapshot):
     baselines = set()
     for row in snapshot["baselines"]:
         if (not fields(row, "scope", "key", "hour_of_week", "samples", "mean_bytes", "p05_bytes", "p95_bytes")
-                or row["scope"] not in ("link", "asset") or not text_key(row["key"])
+                or row["scope"] not in ("link", "asset") or not scope_key(row["key"])
                 or not integer(row["hour_of_week"], 0, WEEK_HOURS - 1)
                 or not integer(row["samples"], minimum, (last - first) // 60)
                 or not number(row["mean_bytes"], 0, float(UINT64_MAX))
@@ -129,7 +129,7 @@ def validate_traffic(snapshot):
         baselines.add(key)
     assets = set()
     for row in snapshot["assets"]:
-        if (not fields(row, "asset", "sessions", "services", "peers", "hours") or not text_key(row["asset"])
+        if (not fields(row, "asset", "sessions", "services", "peers", "hours") or not scope_key(row["asset"])
                 or row["asset"] in assets or not integer(row["sessions"], 1, UINT64_MAX)):
             raise ValueError("invalid traffic asset")
         assets.add(row["asset"])

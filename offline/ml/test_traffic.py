@@ -21,6 +21,16 @@ def session(ts, peer, port=443, transport="tcp"):
 
 
 class TrafficTests(unittest.TestCase):
+    def test_nearline_scope_key_uses_utf8_byte_limit(self):
+        name = "网" * 85 + "A"
+        snapshot = build_traffic([minute(MONDAY, 0, key="WAN Uplink"), minute(MONDAY, 1, "asset", name)],
+                                 [session(MONDAY, "peer") | {"asset": name}], MONDAY, MONDAY + 60, 1)
+        self.assertEqual([row["key"] for row in snapshot["baselines"]], [name, "WAN Uplink"])
+        self.assertEqual(snapshot["assets"][0]["asset"], name)
+        for invalid in ("", name + "B", chr(0xD800)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "minute row"):
+                build_traffic([minute(MONDAY, 0, key=invalid)], [], MONDAY, MONDAY + 60, 1)
+
     def test_seasonal_minutes_keep_zero_and_exclude_gaps(self):
         rows = [
             minute(MONDAY, 0), minute(MONDAY + 60, 120), minute(MONDAY + WEEK, 30),
