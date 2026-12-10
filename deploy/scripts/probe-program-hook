@@ -41,7 +41,15 @@ def sync_dir(path):
         os.close(fd)
 
 
+def invocation(unit):
+    status = run("systemctl", "show", "--property=MainPID,InvocationID,ActiveState", unit,
+                 capture_output=True, text=True, timeout=1).stdout
+    fields = dict(line.split("=", 1) for line in status.splitlines())
+    return fields.get("InvocationID", ""), fields.get("MainPID", "0"), fields.get("ActiveState")
+
+
 def activate(artifact, root, units, cli):
+    previous = {unit: invocation(unit)[0] for unit in units}
     pointer = root / "program-current"
     expected = Path("/opt/probe/libexec/probe-dp")
     if artifact:
@@ -67,12 +75,15 @@ def activate(artifact, root, units, cli):
     while time.monotonic() < deadline:
         try:
             for unit, socket in units.items():
-                pid = run("systemctl", "show", "--property=MainPID", "--value", unit,
-                          capture_output=True, text=True, timeout=1).stdout.strip()
-                if not pid.isdecimal() or pid == "0" or Path(f"/proc/{pid}/exe").resolve() != expected:
+                current = invocation(unit)
+                invocation_id, pid, state = current
+                if (not invocation_id or invocation_id == previous[unit] or state != "active" or
+                        not pid.isdecimal() or pid == "0" or Path(f"/proc/{pid}/exe").resolve() != expected):
                     raise ValueError(f"{unit} 尚未运行目标版本")
                 run(str(cli), "--socket", socket, "status", stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, timeout=1)
+                if invocation(unit) != current:
+                    raise ValueError(f"{unit} 在健康检查期间重新启动")
             return
         except (ValueError, subprocess.SubprocessError):
             time.sleep(0.2)

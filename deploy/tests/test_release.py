@@ -61,22 +61,28 @@ class ReleaseTest(unittest.TestCase):
         units = {"probe-dp@0.service": "/run/probe/dp0.sock"}
         cli = self.root / "probe-cli"
         process = self.root / "exe"
-        with patch.object(hook.subprocess, "run") as host, patch.object(hook, "Path") as path:
+        with patch.object(hook.subprocess, "run") as host, patch.object(hook, "Path") as path, \
+                patch.object(hook, "invocation") as invocation:
             path.side_effect = lambda p: process if p == "/proc/123/exe" else Path(p)
-            host.return_value.stdout = "123\n"
+            before = ("before", "123", "active")
+            after = ("after", "123", "active")
+            invocation.side_effect = [before, before, after, after]
             process.symlink_to(artifact)
             hook.activate(str(artifact), self.root, units, cli)
             self.assertEqual(pointer.readlink(), artifact)
+            self.assertEqual(invocation.call_count, 4)
             host.assert_any_call((str(cli), "--socket", "/run/probe/dp0.sock", "status"),
                                  check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  timeout=1)
             host.side_effect = [None, subprocess.CalledProcessError(1, "systemctl restart")]
+            invocation.side_effect = [after]
             with self.assertRaises(subprocess.CalledProcessError):
                 hook.activate(str(artifact), self.root, units, cli)
             host.side_effect = None
             process.unlink()
             process.symlink_to("/opt/probe/libexec/probe-dp")
             for _ in range(2):
+                invocation.side_effect = [before, after, after]
                 hook.activate("", self.root, units, cli)
                 self.assertFalse(pointer.is_symlink())
 
