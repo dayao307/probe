@@ -9,5 +9,5 @@ if ! "$python" -c 'import sys; assert sys.version_info[:2] == (3, 11); import co
         '可通过 PROBE_ML_PYTHON 指定已准备的 Python 3.11；门禁不联网。' >&2
     exit 1
 fi
-"$python" -m coverage run --source=datasets,features,train -m unittest -v
+"$python" -m coverage run --source=datasets,features,train,traffic,release -m unittest -v
 "$python" -m coverage report --fail-under=70
