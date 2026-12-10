@@ -85,6 +85,7 @@ build() {
     for required in "${required_pmds[@]}"; do
         [[ -f "$payload/lib/pmds/librte_$required.so.25" ]] || die "DPDK SDK 缺少 PMD：$required"
     done
+    python3 deploy/rpm/disable-dpdk-sdk-pmd-path.py "$payload/lib/librte_eal.so.25"
     for driver in "$payload/libexec/"*; do
         install -m 0755 deploy/rpm/launch.sh "$payload/bin/${driver##*/}"
     done

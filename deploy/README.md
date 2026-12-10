@@ -42,7 +42,7 @@ bash deploy/rpm/build-rpm.sh /path/to/rpms
 
 ## 设计决策
 
-- 应用和随包共享库分别置于 `/opt/probe/libexec` 与 `/opt/probe/lib`；启动器限定进程的私有库路径、预加载打包的 DPDK PMD，不改全局链接器配置。nDPI 保持动态链接，数据面完整阶段的接线仍以后续集成为准。glibc、系统服务及动态库的系统级传递依赖由目标发行版 RPM 维护，不内置宿主系统库。
+- 应用和随包共享库分别置于 `/opt/probe/libexec` 与 `/opt/probe/lib`；启动器限定进程的私有库路径、预加载打包的 DPDK PMD，不改全局链接器配置。打包时仅在 EAL 副本中清除 DPDK 24.11 默认 SDK 驱动路径字符串，防止它在构建机或装了系统 DPDK 的节点二次加载驱动；未知布局的 SDK 拒绝打包。nDPI 保持动态链接，数据面完整阶段的接线仍以后续集成为准。glibc、系统服务及动态库的系统级传递依赖由目标发行版 RPM 维护，不内置宿主系统库。
 - cgroup v2 的 `AllowedCPUs` 对管理面 slice 及子 slice 一并生效，数据面不加入该 slice；不把鲲鹏核号强加在 x86 上。管理面合计 72 GiB，ClickHouse 子 slice 最多 48 GiB；数据库尚不安装。DP 和需要调用 systemctl 的控制面监视器按现有接口运行于 root；分析批处理使用动态用户。
 - 复用现有可执行文件和 T20 配置、T50 监视合同；不修改冻结接口、schema 或其他模块。暂无单独新增的第三方运行库；随包包含下列已有依赖：
 
