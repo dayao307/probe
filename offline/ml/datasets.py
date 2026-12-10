@@ -28,6 +28,10 @@ SOURCES = {
         DGA_URL + "known/test_known.csv",
         "a641c5aa2ff03028c020c7b11683a70f9cc82a1053648d93db67694de939d053",
     ),
+    "dga-val.csv": (
+        DGA_URL + "known/val.csv",
+        "735ca2c76ec008dd6f199542160717cb68c33d82cc002dfb7f92b4802f31a730",
+    ),
     "dga-unknown.csv": (
         DGA_URL + "unknown_family/test_unknown_family.csv",
         "266e73c0c984eaf21cbec4403ddd44523d4d5614edd031173565ef245b4ca873",
@@ -88,20 +92,34 @@ def tls_dataset(path):
     held_out = set()
     for label in (0, 1):
         candidates = sorted(key for key in groups if key[0] == label)
-        if len(candidates) < 2:
-            raise ValueError("TLS 训练及测试每类都需要不同捕获组")
-        held_out.update(rng.sample(candidates, max(1, round(len(candidates) * 0.3))))
-    train, test = [], []
-    for key, samples in sorted(groups.items()):
-        (test if key in held_out else train).extend(samples)
-    return train, test, [group for _, group in sorted(held_out)]
+        test_count = max(1, round(len(candidates) * 0.3))
+        if len(candidates) - test_count < 2:
+            raise ValueError("TLS 每类需要至少两个开发组和一个测试组")
+        held_out.update(rng.sample(candidates, test_count))
+    development = {key: groups[key] for key in sorted(groups) if key not in held_out}
+    test = {key[1]: groups[key] for key in sorted(held_out)}
+    return development, test
+
+
+def tls_validation_folds(groups):
+    rng = random.Random(SEED)
+    strata = [sorted(key for key in groups if key[0] == label) for label in (0, 1)]
+    folds = min(4, *map(len, strata))
+    for keys in strata:
+        rng.shuffle(keys)
+    for n in range(folds):
+        held_out = {key for keys in strata for key in keys[n::folds]}
+        train, validation = [], []
+        for key, samples in sorted(groups.items()):
+            (validation if key in held_out else train).extend(samples)
+        yield train, validation
 
 
 def dga_dataset(directory):
     datasets = {}
     seen_labels = {}
     drops = Counter()
-    for split in ("train", "test", "unknown"):
+    for split in ("train", "val", "test", "unknown"):
         records = []
         with (directory / f"dga-{split}.csv").open(encoding="utf-8", newline="") as src:
             for row in csv.DictReader(src):

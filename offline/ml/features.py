@@ -10,7 +10,11 @@ TLS_COLUMNS = (
     "num_flows", "avg_dur", "std_dev_dur", "periodicity_avg", "periodicity_stdev",
     "tls_version_ratio", "self_signed_ratio", "ratio_is_same_CN_and_SNI",
 )
-TLS_FEATURES = TLS_COLUMNS + ("orig_bytes_per_packet", "resp_bytes_per_packet")
+TLS_BASE_FEATURES = TLS_COLUMNS + ("orig_bytes_per_packet", "resp_bytes_per_packet")
+TLS_FEATURES = TLS_BASE_FEATURES + (
+    "avg_cert_length", "stdev_cert_length", "is_valid_certificate_during_capture",
+    "SNI_ssl_ratio",
+)
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 
 
@@ -62,4 +66,6 @@ def tls_features(row):
         read("ratio_is_same_CN_and_SNI", -1, 1),
         packet_size("total_size_of_flows_orig", "outbound_pckts"),
         packet_size("total_size_of_flows_resp", "inbound_pckts"),
+        read("avg_cert_length", -1), read("stdev_cert_length", -1),
+        read("is_valid_certificate_during_capture", -1), read("SNI_ssl_ratio", 0, 1),
     )
