@@ -116,10 +116,16 @@ def tls_validation_folds(groups):
 
 
 def dga_dataset(directory):
+    drops = Counter()
+    development, stems = dga_splits(directory, ("train", "val"), drops)
+    evaluation, _ = dga_splits(directory, ("test", "unknown"), drops, stems)
+    return development | evaluation, dict(drops)
+
+
+def dga_splits(directory, splits, drops, excluded_stems=()):
     datasets = {}
     seen_labels = {}
-    drops = Counter()
-    for split in ("train", "val", "test", "unknown"):
+    for split in splits:
         records = []
         with (directory / f"dga-{split}.csv").open(encoding="utf-8", newline="") as src:
             for row in csv.DictReader(src):
@@ -131,6 +137,9 @@ def dga_dataset(directory):
                     continue
                 # 不把相同词干的多后缀变体分到不同集合。
                 stem = domain.split(".", 1)[0]
+                if stem in excluded_stems:
+                    drops["development_overlap"] += 1
+                    continue
                 seen_labels.setdefault(stem, set()).add(label)
                 records.append((domain, stem, label))
         datasets[split] = records
@@ -149,4 +158,4 @@ def dga_dataset(directory):
                 current.add(stem)
         used_stems.update(current)
         datasets[split] = samples
-    return datasets, dict(drops)
+    return datasets, seen_labels.keys()

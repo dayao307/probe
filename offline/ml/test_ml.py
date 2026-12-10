@@ -109,8 +109,22 @@ class MLTests(unittest.TestCase):
             self.assertEqual(Counter(sample for _, rows in folds for sample in rows),
                              Counter(sample for rows in development.values() for sample in rows))
             dga, drops = datasets.dga_dataset(root)
-            self.assertEqual(drops, {"invalid": 1, "conflict": 2, "duplicate_stem": 2})
-            self.assertEqual([len(dga[s]) for s in ("train", "val", "test", "unknown")], [2, 2, 3, 1])
+            self.assertEqual(drops, {"invalid": 1, "development_overlap": 2, "duplicate_stem": 1})
+            self.assertEqual([len(dga[s]) for s in ("train", "val", "test", "unknown")], [3, 2, 3, 1])
+
+    def test_dga_test_labels_do_not_affect_development(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root)
+            before, _ = datasets.dga_dataset(root)
+            self.assertIn((dga_features("conflict.org"), 1), before["train"])
+
+            for split, domain in (("test", "mqk30.org"), ("unknown", "conflict.net")):
+                with (root / f"dga-{split}.csv").open("a", newline="") as dst:
+                    csv.writer(dst).writerow((domain, "benign"))
+            after, drops = datasets.dga_dataset(root)
+            self.assertEqual(after, before)
+            self.assertEqual(drops["development_overlap"], 4)
 
     def test_download_and_checksum(self):
         payload = b"public fixture"
