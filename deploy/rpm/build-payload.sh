@@ -44,7 +44,7 @@ build() {
     [[ "$(pkg-config --modversion libdpdk)" == 24.11.* ]] || die '要求使用 DPDK 24.11 LTS SDK'
     [[ "$(pkg-config --modversion libndpi)" == 6.0.0 ]] || die '要求使用 nDPI 6.0 SDK'
     export LD_LIBRARY_PATH="$dpdk_libdir:${LD_LIBRARY_PATH:-}"
-    meson setup rpm-build --buildtype=release "-Dc_args=$cpu_opt" "-Dmpm_lib=$backend"
+    meson setup rpm-build --buildtype=release -Dc_std=gnu11 "-Dc_args=$cpu_opt" "-Dmpm_lib=$backend"
     local -a targets=(dp/probe-dp)
     if [[ "$target" == x86_64 ]]; then
         targets+=(offline/probe-offline-replay)
