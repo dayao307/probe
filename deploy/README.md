@@ -16,13 +16,54 @@ bash deploy/rpm/build-rpm.sh /path/to/rpms
 
 ## 安装与启动（仅经授权后执行）
 
-本分片的 RPM 不含 scriptlet，不修改启动参数、网卡绑定、大页、数据库，不启动、启用或重启服务。先审批、备份已有 `/etc/probe`、计划覆盖的 systemd drop-in、各单元的启用状态和原 RPM；保留回退所用版本及备份。授权后在目标机上：
+RPM 不含 scriptlet，不修改启动参数、网卡绑定、大页、数据库，不启动、启用或重启服务。先审批、备份已有 `/etc/probe`、计划覆盖的 systemd drop-in、各单元的启用状态和原 RPM；保留回退所用版本及备份。授权后在目标机上：
 
 1. `dnf install ./probe-<版本>.<架构>.rpm`；x86 离线节点可同时加入 `probe-offline` 的 RPM 路径。重复安装同版本不会覆盖站点配置。
 2. 按 `/opt/probe/share/kunpeng-920-dp0.example` / `kunpeng-920-dp1.example` 调整实际 NUMA、核、端口、大页配置，将文件安装为 `/etc/probe/dp/<实例号>.conf`。保存正确的 socket 和统计快照路径。部署第二个实例时使用独立配置、不同实例号与网口。只有确认实际硬件拓扑一致才能使用鲲鹏示例；x86 根据本机拓扑编写配置。不要把示例 PCI 地址原样应用到未核对的主机。
 3. 双路鲲鹏可将 `kunpeng-920-management.conf` 安装到 `/etc/systemd/system/probe-mgmt.slice.d/50-affinity.conf`，以及将各实例的 `kunpeng-920-dp<N>.conf` 安装到 `/etc/systemd/system/probe-dp@<N>.service.d/50-numa.conf`。x86 须自行选择不与数据面交叠的核。控制面监视采用 `/etc/probe/ctl-monitor.json`（有示例，按已启动实例填写）；可选 Redis 密码通过 root 独占的 `/etc/probe/ctl-monitor.env` 注入，不放入 JSON。数据库和 Web 单元可在各自后续部署中通过 drop-in 绑定，其 `Slice=` 分别按用途选 `probe-mgmt-db.slice`（ClickHouse）或 `probe-mgmt.slice`（其他管理服务）。
 4. 检查大页和采集口配置后，`systemctl daemon-reload`，再 `systemctl start probe-dp@0.service probe-ctl.service`；需要第二实例时单独启动。确认健康前不设开机启动。近线分析当前是标准输入批处理：准备 `/etc/probe/ana.json` 和仅含待处理 JSONL 的 `/var/lib/probe-ana-input/windows.jsonl` 后，由管理员明确触发 `systemctl start probe-ana.service`；不会自动循环重放或把 EOF 当作故障。离线命令由离线节点按任务调用，不随在线探针启动。
-5. 如需回退，停止本次新增单元，恢复原配置、drop-in 与启用状态，重载 systemd，再启动此前运行的单元；若曾使用大页脚本，先停用大页的服务再回退页数。完整 RPM 卸载与升级协议由第 2 部分提供，本阶段不要把 RPM 原地替换当作 A/B 升级。
+5. 如需回退，停止本次新增单元，恢复原配置、drop-in 与启用状态，重载 systemd，再启动此前运行的单元；若曾使用大页脚本，先停用大页的服务再回退页数。不要把 RPM 原地替换当作 A/B 升级。
+
+## 数据库初始化
+
+准备已启动的 ClickHouse、专用的已创建 PostgreSQL 数据库、兼容的 `clickhouse-client` 和 `pg_dump`。用专用数据库账户；ClickHouse 密码写到仅管理员可读的客户端配置文件，PostgreSQL 密码用权限 0600 的 passfile。将不带密码的 PostgreSQL 连接 URI 放在 `PROBE_CTL_PG_DSN`，用环境变量 `PGPASSFILE` 指定密码文件；指定已有的受保护备份目录。获得授权后才加 `--yes`：
+
+```sh
+/opt/probe/bin/probe-db-init --clickhouse-database probe
+/opt/probe/bin/probe-db-init --clickhouse-database probe \
+    --clickhouse-config /etc/probe/clickhouse-client.xml --backup-dir /srv/probe-backup --yes
+```
+
+写入前保存两端的现有表结构，复用生成的 ClickHouse XDR、PCAP 索引、IP 账号 DDL 及 `probe-ctl init`。重复执行不覆盖已有表或记录，不升级已存在表的结构。两个数据库没有跨库事务：中断后可重试；如需撤销，依据备份核对本次新增对象，先保存新增业务数据，再由 DBA 手工处理，工具不自动删表或库。结构备份不包含业务数据。数据库服务器安装、认证、存储策略和服务启动由管理员配置。
+
+## 数据面程序 A/B 升级
+
+保留 RPM 程序作为基线。服务器已有健康运行的数据面时，保存站点配置和基线 RPM，在管理员独占的维护窗口运行；不要同时执行卸载、RPM 更新或改变实例列表。创建 root 管理的 `/var/lib/probe`，并在仅 root 可写的 `/etc/probe/program-services.json` 列出要重启且必须健康的全部实例，套接字须和各实例配置一致：
+
+```json
+{"probe-dp@0.service": "/run/probe-dp-0/control.sock"}
+```
+
+经明确授权后，以 root 运行（签名清单格式见 [控制面升级文档](../ctl/README.md)）：
+
+```sh
+PROBE_DEPLOY_APPROVED=1 /opt/probe/bin/probe-ctl \
+    -upgrade-root /var/lib/probe/upgrade -upgrade-key /etc/probe/upgrade.pub \
+    -program-hook /opt/probe/bin/probe-program-hook upgrade program dp.json dp.sig probe-dp.next
+```
+
+控制面校验签名与摘要，并将候选写入 `/var/lib/probe/upgrade/program/{A,B}`。钩子原子替换启动指针并重启各实例，核对 systemd 主进程实际二进制与管理套接字响应；任一失败时，由控制面调用钩子恢复上一确认版本（首次失败则恢复 RPM 基线）。连接健康不等于流量或性能验收。候选必须兼容 RPM 内的私有库及当前配置；本流程不切换整套 RPM、共享库、数据库或配置。已安装版本再次提交会被控制面拒绝且不会再切换。掉电或恢复失败时，排查后用相同授权、升级根与钩子运行 `upgrade-reconcile program`；手工切回上一确认版本用 `upgrade-rollback program`。
+
+## 卸载与恢复
+
+先保留原 RPM 和数据库业务备份。默认只显示计划；授权后以 root 执行：
+
+```sh
+/opt/probe/bin/probe-uninstall
+/opt/probe/bin/probe-uninstall --backup-dir /srv/probe-backup --yes
+```
+
+工具先预检 RPM 卸载，再备份站点配置、升级状态和单元状态，停止并禁用探针服务，随后移除探针 RPM。保留配置、升级档案和全部业务数据，不卸载数据库、不回收大页。卸载 RPM 失败时尽力恢复先前单元状态；需要恢复安装时，重装备份记录对应的原 RPM，核对备份中的配置和 drop-in、重载 systemd、恢复启用和运行状态。若需要恢复 A/B 版本，先核对升级状态和可执行文件，再运行 `upgrade-reconcile program`。如需重复调用已被 RPM 移除的卸载工具，预先另存一份；已无探针 RPM 时该工具不做变更。
 
 ## 内核规划与大页
 
@@ -43,7 +84,7 @@ bash deploy/rpm/build-rpm.sh /path/to/rpms
 ## 设计决策
 
 - 应用和随包共享库分别置于 `/opt/probe/libexec` 与 `/opt/probe/lib`；启动器限定进程的私有库路径、预加载打包的 DPDK PMD，不改全局链接器配置。打包时仅在 EAL 副本中清除 DPDK 24.11 默认 SDK 驱动路径字符串，防止它在构建机或装了系统 DPDK 的节点二次加载驱动；未知布局的 SDK 拒绝打包。nDPI 保持动态链接，数据面完整阶段的接线仍以后续集成为准。glibc、系统服务及动态库的系统级传递依赖由目标发行版 RPM 维护，不内置宿主系统库。
-- cgroup v2 的 `AllowedCPUs` 对管理面 slice 及子 slice 一并生效，数据面不加入该 slice；不把鲲鹏核号强加在 x86 上。管理面合计 72 GiB，ClickHouse 子 slice 最多 48 GiB；数据库尚不安装。DP 和需要调用 systemctl 的控制面监视器按现有接口运行于 root；分析批处理使用动态用户。
+- cgroup v2 的 `AllowedCPUs` 对管理面 slice 及子 slice 一并生效，数据面不加入该 slice；不把鲲鹏核号强加在 x86 上。管理面合计 72 GiB，ClickHouse 子 slice 最多 48 GiB；RPM 不安装数据库服务器。DP 和需要调用 systemctl 的控制面监视器按现有接口运行于 root；分析批处理使用动态用户。
 - 复用现有可执行文件和 T20 配置、T50 监视合同；不修改冻结接口、schema 或其他模块。暂无单独新增的第三方运行库；随包包含下列已有依赖：
 
 | 库 | 版本 | 许可证 |
@@ -62,8 +103,9 @@ bash deploy/rpm/build-rpm.sh /path/to/rpms
 | T54、非功能需求 §5 兼容性、实现方案 §8 | 双架构 RPM、共享库隔离 |
 | DEP-01/02/05、实现方案 §2.4、§3.2–3.3 | 每 NUMA 数据面实例、站点 PCI 配置、内核建议和大页检查；不自动绑定网卡或采集口 IP |
 | UI-PERF-04、实现方案 §5.4、§7 | systemd slice、核和内存隔离及应用目录 |
-| DP-REL-06、UI-SYS-05、实现方案 §7 | 第 2 部分：数据库初始化、A/B 目录、失败自动回滚与卸载 |
+| DP-REL-06、UI-SYS-05、实现方案 §7 | 数据库初始化、签名程序 A/B 目录、健康失败自动回滚与保留数据卸载 |
 
 - 已完成：第 1 部分 RPM 规格、systemd 单元和资源隔离、大页只读规划及有备份回退的运行时配置。使用 `bash deploy/tests/check.sh` 检验脚本、规格及 systemd 单元；模拟 sysfs 不接触宿主内核。可选校验工具缺失会报告 SKIP。
-- 未完成：数据库、A/B、卸载及干净目标系统上的全链路验收。实际网卡、生产 RPM 再分发和麒麟 V10 仍需原生实机验证。
-- 下一步：先合入第 1 部分，从最新 `main` 开始 `feature/T54-part2`；参见 [T54 第 2 部分](../docs/AI开发提示词.md#t54-部署打包)。
+- 已完成：第 2 部分数据库表初始化和结构备份、签名数据面程序 A/B 激活钩子、保留数据的卸载工具；模拟数据库和 systemd 的测试也由 `deploy/tests/check.sh` 执行。
+- 未完成：干净目标系统上的全链路验收；实际网卡、生产 RPM 再分发和麒麟 V10 仍需原生实机验证。
+- 下一步：两分片合入后，按 [进度表](../docs/PROGRESS.md) 开始 T70。

@@ -1,0 +1,75 @@
+#!/usr/bin/python3
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from urllib.parse import parse_qsl, urlsplit
+
+
+def sql(args, statement, **kwargs):
+    return subprocess.run(["clickhouse-client", *args, "--multiquery"], input=statement,
+                          check=True, **kwargs)
+
+
+def initialize(args, share):
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.clickhouse_database):
+        raise ValueError("ClickHouse 库名必须为 ASCII 标识符")
+    if args.clickhouse_database.lower() in {"default", "system", "information_schema"}:
+        raise ValueError("请为探针指定专用 ClickHouse 库")
+    name = args.clickhouse_database
+    ddl = b"\n".join((share / filename).read_bytes()
+                     for filename in ("clickhouse.sql", "pcap_index.sql", "ip_user.sql"))
+    if not args.yes:
+        print(f"仅预演：备份现有表结构，再初始化 ClickHouse {name} 和 PostgreSQL 配置表")
+        return
+    dsn = os.environ.get("PROBE_CTL_PG_DSN", "")
+    uri = urlsplit(dsn)
+    if uri.scheme not in {"postgres", "postgresql"} or not uri.path.lstrip("/"):
+        raise ValueError("请通过 PROBE_CTL_PG_DSN 指定已配置的专用 PostgreSQL 库")
+    if uri.password is not None or any(key.lower() == "password" for key, _ in parse_qsl(uri.query)):
+        raise ValueError("请使用受保护的 PostgreSQL passfile，而不是在 URI 内填写密码")
+    ch = ["--config-file", args.clickhouse_config] if args.clickhouse_config else []
+    ctl = share.parent.parent / "bin" / "probe-ctl"
+    backup = Path(tempfile.mkdtemp(prefix="probe-db-", dir=args.backup_dir))
+    print(f"数据库结构备份：{backup}", flush=True)
+    pg_env = dict(os.environ, PGCONNECT_TIMEOUT="3")
+    with (backup / "postgresql.sql").open("wb") as out:
+        if subprocess.run(["pg_dump", "--schema-only", "--no-password", "--dbname", dsn],
+                          env=pg_env, stdout=out).returncode:
+            raise ValueError("PostgreSQL 结构备份失败")
+        out.flush()
+        os.fsync(out.fileno())
+    with (backup / "clickhouse.sql").open("wb") as out:
+        sql(ch, (f"SELECT create_table_query FROM system.tables WHERE database = '{name}' "
+                 "ORDER BY name FORMAT TSVRaw;").encode(), stdout=out)
+        out.flush()
+        os.fsync(out.fileno())
+    for directory in (backup, backup.parent):
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    subprocess.run([str(ctl), "init"], check=True)
+    sql(ch, f"CREATE DATABASE IF NOT EXISTS `{name}`;\nUSE `{name}`;\n".encode() + ddl)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="初始化探针数据库（默认仅预演）")
+    parser.add_argument("--clickhouse-database", default="probe")
+    parser.add_argument("--clickhouse-config", help="受保护的 clickhouse-client 配置文件")
+    parser.add_argument("--backup-dir", type=Path, help="已有的备份目录")
+    parser.add_argument("--yes", action="store_true")
+    args = parser.parse_args()
+    if args.yes and (not args.backup_dir or not args.backup_dir.is_dir()):
+        parser.error("--yes 需要指定已有的 --backup-dir")
+    try:
+        initialize(args, Path(__file__).resolve().parents[1] / "share" / "db")
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f"数据库初始化未完成：{exc}\n")
+
+
+if __name__ == "__main__":
+    main()

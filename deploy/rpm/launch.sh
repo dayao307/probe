@@ -10,6 +10,9 @@ if [[ "$program" == probe-dp ]]; then
     [[ -f "${drivers[0]}" ]] || { printf '探针 RPM 不含 DPDK PMD\n' >&2; exit 1; }
     printf -v LD_PRELOAD '%s:' "${drivers[@]}"
     export LD_PRELOAD="${LD_PRELOAD%:}"
+    if [[ "$root" == /opt/probe && -L /var/lib/probe/program-current ]]; then
+        exec /var/lib/probe/program-current "$@"
+    fi
 fi
 if [[ "$program" == probe-offline ]]; then
     export PATH="$root/bin:$PATH"

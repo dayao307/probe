@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+
+ROOT = Path("/var/lib/probe")
+CONFIG = Path("/etc/probe/program-services.json")
+CLI = Path("/opt/probe/bin/probe-cli")
+UNIT = re.compile(r"probe-dp@[A-Za-z0-9_-]+\.service")
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def services(config):
+    units = json.loads(config.read_text())
+    if not isinstance(units, dict) or not units or any(
+        not UNIT.fullmatch(unit) or not isinstance(socket, str) or not socket.startswith("/run/")
+        for unit, socket in units.items()
+    ) or len(set(units.values())) != len(units):
+        raise ValueError("需要指定探针数据面单元及各自独立的 /run/ 管理套接字")
+    loaded = run("systemctl", "list-units", "--no-legend", "--plain", "--state=active,activating",
+                 "probe-dp@*.service", capture_output=True, text=True)
+    if any(line.split()[0] not in units for line in loaded.stdout.splitlines() if line.strip()):
+        raise ValueError("存在未列入健康检查的运行中数据面实例")
+    return units
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def activate(artifact, root, units, cli):
+    pointer = root / "program-current"
+    expected = Path("/opt/probe/libexec/probe-dp")
+    if artifact:
+        path = Path(artifact)
+        relative = path.relative_to(root / "upgrade" / "program")
+        if (len(relative.parts) != 3 or relative.parts[0] not in ("A", "B") or
+                not relative.parts[1].startswith("revision-") or relative.name != "artifact" or
+                path.resolve(strict=True) != path or not path.is_file() or
+                not os.access(path, os.X_OK)):
+            raise ValueError("候选程序不在受信的 A/B 路径中")
+        with tempfile.TemporaryDirectory(prefix=".program-", dir=root) as stage:
+            link = Path(stage) / "current"
+            link.symlink_to(path)
+            link.replace(pointer)
+        expected = path
+    else:
+        pointer.unlink(missing_ok=True)
+    sync_dir(root)
+    deadline = time.monotonic() + 8
+    subprocess.run(["systemctl", "reset-failed", *units], stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=2, check=False)
+    run("systemctl", "--no-block", "restart", *units, timeout=2)
+    while time.monotonic() < deadline:
+        try:
+            for unit, socket in units.items():
+                pid = run("systemctl", "show", "--property=MainPID", "--value", unit,
+                          capture_output=True, text=True, timeout=1).stdout.strip()
+                if not pid.isdecimal() or pid == "0" or Path(f"/proc/{pid}/exe").resolve() != expected:
+                    raise ValueError(f"{unit} 尚未运行目标版本")
+                run(str(cli), "--socket", socket, "status", stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=1)
+            return
+        except (ValueError, subprocess.SubprocessError):
+            time.sleep(0.2)
+    raise ValueError("数据面重启或管理接口健康检查失败")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="供 probe-ctl 调用的数据面 A/B 激活钩子")
+    parser.add_argument("artifact")
+    args = parser.parse_args()
+    if os.geteuid() != 0 or os.environ.get("PROBE_DEPLOY_APPROVED") != "1":
+        parser.exit(1, "须经授权后由 root 明确设置 PROBE_DEPLOY_APPROVED=1\n")
+    try:
+        activate(args.artifact, ROOT, services(CONFIG), CLI)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"程序激活未完成：{exc}\n")
+
+
+if __name__ == "__main__":
+    main()
