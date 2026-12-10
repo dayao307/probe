@@ -1,0 +1,156 @@
+#!/usr/bin/python3
+"""生成内核参数建议，并管理单个 NUMA 节点的运行时 1 GiB 大页。"""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+SYSFS = Path("/sys/devices/system/node")
+CMDLINE = Path("/proc/cmdline")
+BACKUPS = Path("/var/lib/probe/hugepages")
+MAX_COUNT = 65535
+
+
+def number(value):
+    if not re.fullmatch(r"[0-9]{1,5}", value) or int(value) > MAX_COUNT:
+        raise argparse.ArgumentTypeError("请输入 0～65535 之间的整数")
+    return int(value)
+
+
+def page_dir(node):
+    return SYSFS / f"node{node}/hugepages/hugepages-1048576kB"
+
+
+def status(node):
+    path = page_dir(node)
+    total = int((path / "nr_hugepages").read_text())
+    free = int((path / "free_hugepages").read_text())
+    print(f"NUMA {node}: 1 GiB 大页 total={total} free={free}")
+    return total, free
+
+
+def set_total(node, count):
+    path = page_dir(node) / "nr_hugepages"
+    path.write_text(f"{count}\n")
+    return int(path.read_text())
+
+
+def change(node, count, backup, confirm):
+    before, free = status(node)
+    print(f"NUMA {node}: 大页 {before} → {count}，备份：{backup}")
+    if not confirm:
+        print("仅预演，未写入；写入须显式指定 --yes")
+        return
+    if before == count:
+        return
+    if count < before - free:
+        raise ValueError("目标低于已占用页数，请先停止使用该节点大页的服务")
+    record = {"node": node, "original": before, "requested": count}
+    fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        json.dump(record, handle)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    fd = os.open(backup.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        actual = set_total(node, count)
+        if actual != count:
+            raise ValueError(f"内核只调整到 {actual} 页，期望 {count} 页")
+    except (OSError, ValueError) as error:
+        try:
+            restored = set_total(node, before)
+            if restored != before:
+                raise ValueError(f"实际恢复到 {restored} 页，期望 {before} 页")
+        except (OSError, ValueError) as rollback:
+            raise ValueError(f"{error}；自动回退失败：{rollback}；保留备份 {backup}") from error
+        raise ValueError(f"{error}；已自动恢复到 {before} 页") from error
+
+
+def restore(node, backup, confirm):
+    total, free = status(node)
+    fd = os.open(backup, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd) as handle:
+        record = json.load(handle)
+    if (
+        not isinstance(record, dict)
+        or record.get("node") != node
+        or type(record.get("original")) is not int
+        or not 0 <= record["original"] <= MAX_COUNT
+        or type(record.get("requested")) is not int
+        or not 0 <= record["requested"] <= MAX_COUNT
+    ):
+        raise ValueError(f"备份无效：{backup}")
+    original = record["original"]
+    print(f"NUMA {node}: 大页 {total} → {original}，来源：{backup}")
+    if not confirm:
+        print("仅预演，未写入；回退须显式指定 --yes")
+        return
+    if original < total - free:
+        raise ValueError("回退目标低于已占用页数，请先停止使用该节点大页的服务")
+    if total != original and set_total(node, original) != original:
+        raise ValueError(f"内核未能恢复到 {original} 页；保留备份 {backup}")
+    backup.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("kernel-plan", help="仅打印鲲鹏 920 内核参数建议及当前启动参数")
+    for action in ("status", "hugepages", "restore"):
+        command = commands.add_parser(action)
+        command.add_argument("--node", type=number, required=True)
+        if action == "hugepages":
+            command.add_argument("--count", type=number, required=True)
+        if action != "status":
+            command.add_argument("--yes", action="store_true", help="确认修改运行时大页")
+    args = parser.parse_args()
+    if args.action == "kernel-plan":
+        print("鲲鹏 920（每节点 48×1 GiB）建议，仅供审核，不写入任何启动配置：")
+        print(
+            "default_hugepagesz=1G hugepagesz=1G hugepages=96 "
+            "isolcpus=11-47,59-95 nohz_full=11-47,59-95 rcu_nocbs=11-47,59-95 "
+            "irqaffinity=0-3,48-51 iommu.strict=0 transparent_hugepage=never"
+        )
+        print("当前内核参数：", CMDLINE.read_text().strip())
+        return
+    if args.action == "status":
+        status(args.node)
+        return
+    backup = BACKUPS / f"node{args.node}.json"
+
+    def run():
+        if args.action == "hugepages":
+            change(args.node, args.count, backup, args.yes)
+        else:
+            restore(args.node, backup, args.yes)
+
+    if not args.yes:
+        run()
+        return
+    if os.geteuid() != 0:
+        raise ValueError("必须由管理员执行已获授权的大页变更")
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    metadata = BACKUPS.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_mode & 0o077:
+        raise ValueError(f"备份目录须为 root 独占目录：{BACKUPS}")
+    lock = os.open(BACKUPS / ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock, "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(f"错误：{error}")

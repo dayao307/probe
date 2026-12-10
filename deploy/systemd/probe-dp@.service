@@ -1,0 +1,19 @@
+[Unit]
+Description=探针数据面实例 %i
+ConditionPathExists=/etc/probe/dp/%i.conf
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=/opt/probe/bin/probe-dp -c /etc/probe/dp/%i.conf
+RuntimeDirectory=probe-dp-%i
+RuntimeDirectoryMode=0750
+LimitMEMLOCK=infinity
+LimitCORE=infinity
+Restart=always
+RestartSec=1s
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=探针控制面监视
+After=network.target
+ConditionPathExists=/etc/probe/ctl-monitor.json
+
+[Service]
+Type=exec
+Slice=probe-mgmt.slice
+ExecStart=/opt/probe/bin/probe-ctl monitor -config /etc/probe/ctl-monitor.json
+EnvironmentFile=-/etc/probe/ctl-monitor.env
+Restart=on-failure
+RestartSec=3s
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

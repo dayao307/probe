@@ -1,0 +1,9 @@
+instance.id = 1
+instance.numa = 1
+dataplane.sched_mode = rtc
+eal.main_lcore = 58
+eal.lcores = 65-95
+eal.memory_mb = 49152
+port.0.pci = 0000:bd:00.0
+run.ctl_socket = /run/probe-dp-1/control.sock
+run.stats_shm = /run/probe-dp-1/stats.shm
