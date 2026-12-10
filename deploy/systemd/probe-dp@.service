@@ -6,6 +6,7 @@ StartLimitBurst=5
 
 [Service]
 Type=exec
+ExecStartPre=/usr/bin/systemd-tmpfiles --create /opt/probe/share/probe-runtime.conf
 ExecStart=/opt/probe/bin/probe-dp -c /etc/probe/dp/%i.conf
 RuntimeDirectory=probe-dp-%i
 RuntimeDirectoryMode=0750

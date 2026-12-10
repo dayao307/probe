@@ -24,6 +24,8 @@ bash deploy/rpm/build-rpm.sh /path/to/rpms
 4. 检查大页和采集口配置后，`systemctl daemon-reload`，再 `systemctl start probe-dp@0.service probe-ctl.service`；需要第二实例时单独启动。确认健康前不设开机启动。近线分析当前是标准输入批处理：准备 `/etc/probe/ana.json` 和仅含待处理 JSONL 的 `/var/lib/probe-ana-input/windows.jsonl` 后，由管理员明确触发 `systemctl start probe-ana.service`；不会自动循环重放或把 EOF 当作故障。离线命令由离线节点按任务调用，不随在线探针启动。
 5. 如需回退，停止本次新增单元，恢复原配置、drop-in 与启用状态，重载 systemd，再启动此前运行的单元；若曾使用大页脚本，先停用大页的服务再回退页数。完整 RPM 卸载与升级协议由第 2 部分提供，本阶段不要把 RPM 原地替换当作 A/B 升级。
 
+以 root 运行 `/opt/probe/bin/probe-cli status` 默认连接实例 0 示例的 `/run/probe/dp0.sock`；服务启动前会创建父目录。其他实例或站点自定义配置须使用 `--socket` 指定实际路径。
+
 ## 内核规划与大页
 
 `probe-host-setup` 安装在 `/opt/probe/bin/`。以下先读、后写；默认预演且不建备份。写操作只在用户明确授权后由 root 加 `--yes` 执行：

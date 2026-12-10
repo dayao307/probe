@@ -5,5 +5,5 @@ eal.main_lcore = 10
 eal.lcores = 17-47
 eal.memory_mb = 49152
 port.0.pci = 0000:7d:00.0
-run.ctl_socket = /run/probe-dp-0/control.sock
+run.ctl_socket = /run/probe/dp0.sock
 run.stats_shm = /run/probe-dp-0/stats.shm
