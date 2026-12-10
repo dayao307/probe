@@ -41,7 +41,7 @@ RPM 不含 scriptlet，不修改启动参数、网卡绑定、大页、数据库
 保留 RPM 程序作为基线。服务器已有健康运行的数据面时，保存站点配置和基线 RPM，在管理员独占的维护窗口运行；不要同时执行卸载、RPM 更新或改变实例列表。创建 root 管理的 `/var/lib/probe`，并在仅 root 可写的 `/etc/probe/program-services.json` 列出要重启且必须健康的全部实例，套接字须和各实例配置一致：
 
 ```json
-{"probe-dp@0.service": "/run/probe-dp-0/control.sock"}
+{"probe-dp@0.service": "/run/probe/dp0.sock"}
 ```
 
 经明确授权后，以 root 运行（签名清单格式见 [控制面升级文档](../ctl/README.md)）：
@@ -64,6 +64,8 @@ PROBE_DEPLOY_APPROVED=1 /opt/probe/bin/probe-ctl \
 ```
 
 工具先预检 RPM 卸载，再备份站点配置、升级状态和单元状态，停止并禁用探针服务，随后移除探针 RPM。保留配置、升级档案和全部业务数据，不卸载数据库、不回收大页。卸载 RPM 失败时尽力恢复先前单元状态；需要恢复安装时，重装备份记录对应的原 RPM，核对备份中的配置和 drop-in、重载 systemd、恢复启用和运行状态。若需要恢复 A/B 版本，先核对升级状态和可执行文件，再运行 `upgrade-reconcile program`。如需重复调用已被 RPM 移除的卸载工具，预先另存一份；已无探针 RPM 时该工具不做变更。
+
+以 root 运行 `/opt/probe/bin/probe-cli status` 默认连接实例 0 示例的 `/run/probe/dp0.sock`；服务启动前会创建父目录。其他实例或站点自定义配置须使用 `--socket` 指定实际路径。
 
 ## 内核规划与大页
 
