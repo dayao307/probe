@@ -14,6 +14,8 @@ bash deploy/rpm/build-rpm.sh /path/to/rpms
 
 源码取当前已提交的 HEAD（可用 `PROBE_RPM_REF` 指定）；不打包未跟踪配置和构建目录。加 `--smoke` 允许只含 net_pcap 的开发 SDK，产物以 `.smoke` 区别，不得部署到生产环境。打包会检查动态库解析并删除构建路径。若 RPM 查询缺失私有库或出现未预期系统依赖，不应发布。
 
+构建机还需安装 `pcre2-devel`（提供 `libpcre2-8` 的开发文件）。ARM 构建时，`PKG_CONFIG_PATH` 必须将 Vectorscan 的 pkgconfig 目录（例如 `/opt/probe-deps/vectorscan/lib64/pkgconfig`）放在 DPDK SDK 目录前，否则可能选中旧的 `libhs` 5.4.2，被 Meson 拒绝。
+
 ## 安装与启动（仅经授权后执行）
 
 RPM 不含 scriptlet，不修改启动参数、网卡绑定、大页、数据库，不启动、启用或重启服务。先审批、备份已有 `/etc/probe`、计划覆盖的 systemd drop-in、各单元的启用状态和原 RPM；保留回退所用版本及备份。授权后在目标机上：
@@ -35,6 +37,9 @@ RPM 不含 scriptlet，不修改启动参数、网卡绑定、大页、数据库
 ```
 
 写入前保存两端的现有表结构，复用生成的 ClickHouse XDR、PCAP 索引、IP 账号 DDL 及 `probe-ctl init`。重复执行不覆盖已有表或记录，不升级已存在表的结构。两个数据库没有跨库事务：中断后可重试；如需撤销，依据备份核对本次新增对象，先保存新增业务数据，再由 DBA 手工处理，工具不自动删表或库。结构备份不包含业务数据。数据库服务器安装、认证、存储策略和服务启动由管理员配置。
+
+- `probe-ctl` 使用的 lib/pq 默认采用 `sslmode=require`。若 PostgreSQL 未启用 TLS，初始化会失败；仅在可信本机或隔离网络内，才可在 `PROBE_CTL_PG_DSN` 中显式加 `?sslmode=disable`（已有查询参数时用 `&`）。
+- `pg_dump` 主版本不得低于 PostgreSQL 服务端主版本。例如，实测 openEuler 自带的 15 版拒绝备份 16 版服务器，初始化在备份阶段安全中止，未执行建表。
 
 ## 数据面程序 A/B 升级
 
@@ -111,5 +116,16 @@ PROBE_DEPLOY_APPROVED=1 /opt/probe/bin/probe-ctl \
 
 - 已完成：第 1 部分 RPM 规格、systemd 单元和资源隔离、大页只读规划及有备份回退的运行时配置。使用 `bash deploy/tests/check.sh` 检验脚本、规格及 systemd 单元；模拟 sysfs 不接触宿主内核。可选校验工具缺失会报告 SKIP。
 - 已完成：第 2 部分数据库表初始化和结构备份、签名数据面程序 A/B 激活钩子、保留数据的卸载工具；模拟数据库和 systemd 的测试也由 `deploy/tests/check.sh` 执行。
-- 未完成：干净目标系统上的全链路验收；实际网卡、生产 RPM 再分发和麒麟 V10 仍需原生实机验证。
-- 下一步：两分片合入后，按 [进度表](../docs/PROGRESS.md) 开始 T70。
+- 下一步：按 [进度表](../docs/PROGRESS.md) 开始 T70。
+
+### 73 号设备实测：干净 openEuler 24.03 SP1（aarch64）
+
+| 验证项 | 结果 |
+|---|---|
+| 构建与安装 | 原生构建 `probe-0.1.0-1.smoke.aarch64.rpm`（`--smoke`，net_pcap）。RPM 无 scriptlet；`dnf` 安装和 `rpm -V probe` 均通过。 |
+| 启动与资源隔离 | 以 PCAP 输入及 `no_huge` 配置启动 `probe-dp@0`，并启动 `probe-ctl`。`probe-cli status` 正常，`/metrics` 中 `probe_dp_up=1`，`probe-ctl` 位于 `probe.slice/probe-mgmt.slice`。 |
+| 数据库初始化 | 使用隔离容器中的 ClickHouse 23.4 和 PostgreSQL 16。预演未写入；两次 `--yes` 执行后仍为 ClickHouse 17 张表、PostgreSQL 2 张表，已有数据不变，每次均生成结构备份。 |
+| A/B 升级与回滚 | 首次坏候选失败后恢复 RPM 基线；好候选 0.1.1 确认后，systemd 主进程运行 A 槽的 `artifact`；再次提交坏候选后恢复 0.1.1。重复提交同版本和没有上一确认版本时请求回滚，均被拒绝。 |
+| 卸载与重装 | 服务停止、已安装单元消失、RPM 移除；保留 `/etc/probe` 和 `/var/lib/probe/upgrade`，备份包含 `packages.txt`、`services.txt`、`site.tar`。重复卸载输出「探针 RPM 已卸载」并返回 0；重装未覆盖站点配置，服务可再次启动。 |
+
+**未覆盖**：生产（非 smoke）RPM、hns3 真网卡及大页、x86 openEuler 和麒麟实机，以及非容器的实际 ClickHouse/PostgreSQL 服务。上述容器验证不代替生产数据库验收。
