@@ -174,7 +174,8 @@ go_checks() (
 
 format_check() {
     local -a sources=()
-    mapfile -d '' sources < <(find dp tests offline -type f \( -name '*.c' -o -name '*.h' \) -print0)
+    mapfile -d '' sources < <(find dp tests offline -path offline/ml/.venv -prune -o \
+        -type f \( -name '*.c' -o -name '*.h' \) -print0)
     if [ "${#sources[@]}" -eq 0 ]; then
         printf '没有 C 源文件\n' >&2
         return 1
@@ -492,6 +493,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "nDPI 6.0 动态链接" ndpi_link_check
     run_gate "yyjson/libyara 示例动态链接" dataplane_deps_link_check
     run_gate "Go 测试、构建与 golangci-lint" go_checks
+    run_gate "T53 离线模型训练单测与覆盖率" bash offline/ml/check.sh
     run_gate "clang-format" format_check
     run_gate "clang-tidy" tidy_check
     run_gate "dp/include 头文件独立编译" header_check
