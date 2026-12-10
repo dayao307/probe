@@ -13,6 +13,7 @@ PACKAGES = ("probe", "probe-offline")
 UNIT = re.compile(r"probe-(?:ctl|ana|dp@[A-Za-z0-9_-]+)\.service")
 STATE = Path("/var/lib/probe")
 LOCK = Path("/run/probe-uninstall")
+UNIT_PATHS = (Path("/etc/systemd/system"), Path("/run/systemd/system"))
 
 
 def run(*args, **kwargs):
@@ -39,6 +40,18 @@ def locked_uninstall(backup_dir):
         os.close(fd)
 
 
+def enabled_units():
+    files = statuses("list-unit-files")
+    groups = []
+    for directory, state in zip(UNIT_PATHS, ("enabled", "enabled-runtime")):
+        units = {unit for unit, info in files.items() if info and info[0] == state}
+        for suffix in ("wants", "requires", "upholds"):
+            units.update(link.name for link in directory.glob(f"*.{suffix}/probe-*.service")
+                         if UNIT.fullmatch(link.name) and link.is_symlink())
+        groups.append(sorted(units))
+    return groups
+
+
 def uninstall(backup_dir):
     if any(parent in (Path("/etc/probe"), STATE, Path("/opt/probe"), Path("/etc/systemd"))
            for parent in (backup_dir.resolve(), *backup_dir.resolve().parents)):
@@ -51,10 +64,7 @@ def uninstall(backup_dir):
         return
     run("rpm", "-e", "--test", *packages)
     active = list(statuses("list-units", "--state=active,activating"))
-    enabled = [unit for unit, info in statuses("list-unit-files").items()
-               if info and info[0] == "enabled"]
-    runtime = [unit for unit, info in statuses("list-unit-files").items()
-               if info and info[0] == "enabled-runtime"]
+    enabled, runtime = enabled_units()
     backup = Path(tempfile.mkdtemp(prefix="probe-uninstall-", dir=backup_dir))
     paths = ["/etc/probe", str(STATE), *(f"/etc/systemd/system/{unit}.d"
               for unit in set(active + enabled + runtime)),
@@ -78,10 +88,10 @@ def uninstall(backup_dir):
     try:
         if active:
             run("systemctl", "stop", *active)
-        if enabled:
-            run("systemctl", "disable", *enabled)
         if runtime:
             run("systemctl", "disable", "--runtime", *runtime)
+        if enabled:
+            run("systemctl", "disable", *enabled)
         run("rpm", "-e", *packages)
     except subprocess.CalledProcessError:
         for verb in (["enable", *enabled], ["enable", "--runtime", *runtime], ["start", *active]):

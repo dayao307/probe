@@ -130,6 +130,33 @@ class ReleaseTest(unittest.TestCase):
             host.assert_any_call(["systemctl", "start", "probe-dp@0.service"], check=False)
             self.assertEqual(len(list(self.root.glob("probe-uninstall-*/site.tar"))), 1)
 
+    def test_uninstall_disables_inactive_instances_hidden_by_template_listing(self):
+        persistent = self.root / "persistent"
+        runtime = self.root / "runtime"
+        for directory, instance in ((persistent, 0), (runtime, 1)):
+            wants = directory / "multi-user.target.wants"
+            wants.mkdir(parents=True)
+            (wants / f"probe-dp@{instance}.service").symlink_to("/usr/lib/systemd/system/probe-dp@.service")
+        def run(*args, **kwargs):
+            if args[:2] == ("rpm", "-qa"):
+                return SimpleNamespace(stdout="probe\n")
+            if args[:2] == ("systemctl", "list-units"):
+                return SimpleNamespace(stdout="")
+            if args[:2] == ("systemctl", "list-unit-files"):
+                return SimpleNamespace(stdout="probe-dp@.service enabled enabled\n")
+            if args[0] == "tar":
+                Path(args[4]).touch()
+
+        with patch.object(remove, "UNIT_PATHS", (persistent, runtime)), \
+                patch.object(remove, "STATE", self.root / "state"), \
+                patch.object(remove, "run", side_effect=run) as host:
+            remove.uninstall(self.root)
+            host.assert_any_call("systemctl", "disable", "probe-dp@0.service")
+            host.assert_any_call("systemctl", "disable", "--runtime", "probe-dp@1.service")
+            backup = next(self.root.glob("probe-uninstall-*/services.txt"))
+            self.assertIn("enabled: probe-dp@0.service\n", backup.read_text())
+            self.assertIn("enabled-runtime: probe-dp@1.service\n", backup.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
