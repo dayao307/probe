@@ -1,0 +1,7 @@
+[Unit]
+Description=探针管理面资源上限
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+MemoryMax=72G

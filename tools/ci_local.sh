@@ -490,6 +490,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
     run_gate "XDR schema 生成与格式检查" schema_check
     run_gate "C 原生构建与 cmocka 单测" native_build_and_tests
     run_gate "GRUB hugepage quoted parameters" tests/scripts/test_hugepages_check.sh
+    run_gate "T54 部署脚本与 systemd 校验" bash deploy/tests/check.sh
     run_gate "nDPI 6.0 动态链接" ndpi_link_check
     run_gate "yyjson/libyara 示例动态链接" dataplane_deps_link_check
     run_gate "Go 测试、构建与 golangci-lint" go_checks

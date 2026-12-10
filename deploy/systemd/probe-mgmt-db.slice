@@ -1,0 +1,5 @@
+[Unit]
+Description=探针 ClickHouse 资源上限
+
+[Slice]
+MemoryMax=48G

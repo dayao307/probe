@@ -1,0 +1,6 @@
+{
+  "instances": [
+    {"name": "numa0", "stats_shm": "/run/probe-dp-0/stats.shm", "unit": "probe-dp@0.service"}
+  ],
+  "metrics_listen": "127.0.0.1:9469"
+}

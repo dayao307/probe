@@ -1,0 +1,15 @@
+[Unit]
+Description=探针近线分析
+After=network.target
+ConditionPathExists=/etc/probe/ana.json
+ConditionPathExists=/var/lib/probe-ana-input/windows.jsonl
+
+[Service]
+Type=oneshot
+Slice=probe-mgmt.slice
+DynamicUser=yes
+StateDirectory=probe-ana
+WorkingDirectory=/var/lib/probe-ana
+StandardInput=file:/var/lib/probe-ana-input/windows.jsonl
+ExecStart=/opt/probe/bin/probe-ana -config /etc/probe/ana.json
+UMask=0027
