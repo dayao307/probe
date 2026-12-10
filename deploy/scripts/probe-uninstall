@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 
 
@@ -43,13 +44,35 @@ def locked_uninstall(backup_dir):
 def enabled_units():
     files = statuses("list-unit-files")
     groups = []
+    links = {}
     for directory, state in zip(UNIT_PATHS, ("enabled", "enabled-runtime")):
         units = {unit for unit, info in files.items() if info and info[0] == state}
         for suffix in ("wants", "requires", "upholds"):
-            units.update(link.name for link in directory.glob(f"*.{suffix}/probe-*.service")
-                         if UNIT.fullmatch(link.name) and link.is_symlink())
+            for link in sorted(directory.glob(f"*.{suffix}/probe-*.service")):
+                if UNIT.fullmatch(link.name) and link.is_symlink():
+                    units.add(link.name)
+                    links[link] = link.readlink()
         groups.append(sorted(units))
-    return groups
+    return groups[0], groups[1], links
+
+
+def restore_services(active, enabled, runtime, links):
+    for directory, flags, units in zip(UNIT_PATHS, ([], ["--runtime"]), (enabled, runtime)):
+        saved = {link.name for link in links if link.parent.parent == directory}
+        remaining = [unit for unit in units if unit not in saved]
+        if remaining:
+            subprocess.run(["systemctl", "enable", *flags, *remaining], check=False)
+    for link, target in links.items():
+        try:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if not link.is_symlink() or link.readlink() != target:
+                link.symlink_to(target)
+        except OSError as exc:
+            print(f"未能恢复单元链接 {link}：{exc}", file=sys.stderr)
+    if links:
+        subprocess.run(["systemctl", "daemon-reload"], check=False)
+    if active:
+        subprocess.run(["systemctl", "start", *active], check=False)
 
 
 def uninstall(backup_dir):
@@ -64,20 +87,22 @@ def uninstall(backup_dir):
         return
     run("rpm", "-e", "--test", *packages)
     active = list(statuses("list-units", "--state=active,activating"))
-    enabled, runtime = enabled_units()
+    enabled, runtime, links = enabled_units()
     backup = Path(tempfile.mkdtemp(prefix="probe-uninstall-", dir=backup_dir))
     paths = ["/etc/probe", str(STATE), *(f"/etc/systemd/system/{unit}.d"
               for unit in set(active + enabled + runtime)),
              "/etc/systemd/system/probe-mgmt.slice.d",
              "/etc/systemd/system/probe-mgmt-db.slice.d"]
     paths = [path.lstrip("/") for path in paths if Path(path).exists()]
+    paths.extend(str(link).lstrip("/") for link in links)
     archive = backup / "site.tar"
     run("tar", "-C", "/", "-cf", str(archive), "-T", "/dev/null", "--", *paths)
     with (backup / "packages.txt").open("w") as out:
         run("rpm", "-q", *packages, stdout=out)
     (backup / "services.txt").write_text(
         f"active: {' '.join(active)}\nenabled: {' '.join(enabled)}\n"
-        f"enabled-runtime: {' '.join(runtime)}\n")
+        f"enabled-runtime: {' '.join(runtime)}\n"
+        + "".join(f"link: {link} -> {target}\n" for link, target in links.items()))
     for path in (archive, backup / "packages.txt", backup / "services.txt", backup, backup.parent):
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -94,9 +119,7 @@ def uninstall(backup_dir):
             run("systemctl", "disable", *enabled)
         run("rpm", "-e", *packages)
     except subprocess.CalledProcessError:
-        for verb in (["enable", *enabled], ["enable", "--runtime", *runtime], ["start", *active]):
-            if verb[-1].endswith(".service"):
-                subprocess.run(["systemctl", *verb], check=False)
+        restore_services(active, enabled, runtime, links)
         raise
     (STATE / "program-current").unlink(missing_ok=True)
     run("systemctl", "daemon-reload")

@@ -67,6 +67,8 @@ PROBE_DEPLOY_APPROVED=1 /opt/probe/bin/probe-ctl \
 
 以 root 运行 `/opt/probe/bin/probe-cli status` 默认连接实例 0 示例的 `/run/probe/dp0.sock`；服务启动前会创建父目录。其他实例或站点自定义配置须使用 `--socket` 指定实际路径。
 
+恢复服务时先按 `services.txt` 中的 `link:` 记录从 `site.tar` 恢复原有启动目标软链接（含运行时链接），不要用默认的 `systemctl enable` 替代自定义链接。
+
 ## 内核规划与大页
 
 `probe-host-setup` 安装在 `/opt/probe/bin/`。以下先读、后写；默认预演且不建备份。写操作只在用户明确授权后由 root 加 `--yes` 执行：

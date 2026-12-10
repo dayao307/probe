@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -162,6 +163,43 @@ class ReleaseTest(unittest.TestCase):
             backup = next(self.root.glob("probe-uninstall-*/services.txt"))
             self.assertIn("enabled: probe-dp@0.service\n", backup.read_text())
             self.assertIn("enabled-runtime: probe-dp@1.service\n", backup.read_text())
+
+    def test_uninstall_backs_up_and_restores_custom_target_links(self):
+        persistent = self.root / "persistent"
+        runtime = self.root / "runtime"
+        links = {persistent / "site.target.requires/probe-dp@0.service": "/missing/probe-dp@.service",
+                 runtime / "site.target.wants/probe-dp@0.service": "../probe-dp@.service"}
+        for link, target in links.items():
+            link.parent.mkdir(parents=True)
+            link.symlink_to(target)
+        original_run = subprocess.run
+
+        def run(*args, **kwargs):
+            if args[:2] == ("rpm", "-qa"):
+                return SimpleNamespace(stdout="probe\n")
+            if args[:2] in (("systemctl", "list-units"), ("systemctl", "list-unit-files")):
+                return SimpleNamespace(stdout="")
+            if args[0] == "tar":
+                return original_run(args, check=True)
+            if args[:2] == ("systemctl", "disable"):
+                link = next(link for link in links if link.is_relative_to(
+                    runtime if "--runtime" in args else persistent))
+                link.unlink()
+            if args == ("rpm", "-e", "probe"):
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(remove, "UNIT_PATHS", (persistent, runtime)), \
+                patch.object(remove, "STATE", self.root / "state"), \
+                patch.object(remove, "run", side_effect=run), patch.object(remove.subprocess, "run") as host:
+            with self.assertRaises(subprocess.CalledProcessError):
+                remove.uninstall(self.root)
+            host.assert_called_once_with(["systemctl", "daemon-reload"], check=False)
+        backup = next(self.root.glob("probe-uninstall-*"))
+        with tarfile.open(backup / "site.tar") as archive:
+            for link, target in links.items():
+                self.assertEqual(str(link.readlink()), target)
+                self.assertEqual(archive.getmember(str(link).lstrip("/")).linkname, target)
+                self.assertIn(f"link: {link} -> {target}\n", (backup / "services.txt").read_text())
 
 
 if __name__ == "__main__":
