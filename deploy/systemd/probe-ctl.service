@@ -4,11 +4,13 @@ After=network.target
 ConditionPathExists=/etc/probe/ctl-monitor.json
 
 [Service]
-Type=exec
+Type=notify
+NotifyAccess=main
 Slice=probe-mgmt.slice
 ExecStart=/opt/probe/bin/probe-ctl monitor -config /etc/probe/ctl-monitor.json
 EnvironmentFile=-/etc/probe/ctl-monitor.env
-Restart=on-failure
+WatchdogSec=10s
+Restart=always
 RestartSec=3s
 UMask=0027
 

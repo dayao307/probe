@@ -3,6 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 -B "$root/tests/test_host_setup.py"
 python3 -B "$root/tests/test_launch.py"
+python3 -B "$root/tests/test_units.py"
 
 scripts=("$root/rpm/build-rpm.sh" "$root/rpm/build-payload.sh" "$root/rpm/launch.sh")
 for script in "${scripts[@]}"; do bash -n "$script"; done
