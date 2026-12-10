@@ -86,6 +86,25 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_uninstall_lock_requires_private_directory(self):
+        lock = self.root / "lock"
+        with patch.object(remove, "LOCK", lock), patch.object(remove, "uninstall") as uninstall:
+            def cannot_reenter(backup):
+                with self.assertRaises(BlockingIOError):
+                    remove.locked_uninstall(backup)
+
+            uninstall.side_effect = cannot_reenter
+            remove.locked_uninstall(self.root)
+            uninstall.assert_called_once_with(self.root)
+            lock.chmod(0o777)
+            with self.assertRaises(ValueError):
+                remove.locked_uninstall(self.root)
+            lock.rmdir()
+            lock.symlink_to(self.root)
+            with self.assertRaises(OSError):
+                remove.locked_uninstall(self.root)
+            uninstall.assert_called_once()
+
     def test_uninstall_restores_services_if_erase_fails(self):
         calls = []
 
