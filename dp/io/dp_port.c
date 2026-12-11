@@ -374,6 +374,19 @@ int dp_port_read_counters(uint16_t port_id, struct dp_port_counters *counters)
     return 0;
 }
 
+int dp_port_read_link(uint16_t port_id, struct dp_port_link *link)
+{
+    struct rte_eth_link eth_link;
+
+    if (link == NULL || rte_eth_link_get_nowait(port_id, &eth_link) != 0) {
+        return -1;
+    }
+    link->up = eth_link.link_status == RTE_ETH_LINK_UP;
+    link->speed_mbps =
+        link->up && eth_link.link_speed != RTE_ETH_SPEED_NUM_UNKNOWN ? eth_link.link_speed : 0U;
+    return 0;
+}
+
 void dp_port_rx_monitor_sample(struct dp_port_rx_monitor *monitor, uint64_t request,
                                uint16_t port_count, uint16_t queue_id)
 {

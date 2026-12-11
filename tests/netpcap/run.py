@@ -19,7 +19,8 @@ from pathlib import Path
 
 CRC32C_POLY = 0x82F63B78
 MAX_FRAME = 9600
-PROBE_CLI = Path(__file__).resolve().parents[2] / "tools" / "probe-cli" / "probe-cli"
+ROOT = Path(__file__).resolve().parents[2]
+PROBE_CLI = ROOT / "tools" / "probe-cli" / "probe-cli"
 CRC_TABLE = []
 for _i in range(256):
     _c = _i
@@ -306,6 +307,10 @@ def control_plane(binary, pcap, workdir, mode, instance):
                 or cli_stats["ports"][0]["ibytes"] != sum(map(len, read_pcap(pcap)))
                 or cli_stats["processing_drops"] != 0):
             raise ValueError(f"probe-cli 统计异常: {cli_stats}, {per_core}")
+        for response in (stats, cli_stats, per_core):
+            port = response["ports"][0]
+            if port["link"] is not True or port["link_speed"] != 10000:
+                raise ValueError(f"net_pcap 端口链路状态异常: {port}")
         ctl_request(sock, b"stop\n", deadline)
         out, err = proc.communicate(timeout=60)
     except BaseException:
@@ -364,10 +369,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--pcap-dir", default=Path("tests/pcap"), type=Path)
+    parser.add_argument("--manifest", type=Path, help="仅按清单逐样本运行所有请求的调度模式")
     parser.add_argument("--limit", default=0, type=int, help="最多运行的样本数，0 表示全部")
     parser.add_argument("--modes", default="rtc,pipeline2,pipeline3", help="一致性比对的调度模式")
     parser.add_argument("--consistency-limit", default=8, type=int, help="参与三模式比对的样本数")
     args = parser.parse_args()
+    modes = [m for m in args.modes.split(",") if m]
+    if not modes or any(mode not in MODE_CPUS for mode in modes) or len(set(modes)) != len(modes):
+        parser.error("--modes 必须包含不重复的 rtc、pipeline2 或 pipeline3")
+    if args.manifest:
+        import yaml
+
+        if args.limit:
+            parser.error("--manifest 不支持 --limit")
+        if len(os.sched_getaffinity(0)) < max(MODE_CPUS[mode] for mode in modes):
+            parser.error("可用 CPU 不足，无法运行所有请求的调度模式")
+        entries = yaml.safe_load(args.manifest.read_text(encoding="utf-8"))["samples"]
+        pcaps = [ROOT / entry["file"] for entry in entries]
+        if not pcaps or len(set(pcaps)) != len(pcaps):
+            parser.error("清单应至少包含一个样本，且不能有重复文件")
+        with tempfile.TemporaryDirectory(prefix="probe-netpcap-manifest-") as tmp:
+            failures = consistency(args.binary, pcaps, Path(tmp), modes)
+        print(f"net_pcap 清单回归汇总: {len(pcaps)} 个样本 × {len(modes)} 种调度模式，"
+              f"{failures} 个失败")
+        return 1 if failures else 0
     pcaps = sorted(p for p in args.pcap_dir.rglob("*.pcap") if p.stat().st_size > 24)
     if args.limit > 0:
         pcaps = pcaps[: args.limit]
@@ -431,7 +456,6 @@ def main():
             failures += 1
         flows = workdir / "flows.pcap"
         write_pcap(flows, flow_frames())
-        modes = [m for m in args.modes.split(",") if m]
         failures += consistency(
             args.binary, [flows, jumbo, *[p.resolve() for p in pcaps[: args.consistency_limit]]],
             workdir, modes)

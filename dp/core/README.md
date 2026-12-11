@@ -95,7 +95,7 @@
 | `ping` | `pong`、管理心跳 |
 | `version` | 程序/协议/快照布局版本、各类上限 |
 | `status` | `state`、实例、PID、模式、uptime、`config_version`、`min_config_version`（各核已生效版本的最小值）、核数、已退出核、卡死核、待回收配置数、过载状态与 `core_status[]` |
-| `stats` | 汇总计数与 `ports[]`、`cores[]`（lcore、角色、配置版本、心跳、包/丢包/ring 满、finished/stalled）、过载状态；`processing_drops` 为总软件丢包扣除 ring 满丢包（快照允许短暂不一致，差值最低为 0） |
+| `stats` | 汇总计数与 `ports[]`、`cores[]`（lcore、角色、配置版本、心跳、包/丢包/ring 满、finished/stalled）、过载状态；`processing_drops` 为总软件丢包扣除 ring 满丢包（快照允许短暂不一致，差值最低为 0）。`ports[]` 的 `link` 为布尔值，`link_speed` 单位为 Mbps（断链时为 0，已连接但速率未知时为 `null`）；查询失败时两者均为 `null`。 |
 | `config show` | 当前热切换参数与切换/失败次数 |
 | `config load <N>` | 其后紧跟恰好 N 字节（≤ 64 KiB）配置文本；`status` 为 `ok`/`ok_pending`/`invalid`/`busy`，失败带 `error` 且 `version` 为仍在生效的旧版本 |
 | `stop` | 请求优雅退出 |
