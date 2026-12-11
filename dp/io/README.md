@@ -56,6 +56,7 @@
 - 未完成：链路监测、运行时 RETA 调整。
 - 已完成（T20 第 2 部分）：`SW_RSS` 场景由 pipeline RX 级 `dp_symhash_stage`（`dp/core/dp_symhash.c`）计算软件对称哈希并分发到 Worker/会话核。
 - 已完成（T20 第 3 部分）：管理线程按 `run.stats_interval_ms` 调用 `dp_port_read_counters()` 汇总各端口 `ipackets/ibytes/imissed/ierrors/rx_nombuf`，经 `stats` 命令与 mmap 快照对外提供。
+- 已完成（T70）：管理线程响应 `stats` 时通过 `dp_port_read_link()` 调用 `rte_eth_link_get_nowait`，不等待链路协商，也不增加 Worker 热路径开销。仅在 Unix Socket 返回的 `ports[]` 增加链路字段；共享内存布局保持不变。
 - 已完成（T20 第 4 部分）：由 RX 核采样本核队列、管理核聚合积压与 `imissed`。
 - 下一步：T21 第 1 部分（`dp/decode`）；接线后再验证 hns3 在真实过载下的行为。
 

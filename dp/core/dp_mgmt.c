@@ -489,13 +489,24 @@ static void handle_stats(struct dp_mgmt *mgmt, struct dp_mgmt_out *out)
     dp_mgmt_out_printf(out, ",\"ports\":[");
     for (i = 0U; i < snap->port_count; i++) {
         const struct dp_mgmt_port_snap *port = &snap->ports[i];
+        struct dp_port_link link;
 
         dp_mgmt_out_printf(out,
                            "%s{\"index\":%u,\"ipackets\":%" PRIu64 ",\"ibytes\":%" PRIu64
                            ",\"imissed\":%" PRIu64 ",\"ierrors\":%" PRIu64 ",\"rx_nombuf\":%" PRIu64
-                           "}",
+                           ",\"link\":",
                            i == 0U ? "" : ",", i, port->ipackets, port->ibytes, port->imissed,
                            port->ierrors, port->rx_nombuf);
+        if (dp_port_read_link(mgmt->params.ports[i].port_id, &link) != 0) {
+            dp_mgmt_out_printf(out, "null,\"link_speed\":null}");
+        } else {
+            dp_mgmt_out_printf(out, "%s,\"link_speed\":", link.up ? "true" : "false");
+            if (link.up && link.speed_mbps == 0U) {
+                dp_mgmt_out_printf(out, "null}");
+            } else {
+                dp_mgmt_out_printf(out, "%" PRIu32 "}", link.speed_mbps);
+            }
+        }
     }
     dp_mgmt_out_printf(out, "],\"cores\":[");
     print_cores(snap, out);

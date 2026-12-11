@@ -85,6 +85,12 @@ struct dp_port_counters {
     uint64_t rx_nombuf;
 };
 
+/* 端口链路状态及速率（0 表示不可用） / Link state and speed (0 if unavailable). */
+struct dp_port_link {
+    bool up;
+    uint32_t speed_mbps;
+};
+
 /* RX 核采样，管理核读结果 / RX owner samples; management reads the result. */
 struct dp_port_rx_monitor {
     const _Atomic uint64_t *request;
@@ -121,6 +127,8 @@ int dp_port_setup(uint16_t port_id, const struct dp_port_request *request, struc
 /* 读回两个端口的 RETA 并逐项比较；均未启用 RSS 时视为一致。 */
 int dp_port_reta_equal(const struct dp_port_info *a, const struct dp_port_info *b, bool *equal);
 int dp_port_read_counters(uint16_t port_id, struct dp_port_counters *counters);
+/* 管理线程查询链路，不等待协商 / Management-thread query without waiting for negotiation. */
+int dp_port_read_link(uint16_t port_id, struct dp_port_link *link);
 void dp_port_shutdown(uint16_t port_id);
 
 #endif
