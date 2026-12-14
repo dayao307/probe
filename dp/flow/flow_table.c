@@ -111,6 +111,8 @@ struct flow_worker {
     struct flow_snap *snaps;
     struct dp_reclaim_queue *reclaim;
     struct flow_record_sink sink;
+    void (*close)(void *arg, struct dp_flow *flow);
+    void *close_arg;
     struct dp_session_id_generator ids;
     uint64_t boot_tsc;
     uint64_t us_mult;
@@ -247,6 +249,8 @@ struct flow_worker *flow_worker_create(const char *name, const struct flow_worke
     w->capacity = params->capacity;
     w->reclaim = params->reclaim;
     w->sink = params->sink;
+    w->close = params->close;
+    w->close_arg = params->close_arg;
     w->ids.instance_id = params->instance_id;
     w->ids.lcore_id = params->lcore_index;
     w->boot_tsc = params->boot_tsc;
@@ -588,6 +592,9 @@ static bool flow_release(struct flow_worker *w, uint32_t id, enum close_reason r
         w->stats.retired++;
     } else if (!dp_flow_try_release(flow)) {
         return false;
+    }
+    if (w->close != NULL) {
+        w->close(w->close_arg, flow);
     }
     why = end_reason(w, id, reason);
     build_record(w, id, key, why, &record);

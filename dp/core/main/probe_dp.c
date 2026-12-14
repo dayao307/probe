@@ -33,6 +33,7 @@
 #include "dp_pipeline.h"
 #include "dp_port.h"
 #include "dp_rtc.h"
+#include "dp_service.h"
 #include "dp_symhash.h"
 #include "pkt_meta.h"
 
@@ -53,6 +54,7 @@ static struct dp_cfgsw g_cfgsw;
 static struct dp_mgmt g_mgmt;
 static bool g_mgmt_ready;
 static struct rte_rcu_qsbr *g_rtc_qsbr;
+static struct dp_service_totals g_service;
 
 static const struct dp_stage g_rtc_stages[] = {
     {.name = "count", .process = dp_count_stage_process, .flags = 0U},
@@ -63,6 +65,7 @@ static const struct dp_stage g_rx_stages[] = {
 };
 
 static bool is_pipeline(void) { return g_conf.sched_mode != DP_SCHED_RTC; }
+static bool has_service(void) { return g_conf.xdr_dir[0] != '\0'; }
 
 static void on_signal(int signo) { g_signal = signo; }
 
@@ -270,6 +273,12 @@ static uint64_t print_summary(const char *prefix, bool reta_equal)
     if (is_pipeline()) {
         print_pipeline(&totals);
     }
+    if (has_service()) {
+        printf(",\"xdr\":{\"ended\":%" PRIu64 ",\"final\":%" PRIu64 ",\"out_seq\":%" PRIu64
+               ",\"written\":%" PRIu64 ",\"clickhouse\":%" PRIu64 "}",
+               g_service.ended, g_service.final, g_service.out_seq, g_service.written,
+               g_service.clickhouse);
+    }
     printf("}\n");
     (void)fflush(stdout);
     return pcap_errors;
@@ -386,9 +395,16 @@ static int start_rtc(const uint16_t *port_ids, uint64_t idle_exit_tsc)
     for (i = 0U; i < g_plan.slot_count; i++) {
         const struct dp_lcore_slot *slot = &g_plan.slots[i];
 
-        if (dp_rtc_worker_init(&g_workers[i], g_rtc_stages, 1U, g_conf.burst, port_ids,
-                               g_conf.port_count, slot->rx_queue, slot->lcore_id, g_conf.numa_id,
-                               &g_stop, idle_exit_tsc) != 0) {
+        uint16_t count = RTE_DIM(g_rtc_stages);
+        const struct dp_stage *stages = g_rtc_stages;
+        struct dp_stage_ctx *ctx = NULL;
+        if (has_service()) {
+            stages = dp_service_stages(slot->role, &count);
+            ctx = dp_service_contexts(i, slot->role, &g_workers[i].count, NULL);
+        }
+        if (dp_rtc_worker_init_stages(&g_workers[i], stages, ctx, count, g_conf.burst, port_ids,
+                                      g_conf.port_count, slot->rx_queue, slot->lcore_id,
+                                      g_conf.numa_id, &g_stop, idle_exit_tsc) != 0) {
             fprintf(stderr, "worker %u init failed\n", slot->lcore_id);
             return -1;
         }
@@ -414,6 +430,7 @@ static int start_pipeline(const uint16_t *port_ids, uint64_t idle_exit_tsc)
     struct dp_pipeline_params params;
     char error[DP_PIPE_ERR_MAX];
     uint16_t lcore_ids[DP_CONF_MAX_LCORES];
+    struct dp_stage_ctx *contexts[DP_CONF_MAX_LCORES];
     uint64_t reserve;
     uint64_t slots;
     uint64_t segs;
@@ -435,8 +452,26 @@ static int start_pipeline(const uint16_t *port_ids, uint64_t idle_exit_tsc)
         params.stages[2] = last_stages;
         params.stage_count[2] = 1U;
     }
+    if (has_service()) {
+        params.stages[0] = dp_service_stages(DP_LCORE_ROLE_RX, &params.stage_count[0]);
+        if (params.mode == DP_SCHED_PIPELINE2) {
+            params.stages[1] = dp_service_stages(DP_LCORE_ROLE_WORKER, &params.stage_count[1]);
+        } else {
+            params.stages[1] = dp_service_stages(DP_LCORE_ROLE_SESSION, &params.stage_count[1]);
+            params.stages[2] = dp_service_stages(DP_LCORE_ROLE_DETECT, &params.stage_count[2]);
+        }
+        params.stage_ctx = contexts;
+    }
     for (i = 0U; i < g_plan.slot_count; i++) {
         lcore_ids[i] = g_plan.slots[i].lcore_id;
+        if (has_service()) {
+            uint8_t role = g_plan.slots[i].role;
+            struct dp_pipe_core *core = &g_pipeline.cores[i];
+            struct dp_reclaim_queue *reclaim =
+                role == DP_LCORE_ROLE_WORKER || role == DP_LCORE_ROLE_SESSION ? &core->reclaim
+                                                                              : NULL;
+            contexts[i] = dp_service_contexts(i, role, &core->count, reclaim);
+        }
     }
     params.lcore_ids = lcore_ids;
     params.port_ids = port_ids;
@@ -563,16 +598,22 @@ static int run(void)
         idle_exit_tsc = rte_get_tsc_hz() / 1000U * g_conf.offline_idle_ms;
     }
     atomic_init(&g_stop, false);
-    if (is_pipeline()) {
-        if (start_pipeline(port_ids, idle_exit_tsc) != 0) {
-            return -1;
-        }
-    } else if (start_rtc(port_ids, idle_exit_tsc) != 0) {
-        return -1;
+    bool started = !has_service() || dp_service_start(&g_conf, &g_plan, prefix);
+    if (started) {
+        started = (is_pipeline() ? start_pipeline(port_ids, idle_exit_tsc)
+                                 : start_rtc(port_ids, idle_exit_tsc)) == 0;
+    } else {
+        fprintf(stderr, "data-plane service initialization failed\n");
     }
-    manage_until_stop();
-    rte_eal_mp_wait_lcore();
-    pcap_errors = print_summary(prefix, reta_equal);
+    if (started) {
+        manage_until_stop();
+        rte_eal_mp_wait_lcore();
+    }
+    if (g_pipeline_ready) {
+        dp_pipeline_drain(&g_pipeline);
+    }
+    bool service_ok = !has_service() || dp_service_stop(&g_service);
+    pcap_errors = started ? print_summary(prefix, reta_equal) : 0U;
     if (g_mgmt_ready) {
         dp_mgmt_close(&g_mgmt);
         g_mgmt_ready = false;
@@ -591,7 +632,10 @@ static int run(void)
         fprintf(stderr, "PCAP read errors: %" PRIu64 ", replay incomplete\n", pcap_errors);
         return -1;
     }
-    return 0;
+    if (!service_ok) {
+        fprintf(stderr, "data-plane service did not flush all records\n");
+    }
+    return started && service_ok ? 0 : -1;
 }
 
 int main(int argc, char **argv)

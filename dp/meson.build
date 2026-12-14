@@ -69,17 +69,6 @@ dp_interfaces_lib = static_library(
   install: false,
 )
 
-# T20：数据面主程序（EAL/NUMA 实例、端口接入、lcore 角色、RTC 调度）。
-probe_dp = executable(
-  'probe-dp',
-  'core/main/probe_dp.c',
-  include_directories: dp_include_dirs,
-  link_with: dp_interfaces_lib,
-  dependencies: interface_dependencies,
-  c_args: interface_c_args,
-  install: false,
-)
-
 subdir('decode')
 subdir('filter')
 subdir('output')
@@ -106,3 +95,19 @@ subdir('app')
 subdir('proto/tls')
 subdir('detect')
 subdir('file')
+
+probe_dp = executable(
+  'probe-dp',
+  ['core/main/probe_dp.c', 'core/main/dp_service.c'],
+  include_directories: [dp_include_dirs, flow_inc, include_directories('detect')],
+  link_with: [dp_interfaces_lib, flow_lib, app_ndpi_library],
+  dependencies: interface_dependencies + [decode_dep, xdr_dep, tcp_reasm_dep, dns_dep,
+                                           basic_dep, engine_dep, ndpi_dep, yyjson_dep],
+  c_args: interface_c_args,
+  install: false,
+)
+
+if not cross_configure_only
+  test('netpcap-xdr', output_python,
+    args: [files('../tests/netpcap/xdr.py'), probe_dp], timeout: 60)
+endif

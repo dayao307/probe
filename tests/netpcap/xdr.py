@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""验证生产 net_pcap 回放的话单、文件清单与 ClickHouse 行。"""
+
+import argparse
+from collections import Counter
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+import uuid
+
+from run import MODE_CPUS, ROOT, read_pcap, run_probe
+
+sys.path.insert(0, str(ROOT / "dp/output"))
+from test_clickhouse import IMAGE, docker, reserved_port, wait_for_server
+
+MODES = ("rtc", "pipeline3")
+SCHEMA = ROOT / "schema/gen/clickhouse.sql"
+RULES = ROOT / "tests/detect/t13.rules"
+TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
+          "rtt_client_us", "rtt_server_us", "first_resp_ms"}
+RUN_IDS = {"boot_id", "out_seq", "record_id", "session_id"}
+
+
+def file_rows(path, summary):
+    rows, listed = [], set()
+    for ok in sorted(path.glob("*.ok")):
+        manifest = json.loads(ok.read_text(encoding="utf-8"))
+        data = path / manifest["file"]
+        assert data.parent == path and data not in listed, manifest
+        listed.add(data)
+        raw = data.read_bytes()
+        assert manifest["file_size"] == len(raw), manifest
+        assert manifest["sha256"] == hashlib.sha256(raw).hexdigest(), manifest
+        batch = list(map(json.loads, raw.splitlines()))
+        assert len(batch) == manifest["record_count"] > 0, manifest
+        seq = [row["out_seq"] for row in batch]
+        assert seq == sorted(set(seq)), manifest
+        assert (seq[0], seq[-1]) == (manifest["first_out_seq"], manifest["last_out_seq"]), manifest
+        assert all(row["record_type"] == manifest["record_type"] and
+                   row["device_id"] == manifest["device_id"] for row in batch), manifest
+        rows.extend(batch)
+    assert listed == set(path.glob("*.jsonl"))
+    assert not list(path.glob("*.part"))
+    assert sorted(row["out_seq"] for row in rows) == list(range(1, len(rows) + 1))
+    assert summary["out_seq"] == summary["written"] == len(rows), summary
+    assert len({row["record_id"] for row in rows}) == len(rows)
+    assert len({row["boot_id"] for row in rows}) <= 1
+    final = [row for row in rows if row["record_type"] == "session" and row["is_final"]]
+    assert len({row["session_id"] for row in final}) == len(final)
+    assert summary["ended"] == summary["final"] == len(final), summary
+    return rows
+
+
+def normalize(value, type_name):
+    if type_name == "IPv6":
+        addr = ipaddress.ip_address(value or "::")
+        return str(addr if addr.version == 6 else ipaddress.IPv6Address("::ffff:" + str(addr)))
+    if type_name.startswith("Array("):
+        return [] if value is None else [normalize(v, type_name[6:-1]) for v in value]
+    if type_name.startswith(("String", "LowCardinality")):
+        return "" if value is None else value
+    if type_name == "Bool":
+        return bool(value)
+    if type_name.startswith(("UInt", "DateTime64")):
+        return 0 if value is None else int(value)
+    if type_name.startswith("Float"):
+        return 0.0 if value is None else float(value)
+    raise ValueError(f"Unsupported ClickHouse type: {type_name}")
+
+
+def read_clickhouse(container, all_rows):
+    by_boot = {row["boot_id"] for row in all_rows}
+    assert all(re.fullmatch(r"[0-9a-f]{32}", boot) for boot in by_boot)
+    actual = 0
+    for table, block in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)\s*\(\n(.*?)\n\)",
+                                   SCHEMA.read_text(encoding="utf-8"), flags=re.S):
+        columns = dict(re.findall(r"^ +`(\w+)` (.*?),?$", block, flags=re.M))
+        kind = table.removeprefix("probe_xdr_")
+        want = [row for row in all_rows if row["record_type"] == kind]
+        projection = ", ".join(f"toUnixTimestamp64Nano(`{key}`) AS `{key}`"
+                               if typ.startswith("DateTime64") else f"`{key}`"
+                               for key, typ in columns.items())
+        query = (f"SELECT {projection} FROM {table} ORDER BY boot_id, out_seq "
+                 "FORMAT JSONEachRow")
+        result = docker("exec", container, "clickhouse-client", "--query", query, check=True)
+        observed = list(map(json.loads, result.stdout.splitlines()))
+        assert len(observed) == len(want), (kind, len(observed), len(want))
+        for got, row in zip(observed, sorted(want, key=lambda r: (r["boot_id"], r["out_seq"]))):
+            expected = {key: normalize(row.get(key), typ) for key, typ in columns.items()}
+            actual_fields = {key: normalize(got[key], typ) for key, typ in columns.items()}
+            diff = {key: (expected[key], actual_fields[key]) for key in columns
+                    if expected[key] != actual_fields[key]}
+            assert not diff, (kind, row["record_id"], diff)
+        actual += len(observed)
+    assert actual == len(all_rows), (actual, len(all_rows))
+    return actual
+
+
+def content(rows):
+    def stable(row):
+        return {key: value for key, value in row.items() if key not in RUN_IDS | TIMING}
+
+    sessions = {row["session_id"]: stable(row) for row in rows
+                if row["record_type"] == "session" and row["is_final"]}
+    return Counter(json.dumps([stable(row), sessions.get(row["session_id"])], sort_keys=True)
+                   for row in rows)
+
+
+def replay(binary, captures, root, port):
+    all_rows, failures = [], 0
+    for index, capture in enumerate(captures):
+        rows_by_mode = {}
+        for mode in MODES:
+            work = root / str(index) / mode
+            dest = work / "xdr"
+            dest.mkdir(parents=True)
+            extra = [f"output.xdr_dir = {dest}", f"detect.rules = {RULES}"]
+            if port:
+                extra += ["output.clickhouse_host = 127.0.0.1", f"output.clickhouse_port = {port}",
+                          f"output.spool_dir = {work / 'spool'}"]
+            try:
+                summary = run_probe(binary, [capture], work, 0, mode, extra)
+                assert not summary["stage_errors"], summary
+                assert summary["ports"][0]["ipackets"] == len(read_pcap(capture)), summary
+                xdr = summary["xdr"]
+                rows = file_rows(dest, xdr)
+                if port:
+                    assert xdr["clickhouse"] == len(rows), xdr
+                all_rows.extend(rows)
+                rows_by_mode[mode] = content(rows)
+            except (AssertionError, RuntimeError) as error:
+                failures += 1
+                print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
+        if len(rows_by_mode) == len(MODES) and rows_by_mode[MODES[0]] != rows_by_mode[MODES[1]]:
+            failures += 1
+            print(f"FAIL: {capture.relative_to(ROOT)} RTC/pipeline3 xDR differ", flush=True)
+    print(f"net_pcap xDR: {len(captures)} samples × {len(MODES)} modes; "
+          f"{len(all_rows)} records; {failures} failures", flush=True)
+    return all_rows, failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--clickhouse", action="store_true")
+    args = parser.parse_args()
+    if len(os.sched_getaffinity(0)) < max(MODE_CPUS[mode] for mode in MODES):
+        print("SKIP: insufficient CPUs for pipeline3")
+        return 77
+    if args.manifest:
+        import yaml
+        samples = yaml.safe_load(args.manifest.read_text(encoding="utf-8"))["samples"]
+        captures = [ROOT / sample["file"] for sample in samples]
+        assert captures and len(set(captures)) == len(captures)
+        assert all(hashlib.sha256(path.read_bytes()).hexdigest() == sample["sha256"]
+                   for path, sample in zip(captures, samples))
+    else:
+        captures = [ROOT / "tests/pcap/protocols/dns/sample-01.pcap",
+                    ROOT / "tests/pcap/attacks/vulnerability-exploitation/sample-01.pcap"]
+    port = None
+    container = f"probe-t70-{uuid.uuid4().hex[:12]}"
+    try:
+        if args.clickhouse:
+            sock, port = reserved_port()
+            sock.close()
+            docker("run", "-d", "--name", container, "-p", f"127.0.0.1:{port}:8123",
+                   "-e", "CLICKHOUSE_SKIP_USER_SETUP=1", IMAGE, check=True)
+            wait_for_server(container)
+            docker("exec", "-i", container, "clickhouse-client", "--multiquery",
+                   input=SCHEMA.read_text(encoding="utf-8"), check=True)
+        with TemporaryDirectory(prefix="probe-t70-") as directory:
+            rows, failures = replay(args.binary.resolve(), captures, Path(directory), port)
+        if not args.manifest:
+            assert Counter(row["record_type"] for row in rows) == {
+                "session": 4, "dns": 2, "alert": 2}
+        if port:
+            count = read_clickhouse(container, rows)
+            print(f"ClickHouse: {count} rows match every generated DDL column")
+        return bool(failures)
+    finally:
+        if port:
+            docker("rm", "-f", container)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

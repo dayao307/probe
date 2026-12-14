@@ -130,7 +130,7 @@ def flow_frames(count=6000, flows=257):
     return frames
 
 
-def run_probe(binary, pcaps, workdir, instance, mode="rtc"):
+def run_probe(binary, pcaps, workdir, instance, mode="rtc", extra=()):
     conf = workdir / f"probe-{instance}-{mode}.conf"
     lines = [
         f"instance.id = {instance}",
@@ -145,6 +145,7 @@ def run_probe(binary, pcaps, workdir, instance, mode="rtc"):
         "run.duration_s = 60",
     ]
     lines += [f"port.{i}.pcap = {p}" for i, p in enumerate(pcaps)]
+    lines += extra
     conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     env = dict(os.environ)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=0")

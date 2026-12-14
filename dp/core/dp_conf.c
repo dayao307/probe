@@ -399,6 +399,16 @@ static int apply_key(struct dp_conf *conf, const char *key, const char *value,
         rc = parse_u32(value, 3600U * 1000U, &conf->offline_idle_ms);
     } else if (strcmp(key, "run.duration_s") == 0) {
         rc = parse_u32(value, 365U * 24U * 3600U, &conf->duration_s);
+    } else if (strcmp(key, "output.xdr_dir") == 0) {
+        rc = copy_optional_path(conf->xdr_dir, sizeof(conf->xdr_dir), value);
+    } else if (strcmp(key, "output.clickhouse_host") == 0) {
+        rc = copy_text(conf->clickhouse_host, sizeof(conf->clickhouse_host), value);
+    } else if (strcmp(key, "output.clickhouse_port") == 0) {
+        rc = parse_u16(value, UINT16_MAX, &conf->clickhouse_port);
+    } else if (strcmp(key, "output.spool_dir") == 0) {
+        rc = copy_optional_path(conf->spool_dir, sizeof(conf->spool_dir), value);
+    } else if (strcmp(key, "detect.rules") == 0) {
+        rc = copy_optional_path(conf->detect_rules, sizeof(conf->detect_rules), value);
     } else if (strcmp(key, "run.ctl_socket") == 0) {
         rc = copy_optional_path(conf->ctl_socket, sizeof(conf->ctl_socket), value);
     } else if (strcmp(key, "run.stats_shm") == 0) {
@@ -533,6 +543,15 @@ int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err)
     }
     if (conf->stats_interval_ms < 100U) {
         return conf_fail(err, "run.stats_interval_ms 必须在 100~60000");
+    }
+    if ((conf->clickhouse_host[0] != '\0' &&
+         (conf->xdr_dir[0] == '\0' || conf->spool_dir[0] == '\0' || conf->clickhouse_port == 0U)) ||
+        (conf->clickhouse_host[0] == '\0' &&
+         (conf->clickhouse_port != 0U || conf->spool_dir[0] != '\0'))) {
+        return conf_fail(err, "ClickHouse requires xDR directory, host, port and spool directory");
+    }
+    if (conf->detect_rules[0] != '\0' && conf->xdr_dir[0] == '\0') {
+        return conf_fail(err, "detect.rules requires output.xdr_dir");
     }
     if (!dp_config_valid(&conf->runtime)) {
         return conf_fail(err, "runtime.* 配置无效");

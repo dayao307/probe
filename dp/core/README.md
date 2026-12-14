@@ -1,7 +1,7 @@
-# dp/core — 数据面核心（T20 第 1~4 部分）
+# dp/core — 数据面核心（T20、T70）
 
 本目录同时包含 T11 的公共接口最小实现（`config.c`、`flow.c`、`stats.c` 等）与 T20 新增的
-数据面骨架。本 README 只描述 T20 部分。
+数据面骨架，以及 T70 的生产业务链路。
 
 ## 设计说明
 
@@ -16,6 +16,7 @@
 | `dp_reclaim.{h,c}` | QSBR 延迟回收 FIFO 与 `dp_flow_retire`（在途计数归零 → CLOSED → 宽限期后回调） |
 | `dp_stage.c` | `dp_stage_run_rtc`：按 `dp_stage` 数组依次调用，批量 ≤ 32（T11 接口，T20 加快速路径） |
 | `main/probe_dp.c` | `probe-dp` 主程序：配置 → EAL → mbuf 池 → 端口 → Worker → 退出汇总 JSON |
+| `main/dp_service.{h,c}` | T70：装配业务阶段与每核状态，衔接统一话单准备、ClickHouse、话单文件和停机冲刷 |
 
 ### 启动流程
 
@@ -52,11 +53,28 @@
 - **水位与反压**：生产者用入队返回的剩余空间计算占用；≥ `ring_size × ring_high_watermark` 记一次高水位事件，回落到高水位一半以下解除（滞回），`dp_pipeline_pressure()` 供管理线程检测过载。ring 满：`drop` 立即丢弃并计 `DP_STAT_RING_FULL`；`wait` 在 `ring_wait_us` 内自旋重试，超时仍丢弃，绝不无限阻塞上游。`auto`（默认）= net_pcap 离线回放用 `wait`（保证与 RTC 输出一致），PCI 在线口用 `drop`。
 - **在途计数**：带 `pkt_meta.flow` 的报文入下一级前 `dp_flow_inflight_acquire`，下一级处理完（转发或释放）后 `dp_flow_inflight_release`；下一跳先加计数、本跳后释放，报文在 pipeline 中始终持有至少一次计数。acquire 失败（会话已关闭）的报文丢弃并计 `flow_closed`。
 - **QSBR 延迟回收**：全部 pipeline 核注册到同一 `rte_rcu_qsbr`，每轮轮询后报告静默点，退出前 offline。级 1（会话归属核）各带一个 1024 项 `dp_reclaim_queue`：`dp_flow_retire` 先确保队列有空位，再 CAS inflight 0 → CLOSED，成功后取 QSBR 令牌入队；轮询间隙非阻塞执行已过宽限期的回调（每轮至多 8 个）。不经 `pkt_meta.flow`、只通过共享会话表读会话的检测核由宽限期保护。
-- **阶段**：每级独立阶段数组（可为空，会话级暂空待 T22）；跨核只支持 CONTINUE/DROP，`DP_NEXT_STAGE` 跳转计 `stage_errors` 并丢包。
+- **阶段**：每级独立阶段数组（可为空）；跨核只支持 CONTINUE/DROP，`DP_NEXT_STAGE` 跳转计 `stage_errors` 并丢包。
 - **上下文与时钟**：`dp_pipeline_params.stage_ctx` 按级和核顺序配置每核的阶段上下文；为兼容既有调用方，未配置的核使用默认上下文。生产轮询按约 1 ms 调度定时器，测试注入用的 `dp_pipe_core_poll_once` 不引入实时时钟。
-- **退出**：RX 级按停止标志或离线空闲退出；下游级在上游全部 `finished`（release/acquire）后再轮询一遍确认 ring 为空才退出，保证离线回放不丢尾包。核退出后可先调用 `dp_pipeline_drain` 清空残留 ring、释放在途计数并执行剩余回收，保留队列与 QSBR 供调用方冲刷阶段，之后再调用 `dp_pipeline_free` 销毁调度资源。生产业务阶段的冲刷接线待完成。
+- **退出**：RX 级按停止标志或离线空闲退出；下游级在上游全部 `finished`（release/acquire）后再轮询一遍确认 ring 为空才退出，保证离线回放不丢尾包。核退出后可先调用 `dp_pipeline_drain` 清空残留 ring、释放在途计数并执行剩余回收，保留队列与 QSBR 供调用方冲刷阶段，之后再调用 `dp_pipeline_free` 销毁调度资源。
 - **mbuf 核算**：启动时要求 `port.mbufs ≥ ring 总槽位 + RX 描述符 + 各核缓存与批量`，否则拒绝启动，避免 ring 填满后 mbuf 池耗尽导致静默丢包。按最大帧多段 mbuf（9600 B MTU 约 5 段）计算的预算不足时只打印 warning 不拒绝（否则默认 pipeline3 配置无法启动）；持续 Jumbo 流量填满 ring 时的 mbuf 耗尽体现在端口 `rx_nombuf`。
 - **汇总 JSON**：pipeline 模式额外输出 `pipeline` 对象：`tiers`、`rings`、`ring_size`、`high_watermark`、`policy`、`rx_packets`、`enqueued`、`ring_full`、`high_events`、`max_used`、`wait_spins`、`flow_closed`、`reclaim_deferred`、`reclaim_done`、`dispatch`（末级每核包数）。
+
+### T70 业务链路（DP-IN、DP-META、DP-IDS）
+
+通过启动配置显式启用；不设置 `output.xdr_dir` 时保留原有收包计数路径。
+
+```ini
+output.xdr_dir = /data/probe/xdr
+output.clickhouse_host = 127.0.0.1
+output.clickhouse_port = 8123
+output.spool_dir = /data/probe/spool
+detect.rules = /etc/probe/detect.rules
+```
+
+- 文件目录绝对路径必填；ClickHouse 主机、端口和实例独占溢出目录必须一起设置；规则文件可省略，不配置规则则不扫描。
+- RTC 在同一个核上执行解码、流表、nDPI、TCP 重组、DNS、基础协议、报文载荷检测与计数。Pipeline 将解码放在 RX 核，把有状态业务阶段放在会话归属核；pipeline3 最后一级只消费并计数。这样不新增跨核关闭协议：会话关闭提交后、写最终话单前，由归属核关闭 TCP 重组、协议事务、nDPI 与检测状态。停机时先等调度核退出并排空在途引用，再依次冲刷会话、输出队列和文件。
+- 各会话核预分配 1024 会话和 256 个事件槽；输出准备器为所有目的地统一生成 `boot_id/out_seq`，ClickHouse 溢出重放沿用原有批次，不重新发号。退出 JSON 中的 `xdr.ended` 独立汇总流表关闭计数；与 `xdr.final`、`xdr.written`、`xdr.out_seq` 和 ClickHouse 交付计数核对。
+- 当前还未装配其他应用协议解析器、检测缓冲区（除包载荷）、IOC 与文件还原。多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
 
 ### RCU 配置切换（第 3 部分）
 
