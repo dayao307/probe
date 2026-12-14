@@ -44,44 +44,52 @@ int main(int argc, char **argv)
         .spool.directory = argv[2],
         .spool.max_bytes = argc == 7 ? strtoull(argv[6], NULL, 10) : 0U,
     };
-    struct sample_queue sample;
-    if (!sample_queue_init(&sample)) {
+    enum { OVERSIZE_ROWS = 32 };
+    struct dp_output_queue queue;
+    struct dp_event_slot ready[OVERSIZE_ROWS], recycle[OVERSIZE_ROWS];
+    uint8_t arena[OVERSIZE_ROWS * SAMPLE_SIZE];
+    if (!dp_output_queue_init(&queue, ready, recycle, arena, sizeof(arena), OVERSIZE_ROWS,
+                              SAMPLE_SIZE)) {
         return 1;
     }
-    struct dp_output_queue *queues[] = {&sample.queue};
+    struct dp_output_queue *queues[] = {&queue};
     struct dp_output *output = dp_output_start(&config, queues, 1U);
     if (output == NULL) {
         return 1;
     }
     bool ok = true;
-    if (strcmp(argv[3], "oversize") == 0) {
+    const bool oversize = strcmp(argv[3], "oversize") == 0;
+    if (oversize) {
         uint8_t data[SAMPLE_SIZE];
-        const struct timespec pause = {.tv_nsec = 10000000L};
-        for (uint64_t id = 1U; id <= 32U; id++) {
+        for (uint64_t id = 1U; id <= OVERSIZE_ROWS; id++) {
             const uint32_t len = sample_row(data, id);
-            ok = dp_output_submit(&sample.queue, data, len) && ok;
-            (void)nanosleep(&pause, NULL);
+            ok = dp_output_submit(&queue, data, len) && ok;
         }
     } else if (strcmp(argv[3], "produce") == 0) {
         uint8_t data[SAMPLE_SIZE];
         for (uint64_t id = 1U; id <= 3U; id++) {
             uint32_t len = sample_row(data, id);
-            ok = dp_output_submit(&sample.queue, data, len) && ok;
+            ok = dp_output_submit(&queue, data, len) && ok;
         }
         const uint32_t len = sample_event(data, DP_EVENT_ALERT, 4U, NULL, 0U);
-        ok = dp_output_submit(&sample.queue, data, len) && ok;
+        ok = dp_output_submit(&queue, data, len) && ok;
     } else {
         const struct timespec wait = {.tv_sec = 2};
         (void)nanosleep(&wait, NULL);
     }
     struct dp_output_stats stats;
     dp_output_stop(output, &stats);
-    printf("ClickHouse: delivered=%" PRIu64 " pending=%" PRIu64 " errors=%" PRIu64 "\n",
-           stats.clickhouse_delivered, stats.spool_pending, stats.clickhouse_errors);
+    const uint64_t dropped = stats.spool_dropped[DP_EVENT_SESSION];
+    printf("ClickHouse: delivered=%" PRIu64 " pending=%" PRIu64 " errors=%" PRIu64
+           " spool_errors=%" PRIu64 " dropped_sessions=%" PRIu64 " submitted=%d\n",
+           stats.clickhouse_delivered, stats.spool_pending, stats.clickhouse_errors,
+           stats.spool_errors, dropped, ok);
     const bool pending = strcmp(argv[4], "some") == 0
                              ? stats.spool_pending > 0U
                              : stats.spool_pending == strtoull(argv[4], NULL, 10);
     return ok && stats.spool_errors == 0U && pending &&
+                   (!oversize ||
+                    (dropped > 0U && stats.spool_pending + dropped == OVERSIZE_ROWS)) &&
                    stats.clickhouse_delivered == strtoull(argv[5], NULL, 10)
                ? 0
                : 1;
