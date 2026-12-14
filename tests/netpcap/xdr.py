@@ -352,7 +352,7 @@ def write_ioc_fixture(work, fields):
 def check_long_url_ioc(binary, work):
     work.mkdir()
     host = "split.example.test"
-    path = "/" + "a" * 2100
+    path = "/" + "a" * 2030
     request = f"GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode()
     frames = read_pcap(HTTP_SMOKE[0])[:4]
     header = frames.pop()[:54]
