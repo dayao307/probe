@@ -20,7 +20,7 @@ from run import MODE_CPUS, ROOT, read_pcap, read_pcap_frames, run_probe
 sys.path.insert(0, str(ROOT / "dp/output"))
 from test_clickhouse import IMAGE, docker, reserved_port, wait_for_server
 
-MODES = ("rtc", "pipeline3")
+MODES = tuple(MODE_CPUS)
 SCHEMA = ROOT / "schema/gen/clickhouse.sql"
 RULES = ROOT / "tests/detect/t13.rules"
 ATTACK_SIDS = {
@@ -438,9 +438,13 @@ def replay(binary, captures, root, port, manifest=None, ioc_fields=False):
             except (AssertionError, RuntimeError) as error:
                 failures += 1
                 print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
-        if len(rows_by_mode) == len(MODES) and rows_by_mode[MODES[0]] != rows_by_mode[MODES[1]]:
-            failures += 1
-            print(f"FAIL: {capture.relative_to(ROOT)} RTC/pipeline3 xDR differ", flush=True)
+        if rows_by_mode:
+            reference = next(iter(rows_by_mode))
+            for mode, rows in rows_by_mode.items():
+                if rows != rows_by_mode[reference]:
+                    failures += 1
+                    print(f"FAIL: {capture.relative_to(ROOT)} {reference}/{mode} xDR differ",
+                          flush=True)
     print(f"net_pcap xDR: {len(captures)} samples × {len(MODES)} modes; "
           f"{len(all_rows)} records; {failures} failures", flush=True)
     return all_rows, failures
@@ -453,7 +457,7 @@ def main():
     parser.add_argument("--clickhouse", action="store_true")
     args = parser.parse_args()
     if len(os.sched_getaffinity(0)) < max(MODE_CPUS[mode] for mode in MODES):
-        print("SKIP: insufficient CPUs for pipeline3")
+        print(f"SKIP: insufficient CPUs for {', '.join(MODES)}")
         return 77
     if args.manifest:
         import yaml
@@ -481,7 +485,8 @@ def main():
             rows, failures = replay(args.binary.resolve(), captures, Path(directory), port, manifest)
             if not args.manifest:
                 assert Counter(row["record_type"] for row in rows) == {
-                    "session": 4, "dns": 2, "alert": 4, "http": 2}
+                    "session": 2 * len(MODES), "dns": len(MODES), "alert": 2 * len(MODES),
+                    "http": len(MODES)}
                 control_rows, control_failures = replay(args.binary.resolve(), TIME_CONTROLS,
                                                          Path(directory) / "controls", port)
                 rows.extend(control_rows)

@@ -111,5 +111,5 @@ probe_dp = executable(
 
 if not cross_configure_only
   test('netpcap-xdr', output_python,
-    args: [files('../tests/netpcap/xdr.py'), probe_dp], timeout: 60)
+    args: [files('../tests/netpcap/xdr.py'), probe_dp], timeout: 120)
 endif
