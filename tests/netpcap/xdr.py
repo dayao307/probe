@@ -12,6 +12,7 @@ import re
 import struct
 import sys
 from tempfile import TemporaryDirectory
+from time import perf_counter
 import uuid
 import zlib
 
@@ -354,7 +355,7 @@ def check_t13_alerts(sample, capture, rows):
         assert not alerts, [row["rule_id"] for row in alerts]
 
 
-def replay(binary, captures, root, port, manifest=None, ioc_fields=False):
+def replay(binary, captures, root, port, manifest=None, ioc_fields=False, report_timing=False):
     all_rows, failures = [], 0
     for index, capture in enumerate(captures):
         fields = IOC_FIELDS.get(f"{capture.parent.name}/{capture.name}", ()) if ioc_fields else ()
@@ -385,8 +386,12 @@ def replay(binary, captures, root, port, manifest=None, ioc_fields=False):
             if port:
                 extra += ["output.clickhouse_host = 127.0.0.1", f"output.clickhouse_port = {port}",
                           f"output.spool_dir = {work / 'spool'}"]
+            started = perf_counter() if report_timing else 0.0
+            probe_done = None
             try:
                 summary = run_probe(binary, [capture], work, 0, mode, extra)
+                if report_timing:
+                    probe_done = perf_counter()
                 assert not summary["stage_errors"], summary
                 assert summary["ports"][0]["ipackets"] == len(read_pcap(capture)), summary
                 xdr = summary["xdr"]
@@ -446,6 +451,13 @@ def replay(binary, captures, root, port, manifest=None, ioc_fields=False):
             except (AssertionError, RuntimeError) as error:
                 failures += 1
                 print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
+            finally:
+                if report_timing:
+                    finished = perf_counter()
+                    probe_end = finished if probe_done is None else probe_done
+                    print(f"TIMING: {mode} {capture.relative_to(ROOT)} "
+                          f"probe={probe_end - started:.3f}s checks={finished - probe_end:.3f}s",
+                          flush=True)
         if rows_by_mode:
             reference = next(iter(rows_by_mode))
             for mode, rows in rows_by_mode.items():
@@ -496,7 +508,8 @@ def main():
         with TemporaryDirectory(prefix="probe-t70-") as directory:
             manifest = dict(zip(captures, samples)) if args.manifest else None
             rows, failures = replay(args.binary.resolve(), captures, Path(directory), port,
-                                    manifest, ioc_fields=args.sanitizer_subset)
+                                    manifest, ioc_fields=args.sanitizer_subset,
+                                    report_timing=args.sanitizer_subset)
             if not args.manifest and not args.sanitizer_subset:
                 assert Counter(row["record_type"] for row in rows) == {
                     "session": 2 * len(MODES), "dns": len(MODES), "alert": 2 * len(MODES),

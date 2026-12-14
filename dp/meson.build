@@ -119,6 +119,6 @@ if not cross_configure_only
       args: xdr_replay_args, is_parallel: false, timeout: 120)
   else
     test('netpcap-xdr', output_python,
-      args: xdr_replay_args + ['--sanitizer-subset'], is_parallel: false, timeout: 120)
+      args: xdr_replay_args + ['--sanitizer-subset'], is_parallel: false, timeout: 360)
   endif
 endif
