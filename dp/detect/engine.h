@@ -10,6 +10,7 @@
 #define ENGINE_BUFFER_COUNT ((uint32_t)RULE_BUFFER_FILE_DATA + 1U)
 #define ENGINE_MAX_RULES 65536U
 #define ENGINE_MAX_CANDIDATES 1024U
+#define ENGINE_MAX_VIEWS 4U
 #define ENGINE_PROFILE_PERIOD 1024U
 
 struct engine_db;
@@ -135,11 +136,14 @@ void engine_scan(struct engine_worker *worker, const struct detect_buf *buffers,
 typedef uint32_t (*engine_buffers_fn)(void *arg, const struct rte_mbuf *packet,
                                       const struct pkt_meta *meta, struct detect_buf *out,
                                       uint32_t capacity);
+typedef uint32_t (*engine_buffers_next_fn)(void *arg, uint32_t index, struct detect_buf *out,
+                                           uint32_t capacity);
 typedef void (*engine_context_fn)(void *arg, const struct rte_mbuf *packet,
                                   const struct pkt_meta *meta, struct engine_context *out);
 struct engine_stage_ctx {
     struct engine_worker *worker;
     engine_buffers_fn buffers;
+    engine_buffers_next_fn buffers_next;
     engine_context_fn context;
     engine_alert_fn alert;
     void *arg;

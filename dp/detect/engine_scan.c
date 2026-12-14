@@ -358,14 +358,16 @@ static void sort_candidates(const struct engine_worker *w, const uint32_t *from,
         to[positions[(from[i] >> shift) & 255U]++] = from[i];
 }
 
-static __rte_always_inline void check_candidates(struct engine_worker *w,
-                                                 const struct detect_buf *const *views,
-                                                 const struct pkt_meta *meta,
-                                                 const struct engine_context *context,
-                                                 engine_alert_fn emit, void *arg, bool sampled)
+static __rte_always_inline void
+check_candidates(struct engine_worker *w, const struct detect_buf *const *views,
+                 const struct pkt_meta *meta, const struct engine_context *context,
+                 engine_alert_fn emit, void *arg, bool sampled, uint64_t *matched)
 {
     for (uint32_t i = 0; i < w->candidates && !w->work_limit; i++) {
         const uint32_t id = w->ids[i];
+        const uint64_t bit = UINT64_C(1) << (id % 64U);
+        if (matched != NULL && (matched[id / 64U] & bit) != 0U)
+            continue;
         const struct engine_program *p = &w->db->programs[id];
         const uint64_t start = sampled ? rte_rdtsc_precise() : 0;
         const bool match = engine_header_flow(p, meta, context) &&
@@ -382,6 +384,8 @@ static __rte_always_inline void check_candidates(struct engine_worker *w,
             w->stats.flowbit_limits++;
             continue;
         }
+        if (matched != NULL)
+            matched[id / 64U] |= bit;
         if (p->noalert || p->rule->action == RULE_PASS)
             continue;
         if (w->match != NULL)
@@ -391,9 +395,9 @@ static __rte_always_inline void check_candidates(struct engine_worker *w,
     }
 }
 
-void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint32_t count,
+static void scan(struct engine_worker *w, const struct detect_buf *buffers, uint32_t count,
                  const struct pkt_meta *meta, const struct engine_context *context,
-                 engine_alert_fn emit, void *arg)
+                 engine_alert_fn emit, void *arg, uint64_t *matched)
 {
     if (w == NULL || meta == NULL || emit == NULL)
         return;
@@ -455,12 +459,19 @@ void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint
     }
     if (unlikely(w->profile_next != 0 && --w->profile_next == 0)) {
         w->profile_next = ENGINE_PROFILE_PERIOD;
-        check_candidates(w, views, meta, context, emit, arg, true);
+        check_candidates(w, views, meta, context, emit, arg, true, matched);
     } else {
-        check_candidates(w, views, meta, context, emit, arg, false);
+        check_candidates(w, views, meta, context, emit, arg, false, matched);
     }
     w->stats.candidate_limits += w->candidate_limit;
     w->stats.work_limits += w->work_limit;
+}
+
+void engine_scan(struct engine_worker *w, const struct detect_buf *buffers, uint32_t count,
+                 const struct pkt_meta *meta, const struct engine_context *context,
+                 engine_alert_fn emit, void *arg)
+{
+    scan(w, buffers, count, meta, context, emit, arg, NULL);
 }
 
 static inline void packet_tcp_flags(struct engine_context *context, const struct pkt_meta *meta,
@@ -504,7 +515,27 @@ static uint16_t stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packet
         if (unlikely(cfg->worker->db->has_tcp_flags))
             packet_tcp_flags(&context, meta, packets[i]);
         const uint64_t before = cfg->worker->stats.alerts;
-        engine_scan(cfg->worker, buffers, size, meta, &context, cfg->alert, cfg->arg);
+        struct detect_buf extra[ENGINE_BUFFER_COUNT];
+        uint32_t extra_count = cfg->buffers_next == NULL
+                                   ? 0U
+                                   : cfg->buffers_next(cfg->arg, 1U, extra, ENGINE_BUFFER_COUNT);
+        if (extra_count == 0U || size > ENGINE_BUFFER_COUNT) {
+            engine_scan(cfg->worker, buffers, size, meta, &context, cfg->alert, cfg->arg);
+        } else {
+            uint64_t matched[ENGINE_MAX_RULES / 64U] = {0};
+            scan(cfg->worker, buffers, size, meta, &context, cfg->alert, cfg->arg, matched);
+            const uint32_t raw =
+                size != 0U && buffers[0].buffer_id == RULE_BUFFER_PAYLOAD ? 1U : 0U;
+            for (uint32_t view = 2U; view <= ENGINE_MAX_VIEWS && extra_count != 0U; view++) {
+                if (extra_count > ENGINE_BUFFER_COUNT - raw)
+                    break;
+                memcpy(buffers + raw, extra, extra_count * sizeof(*buffers));
+                scan(cfg->worker, buffers, raw + extra_count, meta, &context, cfg->alert, cfg->arg,
+                     matched);
+                if (view < ENGINE_MAX_VIEWS)
+                    extra_count = cfg->buffers_next(cfg->arg, view, extra, ENGINE_BUFFER_COUNT);
+            }
+        }
         if (cfg->worker->stats.alerts != before)
             meta->flags |= DP_PCAP_PKT_ALERT;
     }

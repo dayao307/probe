@@ -9,6 +9,7 @@ struct dp_service_totals {
     uint64_t ended, final, out_seq, written, clickhouse;
     uint64_t ordered_rejected, ordered_expired, ordered_full, ordered_late;
     uint64_t threshold_limits, dhcp_full, dhcp_expired;
+    uint64_t web_full, web_buffer_limits;
 };
 
 bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *plan,

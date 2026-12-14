@@ -31,6 +31,12 @@ MAIL_SMOKE = tuple(ROOT / f"tests/pcap/protocols/{proto}/{sample}.pcap"
                    for proto in MAIL_PROTOCOLS for sample in ("session", "mime"))
 MAIL_MASKED_STRINGS = {"auth_user", "mail_from", "mail_subject", "mail_message_id"}
 MAIL_MASKED_LISTS = {"mail_to", "mail_cc"}
+HTTP_SMOKE = tuple(ROOT / "tests/pcap/protocols" / name for name in
+                   ("http-1x/t31-split.pcap", "http-2/upgrade.pcap", "http-2/multiplex.pcap"))
+HTTP_GAPS = tuple(ROOT / "tests/pcap/protocols" / name for name in
+                  ("http-1x/t31-gap.pcap", "http-2/gap.pcap"))
+HTTP_MASKED = {"http_cookie", "http_auth_user"}
+HTTP_OPTIONAL = {"http_req_headers", "http_resp_headers", "http_req_body"}
 TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
           "rtt_client_us", "rtt_server_us", "first_resp_ms"}
 RUN_IDS = {"boot_id", "out_seq", "record_id", "session_id"}
@@ -135,6 +141,24 @@ def check_mail(capture, rows):
         assert MAIL_MASKED_LISTS.isdisjoint(got), got
 
 
+def check_http(capture, rows):
+    path = ROOT / "tests/pcap/expected/protocols" / capture.parent.name
+    baseline = (path / "app" / f"{capture.stem}.pcap.jsonl" if capture.parent.name == "http-1x"
+                else path / f"{capture.stem}.http2.jsonl")
+    if not baseline.is_file():
+        return
+    expected = [r for r in map(json.loads, baseline.read_text().splitlines())
+                if r["record_type"] == "http"]
+    observed = sorted((r for r in rows if r["record_type"] == "http"), key=lambda r: r["out_seq"])
+    assert len(observed) == len(expected), (len(observed), len(expected))
+    for got, want in zip(observed, expected):
+        projected = {k: "***" if k in HTTP_MASKED else v
+                     for k, v in want.items() if k not in TIMING | RUN_IDS | HTTP_OPTIONAL}
+        diff = {k: (got.get(k), v) for k, v in projected.items() if got.get(k) != v}
+        assert not diff, diff
+        assert HTTP_OPTIONAL.isdisjoint(got), got.keys()
+
+
 def replay(binary, captures, root, port):
     all_rows, failures = [], 0
     for index, capture in enumerate(captures):
@@ -143,7 +167,14 @@ def replay(binary, captures, root, port):
             work = root / str(index) / mode
             dest = work / "xdr"
             dest.mkdir(parents=True)
-            extra = [f"output.xdr_dir = {dest}", f"detect.rules = {RULES}"]
+            rules = RULES
+            if capture in HTTP_SMOKE:
+                rules = work / "http.rules"
+                term = ('http.method; content:"POST"' if capture.stem == "multiplex"
+                        else 'http.host; content:"example.test"')
+                rules.write_text(
+                    f'alert tcp any any -> any any (msg:"HTTP buffer"; {term}; sid:42901; rev:1;)\n')
+            extra = [f"output.xdr_dir = {dest}", f"detect.rules = {rules}"]
             if port:
                 extra += ["output.clickhouse_host = 127.0.0.1", f"output.clickhouse_port = {port}",
                           f"output.spool_dir = {work / 'spool'}"]
@@ -180,6 +211,14 @@ def replay(binary, captures, root, port):
                             got, want)
                 elif capture.parent.name in MAIL_PROTOCOLS:
                     check_mail(capture, rows)
+                elif capture.parent.name in {"http-1x", "http-2"}:
+                    check_http(capture, rows)
+                    assert summary["http"]["pool_full"] == 0, summary["http"]
+                    if capture in HTTP_SMOKE:
+                        alerts = [r for r in rows if r["record_type"] == "alert"]
+                        assert [r["rule_id"] for r in alerts] == [42901], alerts
+                        sessions = {r["session_id"] for r in rows if r["record_type"] == "http"}
+                        assert {r["session_id"] for r in alerts} == sessions, alerts
             except (AssertionError, RuntimeError) as error:
                 failures += 1
                 print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
@@ -225,7 +264,7 @@ def main():
             rows, failures = replay(args.binary.resolve(), captures, Path(directory), port)
             if not args.manifest:
                 assert Counter(row["record_type"] for row in rows) == {
-                    "session": 4, "dns": 2, "alert": 2}
+                    "session": 4, "dns": 2, "alert": 2, "http": 2}
                 control_rows, control_failures = replay(args.binary.resolve(), TIME_CONTROLS,
                                                          Path(directory) / "controls", port)
                 rows.extend(control_rows)
@@ -238,6 +277,10 @@ def main():
                                                    Path(directory) / "mail", port)
                 rows.extend(mail_rows)
                 failures += mail_failures
+                http_rows, http_failures = replay(args.binary.resolve(), HTTP_SMOKE + HTTP_GAPS,
+                                                   Path(directory) / "http", port)
+                rows.extend(http_rows)
+                failures += http_failures
         if port:
             count = read_clickhouse(container, rows)
             print(f"ClickHouse: {count} rows match every generated DDL column")

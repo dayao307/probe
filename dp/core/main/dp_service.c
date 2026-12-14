@@ -24,12 +24,16 @@
 #include "file_sink.h"
 #include "flow_table.h"
 #include "gen/xdr_fields.h"
+#include "http.h"
+#include "http2.h"
 #include "mail.h"
 #include "rule_file.h"
 #include "tcp_reasm_stage.h"
 
 #define SERVICE_FLOWS 1024U
 #define SERVICE_MAIL_FLOWS 256U
+#define SERVICE_HTTP_FLOWS 32U
+#define SERVICE_HTTP_BUF_BYTES 8192U
 #define SERVICE_FILE_SLOTS 8U
 #define SERVICE_FILE_QUEUE 1024U
 #define SERVICE_FILE_BYTES (4U * 1024U * 1024U)
@@ -46,7 +50,27 @@
 _Static_assert(DP_CONF_MAX_LCORES *SERVICE_PENDING + SERVICE_TOKEN_BASE <= UINT16_MAX,
                "ordered token must address every worker slot");
 
-enum service_stage { DECODE, FLOW, APP, TCP, DNS, BASIC, DETECT, COUNT, STAGE_COUNT };
+enum service_stage { DECODE, FLOW, APP, DNS, BASIC, DETECT, COUNT, STAGE_COUNT };
+
+struct service_http {
+    uint16_t next;
+    uint16_t probe_size;
+    uint64_t probe_tsc;
+    bool probing;
+    bool http2;
+    bool flip;
+    uint8_t probe[SERVICE_HTTP_BUF_BYTES];
+    union {
+        struct http_session h1;
+        struct http2_session h2;
+    } session;
+};
+
+struct service_http_view {
+    uint32_t txn;
+    struct detect_buf buffers[RULE_BUFFER_HTTP_STAT_CODE + 1U];
+    uint8_t data[RULE_BUFFER_HTTP_STAT_CODE][SERVICE_HTTP_BUF_BYTES];
+};
 
 struct service_rules {
     struct rule *entries[ENGINE_MAX_RULES];
@@ -74,6 +98,14 @@ struct service_worker {
     struct app_ndpi_worker *app;
     struct dns_worker *dns;
     struct mail_worker *mail;
+    struct http_worker http;
+    struct http2_config http2;
+    struct service_http *web;
+    uint16_t web_slot[SERVICE_FLOWS], web_free;
+    uint64_t web_full, web_buffer_limits;
+    bool web_collect;
+    uint32_t web_views;
+    struct service_http_view web_view[ENGINE_MAX_VIEWS];
     struct basic_worker *basic;
     struct engine_stage_ctx detect;
     struct service_pending *pending, *collecting;
@@ -244,6 +276,92 @@ static bool transaction_ready(struct service_worker *w)
     return true;
 }
 
+static void http_emit(void *arg, const struct http_txn_view *txn)
+{
+    struct service_worker *w = arg;
+    if (transaction_ready(w)) {
+        uint32_t size = 0U;
+        if (http_txn_encode(txn, wall_ns(txn->req_tsc), w->event, sizeof(w->event), &size)) {
+            (void)submit(w, size);
+        } else {
+            w->errors++;
+        }
+    }
+}
+
+static void http2_emit(void *arg, const struct http2_txn *txn)
+{
+    struct service_worker *w = arg;
+    if (transaction_ready(w)) {
+        uint32_t size = 0U;
+        if (http2_encode(txn, wall_ns(txn->http.req_tsc), w->event, sizeof(w->event), &size)) {
+            (void)submit(w, size);
+        } else {
+            w->errors++;
+        }
+    }
+}
+
+static uint64_t http_file(void *arg, const struct http_file_event *event)
+{
+    (void)arg;
+    return file_restore_http(restoration, event);
+}
+
+static void http_detect(void *arg, const struct http_detect_ctx *ctx)
+{
+    struct service_worker *w = arg;
+    static const uint8_t ids[HTTP_BUF_COUNT] = {
+        [HTTP_BUF_URI - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_URI,
+        [HTTP_BUF_METHOD - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_METHOD,
+        [HTTP_BUF_HEADER - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_HEADER,
+        [HTTP_BUF_HOST - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_HOST,
+        [HTTP_BUF_USER_AGENT - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_USER_AGENT,
+        [HTTP_BUF_REQUEST_BODY - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_REQUEST_BODY,
+        [HTTP_BUF_STAT_CODE - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_STAT_CODE,
+    };
+    if (!w->web_collect) {
+        return;
+    }
+    uint32_t idx = 0U;
+    while (idx < w->web_views && w->web_view[idx].txn != ctx->txn_seq) {
+        idx++;
+    }
+    if (idx == ENGINE_MAX_VIEWS) {
+        w->web_buffer_limits++;
+        return;
+    }
+    struct service_http_view *view = &w->web_view[idx];
+    if (idx == w->web_views) {
+        view->txn = ctx->txn_seq;
+        memset(view->buffers, 0, sizeof(view->buffers));
+    }
+    for (uint16_t i = 0U; i < ctx->count; i++) {
+        const struct detect_buf *src = &ctx->bufs[i];
+        if (src->buffer_id < HTTP_BUF_METHOD || src->buffer_id >= HTTP_BUF_END) {
+            continue;
+        }
+        const uint8_t id = ids[src->buffer_id - HTTP_BUF_METHOD];
+        if (id == 0U || !detect_buf_valid(src)) {
+            continue;
+        }
+        if (idx == w->web_views) {
+            w->web_views++;
+        }
+        struct detect_buf *dst = &view->buffers[id];
+        uint8_t *data = view->data[id - 1U];
+        const uint32_t start = id == RULE_BUFFER_HTTP_REQUEST_BODY ? dst->length : 0U;
+        const uint32_t size = RTE_MIN(src->length, SERVICE_HTTP_BUF_BYTES - start);
+        if (size != 0U) {
+            memcpy(data + start, src->data, size);
+        }
+        w->web_buffer_limits += size != src->length;
+        (void)detect_buf_init(dst, id, data, start + size,
+                              src->flags | (size != src->length ? DETECT_BUF_F_TRUNCATED : 0U) |
+                                  (start != 0U ? dst->flags : 0U));
+    }
+}
+
 static bool dns_emit(void *arg, const struct dns_record *record)
 {
     struct service_worker *w = arg;
@@ -283,21 +401,38 @@ static void basic_emit(void *arg, const struct basic_record *record)
     }
 }
 
+static uint32_t detect_buffers_next(void *arg, uint32_t index, struct detect_buf *out,
+                                    uint32_t capacity)
+{
+    const struct service_worker *w = arg;
+    if (index >= w->web_views) {
+        return 0U;
+    }
+    const struct service_http_view *view = &w->web_view[index];
+    uint32_t n = 0U;
+    for (uint32_t id = 1U; id < RTE_DIM(view->buffers) && n < capacity; id++) {
+        if (view->buffers[id].data != NULL) {
+            out[n++] = view->buffers[id];
+        }
+    }
+    return n;
+}
+
 static uint32_t detect_buffers(void *arg, const struct rte_mbuf *packet, const struct pkt_meta *m,
                                struct detect_buf *out, uint32_t capacity)
 {
     struct service_worker *w = arg;
-    if (capacity == 0U || m->payload_length > sizeof(w->scratch) ||
-        packet->nb_segs > DP_DECODE_MAX_SEGS) {
-        return 0U;
+    uint32_t n = 0U;
+    if (capacity != 0U && m->payload_length <= sizeof(w->scratch) &&
+        packet->nb_segs <= DP_DECODE_MAX_SEGS) {
+        const uint8_t *data =
+            m->payload_length == 0U
+                ? NULL
+                : rte_pktmbuf_read(packet, m->payload_offset, m->payload_length, w->scratch);
+        n += detect_buf_init(out, RULE_BUFFER_PAYLOAD, data, m->payload_length,
+                             m->flags & PKT_META_F_TRUNCATED ? DETECT_BUF_F_TRUNCATED : 0U);
     }
-    const uint8_t *data = m->payload_length == 0U ? NULL
-                                                  : rte_pktmbuf_read(packet, m->payload_offset,
-                                                                     m->payload_length, w->scratch);
-    return detect_buf_init(out, RULE_BUFFER_PAYLOAD, data, m->payload_length,
-                           m->flags & PKT_META_F_TRUNCATED ? DETECT_BUF_F_TRUNCATED : 0U)
-               ? 1U
-               : 0U;
+    return n + detect_buffers_next(w, 0U, out + n, capacity - n);
 }
 
 static void detect_context(void *arg, const struct rte_mbuf *packet, const struct pkt_meta *meta,
@@ -473,6 +608,12 @@ static uint16_t detect_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packe
         struct rte_mbuf *packet = packets[i];
         const struct pkt_meta *meta = pkt_meta_from_mbuf_const(packet);
         const uint64_t ticket = *entry_ticket(packet);
+        struct dp_stage_ctx tcp_ctx = *ctx;
+        tcp_ctx.user_data = &w->tcp;
+        w->web_views = 0U;
+        w->web_collect = w->detect.worker != NULL;
+        (void)dp_tcp_reasm_stage.process(&tcp_ctx, &packet, 1U, &next[i]);
+        w->web_collect = false;
         const uint32_t slot = w->pending_head % SERVICE_PENDING;
         const bool room = w->pending_head - w->pending_tail < SERVICE_PENDING;
         struct service_pending *p = room && ticket != UINT64_MAX ? &w->pending[slot] : NULL;
@@ -523,8 +664,11 @@ static uint16_t detect_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packe
 
 static void detect_timer(struct dp_stage_ctx *ctx, uint64_t now)
 {
-    (void)now;
-    complete_pending(ctx->user_data, DP_MAX_BURST);
+    struct service_worker *w = ctx->user_data;
+    struct dp_stage_ctx tcp_ctx = *ctx;
+    tcp_ctx.user_data = &w->tcp;
+    dp_tcp_reasm_stage.timer(&tcp_ctx, now);
+    complete_pending(w, DP_MAX_BURST);
 }
 
 static uint16_t mail_port(uint16_t port)
@@ -574,12 +718,147 @@ static bool mail_reasm(struct service_worker *w, struct dp_flow *flow, uint8_t d
     return true;
 }
 
+static void http_feed(struct service_http *web, const uint8_t *data, uint32_t length, uint8_t dir,
+                      uint64_t tsc)
+{
+    if (web->http2) {
+        (void)http2_parse(&web->session.h2, data, length, dir, tsc);
+    } else {
+        (void)http_session_parse(&web->session.h1, data, length, dir, tsc);
+    }
+}
+
+static void http_select(struct service_worker *w, struct service_http *web, struct dp_flow *flow,
+                        bool h2)
+{
+    web->probing = false;
+    web->http2 = h2;
+    if (h2) {
+        http2_init(&web->session.h2, &w->http2, flow->cl0.session_id);
+    } else {
+        http_session_init(&web->session.h1, &w->http, flow, 0U);
+    }
+    if (web->probe_size != 0U) {
+        http_feed(web, web->probe, web->probe_size, PKT_DIR_C2S, web->probe_tsc);
+    }
+}
+
+static bool http2_prefix(const uint8_t *data, uint32_t length)
+{
+    static const char preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    return length != 0U && memcmp(data, preface, RTE_MIN(length, sizeof(preface) - 1U)) == 0;
+}
+
+static bool http_reasm(struct service_worker *w, struct dp_flow *flow, uint8_t dir,
+                       const uint8_t *data, uint32_t length)
+{
+    const uint32_t index = flow_worker_index(w->flow, flow);
+    uint16_t slot = w->web_slot[index];
+    if (slot == 0U) {
+        if (data == NULL) {
+            return false;
+        }
+        struct pkt_flow_key key;
+        const uint32_t app = flow->cl2.app_id;
+        const bool h2 = app == HTTP2_APP_PROTO_ID;
+        const bool h1 = app == HTTP_APP_PROTO_ID || http_probe(data, length);
+        if (!h2 && !h1 && !http2_prefix(data, length)) {
+            return false;
+        }
+        slot = w->web_free;
+        if (slot == 0U) {
+            w->web_full++;
+            return true;
+        }
+        struct service_http *web = &w->web[slot - 1U];
+        w->web_free = web->next;
+        w->web_slot[index] = slot;
+        const bool response = length >= 5U && memcmp(data, "HTTP/", 5U) == 0;
+        web->flip = response && dir == 0U;
+        web->probe_size = 0U;
+        web->probe_tsc = flow->cl0.last_tsc;
+        if (flow_worker_origin_key(w->flow, flow, &key)) {
+            const uint16_t src = rte_be_to_cpu_16(key.src_port);
+            const uint16_t dst = rte_be_to_cpu_16(key.dst_port);
+            if ((src == 80U) != (dst == 80U)) {
+                web->flip = src == 80U;
+            }
+        }
+        web->probing = !h2 && !response && (dir ^ web->flip) == PKT_DIR_C2S;
+        if (!web->probing) {
+            http_select(w, web, flow, h2);
+        }
+    }
+    struct service_http *web = &w->web[slot - 1U];
+    dir ^= web->flip;
+    if (web->probing) {
+        if (data != NULL && dir == PKT_DIR_C2S) {
+            const uint32_t old_size = web->probe_size;
+            const uint32_t copy = RTE_MIN(length, sizeof(web->probe) - web->probe_size);
+            memcpy(web->probe + web->probe_size, data, copy);
+            web->probe_size += (uint16_t)copy;
+            bool headers = false;
+            for (uint32_t i = RTE_MAX(old_size, 3U); i < web->probe_size; i++) {
+                if (memcmp(web->probe + i - 3U, "\r\n\r\n", 4U) == 0) {
+                    headers = true;
+                    break;
+                }
+            }
+            const bool prefix = http2_prefix(web->probe, web->probe_size);
+            const bool h2 =
+                (headers || prefix) && http2_parser_ops.probe(web->probe, web->probe_size);
+            if (!h2 && web->probe_size < sizeof(web->probe) && (!headers || prefix)) {
+                return true;
+            }
+            http_select(w, web, flow, h2);
+            data += copy;
+            length -= copy;
+            if (length == 0U) {
+                return true;
+            }
+        } else {
+            http_select(w, web, flow, false);
+        }
+    }
+    if (data == NULL) {
+        if (web->http2) {
+            http2_gap(&web->session.h2, length);
+        } else {
+            http_session_gap(&web->session.h1, dir, length);
+        }
+    } else {
+        http_feed(web, data, length, dir, flow->cl0.last_tsc);
+    }
+    return true;
+}
+
+static void http_close(struct service_worker *w, struct dp_flow *flow)
+{
+    const uint32_t index = flow_worker_index(w->flow, flow);
+    const uint16_t slot = w->web_slot[index];
+    if (slot != 0U) {
+        struct service_http *web = &w->web[slot - 1U];
+        if (web->probing) {
+            http_select(w, web, flow, false);
+        }
+        if (web->http2) {
+            http2_end(&web->session.h2, HTTP_TXN_INCOMPLETE);
+        } else {
+            http_session_end(&web->session.h1);
+        }
+        web->next = w->web_free;
+        w->web_free = slot;
+        w->web_slot[index] = 0U;
+    }
+}
+
 static void tcp_deliver(void *arg, struct dp_flow *flow, uint8_t dir, const uint8_t *data,
                         uint32_t length, enum tcp_reasm_delivery mode)
 {
     struct service_worker *w = arg;
     const uint64_t tsc = flow->cl0.last_tsc;
-    if (!mail_reasm(w, flow, dir, mode == TCP_REASM_STREAM ? data : NULL, length) &&
+    const uint8_t *stream = mode == TCP_REASM_STREAM ? data : NULL;
+    if (!http_reasm(w, flow, dir, stream, length) && !mail_reasm(w, flow, dir, stream, length) &&
         flow->cl2.app_id == DNS_APP_ID) {
         if (mode == TCP_REASM_STREAM) {
             (void)dns_tcp_stream(w->dns, flow, data, length, dir, tsc);
@@ -593,7 +872,8 @@ static void tcp_gap(void *arg, struct dp_flow *flow, uint8_t dir, uint32_t seq, 
 {
     struct service_worker *w = arg;
     (void)seq;
-    if (!mail_reasm(w, flow, dir, NULL, length) && flow->cl2.app_id == DNS_APP_ID) {
+    if (!http_reasm(w, flow, dir, NULL, length) && !mail_reasm(w, flow, dir, NULL, length) &&
+        flow->cl2.app_id == DNS_APP_ID) {
         dns_tcp_gap(w->dns, flow, flow->cl0.last_tsc);
     }
 }
@@ -601,7 +881,11 @@ static void tcp_gap(void *arg, struct dp_flow *flow, uint8_t dir, uint32_t seq, 
 static void session_close(void *arg, struct dp_flow *flow)
 {
     struct service_worker *w = arg;
+    if (w->web_slot[flow_worker_index(w->flow, flow)] != 0U) {
+        w->errors += !tcp_reasm_flush(w->tcp.worker, flow);
+    }
     w->errors += !tcp_reasm_release(w->tcp.worker, flow);
+    http_close(w, flow);
     dns_flow_close(w->dns, flow, flow->cl0.last_tsc);
     if (flow->cl2.parser_state != NULL) {
         uint8_t dir = 0U;
@@ -673,6 +957,32 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     mail.file = mail_file;
     mail.arg = w;
     w->mail = mail_worker_create(&mail);
+    const struct http_config web_cfg = {
+        .tsc_hz = clock_anchor.hz,
+        .emit = http_emit,
+        .detect = http_detect,
+        .file = http_file,
+        .arg = w,
+    };
+    if (!http_worker_init(&w->http, &web_cfg)) {
+        return false;
+    }
+    w->http2 = (struct http2_config){
+        .tsc_hz = clock_anchor.hz,
+        .inflate_worker = &w->http,
+        .emit = http2_emit,
+        .detect = http_detect,
+        .arg = w,
+    };
+    w->web =
+        rte_malloc_socket(NULL, SERVICE_HTTP_FLOWS * sizeof(*w->web), RTE_CACHE_LINE_SIZE, socket);
+    if (w->web == NULL) {
+        return false;
+    }
+    for (uint16_t slot = 1U; slot <= SERVICE_HTTP_FLOWS; slot++) {
+        w->web[slot - 1U].next = slot == SERVICE_HTTP_FLOWS ? 0U : slot + 1U;
+    }
+    w->web_free = 1U;
     struct basic_config basic;
     if (!basic_config_default(&basic, clock_anchor.hz)) {
         return false;
@@ -693,6 +1003,7 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
             .worker =
                 engine_worker_create_deferred(rule_db, socket, true, SERVICE_FLOWS, collect_match),
             .buffers = detect_buffers,
+            .buffers_next = detect_buffers_next,
             .context = detect_context,
             .alert = detect_alert,
             .arg = w,
@@ -766,7 +1077,6 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
     stages[FLOW] = flow_table_stage;
     stages[FLOW].init = session_init;
     stages[APP] = app_ndpi_stage;
-    stages[TCP] = dp_tcp_reasm_stage;
     stages[DNS] = dp_dns_stage;
     stages[BASIC] = basic_stage_without_dhcp;
     stages[DETECT] = dp_detect_stage;
@@ -850,7 +1160,6 @@ struct dp_stage_ctx *dp_service_contexts(uint16_t index, uint8_t role, struct dp
     w->ctx[DECODE].user_data = &w->decoder;
     w->ctx[FLOW].user_data = w;
     w->ctx[APP].user_data = w->app;
-    w->ctx[TCP].user_data = &w->tcp;
     w->ctx[DNS].user_data = w->dns;
     w->ctx[BASIC].user_data = w->basic;
     w->ctx[DETECT].user_data = w;
@@ -886,6 +1195,8 @@ bool dp_service_stop(struct dp_service_totals *totals)
         complete_pending(w, SERVICE_PENDING);
         totals->ordered_full += w->ordered_full;
         totals->ordered_late += w->ordered_late;
+        totals->web_full += w->web_full;
+        totals->web_buffer_limits += w->web_buffer_limits;
         ok &= w->pending_head == w->pending_tail;
         if (w->flow != NULL) {
             flow_worker_flush(w->flow);
@@ -897,6 +1208,8 @@ bool dp_service_stop(struct dp_service_totals *totals)
         w->dns = NULL;
         mail_worker_destroy(w->mail, rte_rdtsc());
         w->mail = NULL;
+        http_worker_fini(&w->http);
+        rte_free(w->web);
     }
     (void)file_restore_drain(restoration, SERVICE_FILE_QUEUE, wall_ns(rte_rdtsc()));
     file_restore_finish(restoration);

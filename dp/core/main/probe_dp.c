@@ -285,6 +285,8 @@ static uint64_t print_summary(const char *prefix, bool reta_equal)
                g_service.ordered_rejected, g_service.ordered_expired, g_service.ordered_full,
                g_service.ordered_late, g_service.threshold_limits, g_service.dhcp_full,
                g_service.dhcp_expired);
+        printf(",\"http\":{\"pool_full\":%" PRIu64 ",\"buffer_limits\":%" PRIu64 "}",
+               g_service.web_full, g_service.web_buffer_limits);
     }
     printf("}\n");
     (void)fflush(stdout);

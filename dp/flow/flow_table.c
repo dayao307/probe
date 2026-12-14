@@ -466,6 +466,11 @@ bool flow_worker_origin_key(const struct flow_worker *w, const struct dp_flow *f
     return true;
 }
 
+uint32_t flow_worker_index(const struct flow_worker *w, const struct dp_flow *flow)
+{
+    return (uint32_t)(flow - w->flows);
+}
+
 static void build_record(struct flow_worker *w, uint32_t id, const struct pkt_flow_key *key,
                          uint8_t reason, struct flow_session_record *r)
 {
