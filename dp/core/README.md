@@ -76,7 +76,8 @@ detect.rules = /etc/probe/detect.rules
 - 各会话核预分配 1024 会话和 256 个事件槽；输出准备器为所有目的地统一生成 `boot_id/out_seq`，ClickHouse 溢出重放沿用原有批次，不重新发号。退出 JSON 中的 `xdr.ended` 独立汇总流表关闭计数；与 `xdr.final`、`xdr.written`、`xdr.out_seq` 和 ClickHouse 交付计数核对。
 - SMTP/POP3/IMAP 常用端口用于确定服务端方向，包括从服务端问候开始的抓包；邮件与认证话单沿用统一脱敏策略。邮件附件还原由管理核消费，不写入文件仓库；每实例预分配 8 个槽、每槽 4 MiB，事件队列上限 1024。
 - HTTP/1.x 与 HTTP/2 共用每会话核 32 个预分配解析槽；前 8 KiB 用于区分 HTTP/1.x、拆分的 HTTP/2 前导和明文 h2c 升级。关闭前冲刷仍有缺口的 HTTP 重组流。检测使用同一个入口包最多四份事务视图，每个缓冲区最多 8 KiB，同一规则对同一包只计一次。
-- 当前还未装配其余应用协议解析器、HTTP 之外的非载荷检测缓冲区、IOC 与其他协议的文件还原。多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
+- TLS 与 QUIC Initial 共用每会话核 32 个预分配解析槽。TLS 使用重组字节流，QUIC 使用完整 UDP 载荷。检测接入 DNS 查询名、TLS SNI/JA3/证书主题和 QUIC SNI。证书自签名校验需要 OpenSSL 分配，当前生产 Worker 不执行此校验。
+- 当前还未装配其余应用协议解析器、文件检测缓冲区、IOC 与其他协议的文件还原。多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
 
 #### 设计决策
 

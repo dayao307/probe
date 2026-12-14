@@ -103,7 +103,7 @@ probe_dp = executable(
   link_with: [dp_interfaces_lib, flow_lib, app_ndpi_library],
   dependencies: interface_dependencies + [decode_dep, xdr_dep, tcp_reasm_dep, dns_dep, mail_dep,
                                            basic_dep, engine_dep, file_dep, http2_dep, ndpi_dep,
-                                           yyjson_dep],
+                                           tls_dep, yyjson_dep],
   c_args: interface_c_args,
   install: false,
 )

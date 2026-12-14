@@ -27,12 +27,15 @@
 #include "http.h"
 #include "http2.h"
 #include "mail.h"
+#include "quic.h"
 #include "rule_file.h"
 #include "tcp_reasm_stage.h"
+#include "tls_event.h"
 
 #define SERVICE_FLOWS 1024U
 #define SERVICE_MAIL_FLOWS 256U
 #define SERVICE_HTTP_FLOWS 32U
+#define SERVICE_SECURE_FLOWS 32U
 #define SERVICE_HTTP_BUF_BYTES 8192U
 #define SERVICE_FILE_SLOTS 8U
 #define SERVICE_FILE_QUEUE 1024U
@@ -50,7 +53,21 @@
 _Static_assert(DP_CONF_MAX_LCORES *SERVICE_PENDING + SERVICE_TOKEN_BASE <= UINT16_MAX,
                "ordered token must address every worker slot");
 
-enum service_stage { DECODE, FLOW, APP, DNS, BASIC, DETECT, COUNT, STAGE_COUNT };
+enum service_stage { DECODE, FLOW, APP, BASIC, DETECT, COUNT, STAGE_COUNT };
+
+struct service_secure {
+    struct service_worker *worker;
+    struct pkt_meta meta;
+    uint64_t now_ns;
+    uint16_t next;
+    uint8_t inspected;
+    uint32_t txn;
+    bool quic;
+    union {
+        struct tls_session tls;
+        struct quic_session quic;
+    } state;
+};
 
 struct service_http {
     uint16_t next;
@@ -106,6 +123,17 @@ struct service_worker {
     bool web_collect;
     uint32_t web_views;
     struct service_http_view web_view[ENGINE_MAX_VIEWS];
+    struct service_secure *secure;
+    struct quic_worker *quic;
+    uint16_t secure_slot[SERVICE_FLOWS], secure_free;
+    uint64_t secure_full;
+    uint64_t packet_ns;
+    const struct pkt_meta *packet_meta;
+    uint32_t dns_views;
+    struct detect_buf dns_buffers[ENGINE_MAX_VIEWS];
+    uint8_t dns_names[ENGINE_MAX_VIEWS][254];
+    struct detect_buf secure_buffers[3];
+    uint32_t secure_count;
     struct basic_worker *basic;
     struct engine_stage_ctx detect;
     struct service_pending *pending, *collecting;
@@ -370,6 +398,19 @@ static bool dns_emit(void *arg, const struct dns_record *record)
                                       sizeof(w->event), w->scratch, sizeof(w->scratch)));
 }
 
+static void dns_detect(void *arg, const struct dp_flow *flow, const struct detect_buf *query)
+{
+    struct service_worker *w = arg;
+    if (!w->web_collect || flow != w->packet_meta->flow || w->dns_views >= ENGINE_MAX_VIEWS ||
+        query->length > sizeof(w->dns_names[0])) {
+        return;
+    }
+    const uint32_t i = w->dns_views++;
+    memcpy(w->dns_names[i], query->data, query->length);
+    (void)detect_buf_init(&w->dns_buffers[i], RULE_BUFFER_DNS_QUERY, w->dns_names[i], query->length,
+                          query->flags);
+}
+
 static bool mail_emit(void *arg, const struct mail_record *record)
 {
     struct service_worker *w = arg;
@@ -405,6 +446,15 @@ static uint32_t detect_buffers_next(void *arg, uint32_t index, struct detect_buf
                                     uint32_t capacity)
 {
     const struct service_worker *w = arg;
+    if (index < w->dns_views && capacity != 0U) {
+        out[0] = w->dns_buffers[index];
+        return 1U;
+    }
+    if (index == 0U && w->secure_count != 0U) {
+        const uint32_t n = RTE_MIN(capacity, w->secure_count);
+        memcpy(out, w->secure_buffers, n * sizeof(*out));
+        return n;
+    }
     if (index >= w->web_views) {
         return 0U;
     }
@@ -435,22 +485,28 @@ static uint32_t detect_buffers(void *arg, const struct rte_mbuf *packet, const s
     return n + detect_buffers_next(w, 0U, out + n, capacity - n);
 }
 
+static bool captured_ns(const struct rte_mbuf *packet, uint64_t *ns)
+{
+    if ((packet->ol_flags & pcap_timestamp_flag) != 0U) {
+        const uint64_t us =
+            *RTE_MBUF_DYNFIELD(packet, pcap_timestamp_offset, const rte_mbuf_timestamp_t *);
+        if (us <= UINT64_MAX / 1000U) {
+            *ns = us * 1000U;
+            return true;
+        }
+    }
+    return false;
+}
+
 static void detect_context(void *arg, const struct rte_mbuf *packet, const struct pkt_meta *meta,
                            struct engine_context *ctx)
 {
     (void)arg;
-    if ((packet->ol_flags & pcap_timestamp_flag) != 0U) {
-        const uint64_t us =
-            *RTE_MBUF_DYNFIELD(packet, pcap_timestamp_offset, const rte_mbuf_timestamp_t *);
-        *ctx = (struct engine_context){0};
-        if (us <= UINT64_MAX / 1000U) {
-            ctx->time_ns = us * 1000U;
-            ctx->flags = ENGINE_TIME_KNOWN;
-        }
-        return;
-    }
     if (pcap_timestamp_flag != 0U) {
         *ctx = (struct engine_context){0};
+        if (captured_ns(packet, &ctx->time_ns)) {
+            ctx->flags = ENGINE_TIME_KNOWN;
+        }
         return;
     }
     *ctx = (struct engine_context){.time_ns = pkt_tsc_to_ns(meta->timestamp_tsc, clock_anchor.hz),
@@ -597,6 +653,8 @@ static bool is_dhcp(const struct pkt_meta *m)
            (dst == 67U || dst == 68U) && (src == 67U || dst == 67U);
 }
 
+static void quic_packet(struct service_worker *w, struct rte_mbuf *packet);
+
 static uint16_t detect_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                uint8_t *next)
 {
@@ -610,10 +668,21 @@ static uint16_t detect_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packe
         const uint64_t ticket = *entry_ticket(packet);
         struct dp_stage_ctx tcp_ctx = *ctx;
         tcp_ctx.user_data = &w->tcp;
+        struct dp_stage_ctx dns_ctx = *ctx;
+        dns_ctx.user_data = w->dns;
         w->web_views = 0U;
+        w->dns_views = 0U;
+        w->secure_count = 0U;
+        w->packet_meta = meta;
+        if (!captured_ns(packet, &w->packet_ns)) {
+            w->packet_ns = wall_ns(meta->timestamp_tsc);
+        }
         w->web_collect = w->detect.worker != NULL;
+        (void)dp_dns_stage.process(&dns_ctx, &packet, 1U, &next[i]);
         (void)dp_tcp_reasm_stage.process(&tcp_ctx, &packet, 1U, &next[i]);
+        quic_packet(w, packet);
         w->web_collect = false;
+        w->packet_meta = NULL;
         const uint32_t slot = w->pending_head % SERVICE_PENDING;
         const bool room = w->pending_head - w->pending_tail < SERVICE_PENDING;
         struct service_pending *p = room && ticket != UINT64_MAX ? &w->pending[slot] : NULL;
@@ -668,6 +737,7 @@ static void detect_timer(struct dp_stage_ctx *ctx, uint64_t now)
     struct dp_stage_ctx tcp_ctx = *ctx;
     tcp_ctx.user_data = &w->tcp;
     dp_tcp_reasm_stage.timer(&tcp_ctx, now);
+    dns_worker_timer(w->dns, now);
     complete_pending(w, DP_MAX_BURST);
 }
 
@@ -852,19 +922,204 @@ static void http_close(struct service_worker *w, struct dp_flow *flow)
     }
 }
 
+static bool secure_emit(void *arg, const struct tls_record *record)
+{
+    struct service_secure *s = arg;
+    struct service_worker *w = s->worker;
+    if (!transaction_ready(w)) {
+        return false;
+    }
+    size_t size;
+    s->meta.direction = s->state.tls.client_dir;
+    if (!tls_event_encode(record, s->meta.flow->cl0.session_id, &s->meta, 0U, w->event,
+                          sizeof(w->event), &size)) {
+        w->errors++;
+        return false;
+    }
+    return submit(w, size);
+}
+
+static bool quic_emit(void *arg, const struct quic_record *record)
+{
+    const struct service_secure *s = arg;
+    struct service_worker *w = s->worker;
+    if (!transaction_ready(w)) {
+        return false;
+    }
+    size_t size;
+    if (!quic_event_encode(record, s->meta.flow->cl0.session_id, &s->meta, 0U, w->event,
+                           sizeof(w->event), &size)) {
+        w->errors++;
+        return false;
+    }
+    return submit(w, size);
+}
+
+static struct service_secure *secure_open(struct service_worker *w, struct dp_flow *flow,
+                                          uint32_t index, bool quic)
+{
+    struct pkt_flow_key key;
+    if (!flow_worker_origin_key(w->flow, flow, &key)) {
+        return NULL;
+    }
+    const uint16_t slot = w->secure_free;
+    if (slot == 0U) {
+        w->secure_full++;
+        return NULL;
+    }
+    struct service_secure *s = &w->secure[slot - 1U];
+    w->secure_free = s->next;
+    w->secure_slot[index] = slot;
+    s->worker = w;
+    s->quic = quic;
+    s->inspected = 0U;
+    s->txn = 0U;
+    s->now_ns = 0U;
+    s->meta = (struct pkt_meta){.flow = flow, .key = key};
+    if (w->packet_meta != NULL) {
+        s->meta.port_id = w->packet_meta->port_id;
+    }
+    if (quic) {
+        quic_session_init(&s->state.quic, w->quic, NULL, NULL, quic_emit, s);
+    } else {
+        tls_session_init(&s->state.tls, NULL, NULL, secure_emit, s);
+    }
+    return s;
+}
+
+static void secure_detect(struct service_secure *s)
+{
+    static const enum tls_buffer sources[] = {TLS_BUF_SNI, TLS_BUF_JA3, TLS_BUF_SUBJECT};
+    static const uint16_t ids[] = {
+        RULE_BUFFER_TLS_SNI,
+        RULE_BUFFER_JA3_HASH,
+        RULE_BUFFER_TLS_CERT_SUBJECT,
+    };
+    struct service_worker *w = s->worker;
+    if (!w->web_collect || w->packet_meta->flow != s->meta.flow) {
+        return;
+    }
+    if (!s->quic && s->txn != s->state.tls.record.txn_seq) {
+        s->txn = s->state.tls.record.txn_seq;
+        s->inspected = 0U;
+    }
+    w->secure_count = 0U;
+    const uint32_t count = s->quic ? 1U : RTE_DIM(sources);
+    for (uint32_t i = 0U; i < count; i++) {
+        struct detect_buf buf;
+        if ((s->inspected & (1U << i)) != 0U ||
+            !(s->quic ? quic_detect_sni(&s->state.quic.record, &buf)
+                      : tls_detect_buffer(&s->state.tls.record, sources[i], &buf))) {
+            continue;
+        }
+        buf.buffer_id = ids[i];
+        w->secure_buffers[w->secure_count++] = buf;
+        s->inspected |= (uint8_t)(1U << i);
+    }
+}
+
+static bool tls_stream(struct service_worker *w, struct dp_flow *flow, uint8_t dir,
+                       const uint8_t *data, uint32_t length)
+{
+    const uint32_t index = flow_worker_index(w->flow, flow);
+    const uint16_t slot = w->secure_slot[index];
+    struct service_secure *s;
+    if (slot != 0U) {
+        s = &w->secure[slot - 1U];
+    } else {
+        if (data == NULL || length == 0U ||
+            tls_parser_registry[0].probe(data, length) == PROTO_PARSE_REJECT) {
+            return false;
+        }
+        s = secure_open(w, flow, index, false);
+        if (s == NULL) {
+            return true;
+        }
+    }
+    if (w->packet_meta != NULL && w->packet_meta->flow == flow) {
+        s->now_ns = RTE_MAX(s->now_ns, w->packet_ns);
+        s->meta.timestamp_tsc = w->packet_meta->timestamp_tsc;
+    }
+    tls_session_time(&s->state.tls, s->now_ns);
+    if (data == NULL) {
+        tls_parser_registry[0].gap(&s->state.tls);
+    } else {
+        struct proto_parse_ctx ctx = {.flow = flow, .session_state = &s->state.tls};
+        const enum proto_parse_status status =
+            proto_parser_run(tls_parser_registry[0].parser, &ctx, data, length, dir);
+        if (status == PROTO_PARSE_OK || status == PROTO_PARSE_NEED_MORE) {
+            secure_detect(s);
+        }
+    }
+    return true;
+}
+
+static void quic_packet(struct service_worker *w, struct rte_mbuf *packet)
+{
+    const struct pkt_meta *meta = w->packet_meta;
+    if (meta->flow == NULL || meta->key.l4_proto != 17U || meta->payload_length == 0U ||
+        meta->payload_length > sizeof(w->scratch) || packet->nb_segs > DP_DECODE_MAX_SEGS ||
+        (meta->flags & (PKT_META_F_TRUNCATED | PKT_META_F_FRAGMENT)) != 0U) {
+        return;
+    }
+    const uint32_t index = flow_worker_index(w->flow, meta->flow);
+    const uint16_t slot = w->secure_slot[index];
+    if (slot == 0U && meta->direction != PKT_DIR_C2S) {
+        return;
+    }
+    const uint8_t *data =
+        rte_pktmbuf_read(packet, meta->payload_offset, meta->payload_length, w->scratch);
+    if (data == NULL || (slot == 0U && quic_parser_registry[0].probe(data, meta->payload_length) !=
+                                           PROTO_PARSE_OK)) {
+        return;
+    }
+    struct service_secure *s =
+        slot != 0U ? &w->secure[slot - 1U] : secure_open(w, meta->flow, index, true);
+    if (s != NULL) {
+        s->meta.timestamp_tsc = meta->timestamp_tsc;
+        s->now_ns = RTE_MAX(s->now_ns, w->packet_ns);
+        quic_session_time(&s->state.quic, s->now_ns);
+        struct proto_parse_ctx ctx = {.flow = meta->flow, .session_state = &s->state.quic};
+        const enum proto_parse_status status = proto_parser_run(
+            quic_parser_registry[0].parser, &ctx, data, meta->payload_length, meta->direction);
+        if (status == PROTO_PARSE_OK || status == PROTO_PARSE_NEED_MORE) {
+            secure_detect(s);
+        }
+    }
+}
+
+static void secure_close(struct service_worker *w, uint32_t index)
+{
+    const uint16_t slot = w->secure_slot[index];
+    if (slot == 0U) {
+        return;
+    }
+    struct service_secure *s = &w->secure[slot - 1U];
+    if (s->quic) {
+        quic_session_end(&s->state.quic, false);
+    } else {
+        tls_session_end(&s->state.tls, false);
+    }
+    s->next = w->secure_free;
+    w->secure_free = slot;
+    w->secure_slot[index] = 0U;
+}
+
 static void tcp_deliver(void *arg, struct dp_flow *flow, uint8_t dir, const uint8_t *data,
                         uint32_t length, enum tcp_reasm_delivery mode)
 {
     struct service_worker *w = arg;
     const uint64_t tsc = flow->cl0.last_tsc;
     const uint8_t *stream = mode == TCP_REASM_STREAM ? data : NULL;
-    if (!http_reasm(w, flow, dir, stream, length) && !mail_reasm(w, flow, dir, stream, length) &&
-        flow->cl2.app_id == DNS_APP_ID) {
+    if (flow->cl2.app_id == DNS_APP_ID) {
         if (mode == TCP_REASM_STREAM) {
             (void)dns_tcp_stream(w->dns, flow, data, length, dir, tsc);
         } else {
             dns_tcp_gap(w->dns, flow, tsc);
         }
+    } else if (!tls_stream(w, flow, dir, stream, length) &&
+               !http_reasm(w, flow, dir, stream, length)) {
+        (void)mail_reasm(w, flow, dir, stream, length);
     }
 }
 
@@ -872,20 +1127,20 @@ static void tcp_gap(void *arg, struct dp_flow *flow, uint8_t dir, uint32_t seq, 
 {
     struct service_worker *w = arg;
     (void)seq;
-    if (!http_reasm(w, flow, dir, NULL, length) && !mail_reasm(w, flow, dir, NULL, length) &&
-        flow->cl2.app_id == DNS_APP_ID) {
-        dns_tcp_gap(w->dns, flow, flow->cl0.last_tsc);
-    }
+    tcp_deliver(w, flow, dir, NULL, length, TCP_REASM_PACKET);
 }
 
 static void session_close(void *arg, struct dp_flow *flow)
 {
     struct service_worker *w = arg;
-    if (w->web_slot[flow_worker_index(w->flow, flow)] != 0U) {
+    const uint32_t index = flow_worker_index(w->flow, flow);
+    if (w->web_slot[index] != 0U ||
+        (w->secure_slot[index] != 0U && !w->secure[w->secure_slot[index] - 1U].quic)) {
         w->errors += !tcp_reasm_flush(w->tcp.worker, flow);
     }
     w->errors += !tcp_reasm_release(w->tcp.worker, flow);
     http_close(w, flow);
+    secure_close(w, index);
     dns_flow_close(w->dns, flow, flow->cl0.last_tsc);
     if (flow->cl2.parser_state != NULL) {
         uint8_t dir = 0U;
@@ -945,6 +1200,7 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     dns_config_default(&dns, clock_anchor.hz);
     dns.socket_id = socket;
     dns.emit = dns_emit;
+    dns.inspect = dns_detect;
     dns.arg = w;
     w->dns = dns_worker_create(&dns);
     struct mail_config mail;
@@ -983,6 +1239,16 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
         w->web[slot - 1U].next = slot == SERVICE_HTTP_FLOWS ? 0U : slot + 1U;
     }
     w->web_free = 1U;
+    w->secure = rte_malloc_socket(NULL, SERVICE_SECURE_FLOWS * sizeof(*w->secure),
+                                  RTE_CACHE_LINE_SIZE, socket);
+    w->quic = quic_worker_create();
+    if (w->secure == NULL || w->quic == NULL) {
+        return false;
+    }
+    for (uint16_t slot = 1U; slot <= SERVICE_SECURE_FLOWS; slot++) {
+        w->secure[slot - 1U].next = slot == SERVICE_SECURE_FLOWS ? 0U : slot + 1U;
+    }
+    w->secure_free = 1U;
     struct basic_config basic;
     if (!basic_config_default(&basic, clock_anchor.hz)) {
         return false;
@@ -1077,7 +1343,6 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
     stages[FLOW] = flow_table_stage;
     stages[FLOW].init = session_init;
     stages[APP] = app_ndpi_stage;
-    stages[DNS] = dp_dns_stage;
     stages[BASIC] = basic_stage_without_dhcp;
     stages[DETECT] = dp_detect_stage;
     stages[DETECT].process = detect_process;
@@ -1160,7 +1425,6 @@ struct dp_stage_ctx *dp_service_contexts(uint16_t index, uint8_t role, struct dp
     w->ctx[DECODE].user_data = &w->decoder;
     w->ctx[FLOW].user_data = w;
     w->ctx[APP].user_data = w->app;
-    w->ctx[DNS].user_data = w->dns;
     w->ctx[BASIC].user_data = w->basic;
     w->ctx[DETECT].user_data = w;
     w->ctx[COUNT].user_data = count;
@@ -1197,6 +1461,7 @@ bool dp_service_stop(struct dp_service_totals *totals)
         totals->ordered_late += w->ordered_late;
         totals->web_full += w->web_full;
         totals->web_buffer_limits += w->web_buffer_limits;
+        totals->secure_full += w->secure_full;
         ok &= w->pending_head == w->pending_tail;
         if (w->flow != NULL) {
             flow_worker_flush(w->flow);
@@ -1210,6 +1475,8 @@ bool dp_service_stop(struct dp_service_totals *totals)
         w->mail = NULL;
         http_worker_fini(&w->http);
         rte_free(w->web);
+        quic_worker_destroy(w->quic);
+        rte_free(w->secure);
     }
     (void)file_restore_drain(restoration, SERVICE_FILE_QUEUE, wall_ns(rte_rdtsc()));
     file_restore_finish(restoration);

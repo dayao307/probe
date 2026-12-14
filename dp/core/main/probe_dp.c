@@ -287,6 +287,7 @@ static uint64_t print_summary(const char *prefix, bool reta_equal)
                g_service.dhcp_expired);
         printf(",\"http\":{\"pool_full\":%" PRIu64 ",\"buffer_limits\":%" PRIu64 "}",
                g_service.web_full, g_service.web_buffer_limits);
+        printf(",\"tls\":{\"pool_full\":%" PRIu64 "}", g_service.secure_full);
     }
     printf("}\n");
     (void)fflush(stdout);

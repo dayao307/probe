@@ -37,6 +37,18 @@ HTTP_GAPS = tuple(ROOT / "tests/pcap/protocols" / name for name in
                   ("http-1x/t31-gap.pcap", "http-2/gap.pcap"))
 HTTP_MASKED = {"http_cookie", "http_auth_user"}
 HTTP_OPTIONAL = {"http_req_headers", "http_resp_headers", "http_req_body"}
+SECURE_EXPECTED = {
+    name: json.loads((ROOT / f"tests/pcap/expected/protocols/{stem}-t33.json").read_text())
+    for name, stem in (("tls-ssl", "tls"), ("quic", "quic"))
+}
+BUFFER_SMOKE = {
+    "dns/sample-01.pcap": ('udp', 'dns.query; content:"sample1.test"', 42902),
+    "tls-ssl/t33-alert.pcap": ('tcp', 'tls.sni; content:"probe.fixture"', 42903),
+    "tls-ssl/t33-certificate.pcap": ('tcp', 'tls.cert_subject; content:"CN=probe.fixture"', 42904),
+    "tls-ssl/t33-retry.pcap": ('tcp', 'ja3.hash; content:"2e69d70ae69ab605ef8e8b948b0dbd5f"',
+                              42905),
+    "quic/t33-reordered-initial.pcap": ('udp', 'tls.sni; content:"quic.fixture"', 42906),
+}
 TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
           "rtt_client_us", "rtt_server_us", "first_resp_ms"}
 RUN_IDS = {"boot_id", "out_seq", "record_id", "session_id"}
@@ -159,6 +171,17 @@ def check_http(capture, rows):
         assert HTTP_OPTIONAL.isdisjoint(got), got.keys()
 
 
+def check_secure(capture, rows):
+    expected = SECURE_EXPECTED[capture.parent.name][capture.name]
+    observed = sorted((r for r in rows if r["record_type"] in {"tls", "quic"}),
+                      key=lambda r: r["out_seq"])
+    assert len(observed) == len(expected), (observed, expected)
+    for got, want in zip(observed, expected):
+        diff = {k: (got.get(k), v) for k, v in want.items()
+                if k != "tls_cert_self_signed" and got.get(k) != v}
+        assert not diff, diff
+
+
 def replay(binary, captures, root, port):
     all_rows, failures = [], 0
     for index, capture in enumerate(captures):
@@ -168,12 +191,18 @@ def replay(binary, captures, root, port):
             dest = work / "xdr"
             dest.mkdir(parents=True)
             rules = RULES
+            buffer_rule = BUFFER_SMOKE.get(f"{capture.parent.name}/{capture.name}")
             if capture in HTTP_SMOKE:
                 rules = work / "http.rules"
                 term = ('http.method; content:"POST"' if capture.stem == "multiplex"
                         else 'http.host; content:"example.test"')
                 rules.write_text(
                     f'alert tcp any any -> any any (msg:"HTTP buffer"; {term}; sid:42901; rev:1;)\n')
+            elif buffer_rule:
+                proto, term, sid = buffer_rule
+                rules = work / "parsed.rules"
+                rules.write_text(
+                    f'alert {proto} any any -> any any (msg:"Parsed buffer"; {term}; sid:{sid}; rev:1;)\n')
             extra = [f"output.xdr_dir = {dest}", f"detect.rules = {rules}"]
             if port:
                 extra += ["output.clickhouse_host = 127.0.0.1", f"output.clickhouse_port = {port}",
@@ -211,6 +240,9 @@ def replay(binary, captures, root, port):
                             got, want)
                 elif capture.parent.name in MAIL_PROTOCOLS:
                     check_mail(capture, rows)
+                elif capture.parent.name in SECURE_EXPECTED:
+                    check_secure(capture, rows)
+                    assert summary["tls"]["pool_full"] == 0, summary["tls"]
                 elif capture.parent.name in {"http-1x", "http-2"}:
                     check_http(capture, rows)
                     assert summary["http"]["pool_full"] == 0, summary["http"]
@@ -219,6 +251,12 @@ def replay(binary, captures, root, port):
                         assert [r["rule_id"] for r in alerts] == [42901], alerts
                         sessions = {r["session_id"] for r in rows if r["record_type"] == "http"}
                         assert {r["session_id"] for r in alerts} == sessions, alerts
+                if buffer_rule:
+                    alerts = [r for r in rows if r["record_type"] == "alert"]
+                    assert [r["rule_id"] for r in alerts] == [buffer_rule[2]], alerts
+                    sessions = {r["session_id"] for r in rows
+                                if r["record_type"] in {"dns", "tls", "quic"}}
+                    assert {r["session_id"] for r in alerts} == sessions, alerts
             except (AssertionError, RuntimeError) as error:
                 failures += 1
                 print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
@@ -264,7 +302,7 @@ def main():
             rows, failures = replay(args.binary.resolve(), captures, Path(directory), port)
             if not args.manifest:
                 assert Counter(row["record_type"] for row in rows) == {
-                    "session": 4, "dns": 2, "alert": 2, "http": 2}
+                    "session": 4, "dns": 2, "alert": 4, "http": 2}
                 control_rows, control_failures = replay(args.binary.resolve(), TIME_CONTROLS,
                                                          Path(directory) / "controls", port)
                 rows.extend(control_rows)
@@ -281,6 +319,12 @@ def main():
                                                    Path(directory) / "http", port)
                 rows.extend(http_rows)
                 failures += http_failures
+                secure_samples = tuple(ROOT / "tests/pcap/protocols" / name
+                                       for name in BUFFER_SMOKE if not name.startswith("dns/"))
+                secure_rows, secure_failures = replay(args.binary.resolve(), secure_samples,
+                                                       Path(directory) / "secure", port)
+                rows.extend(secure_rows)
+                failures += secure_failures
         if port:
             count = read_clickhouse(container, rows)
             print(f"ClickHouse: {count} rows match every generated DDL column")
