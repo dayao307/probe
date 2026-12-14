@@ -33,6 +33,7 @@ struct dp_count_state {
 
 struct dp_rtc_worker {
     struct dp_stage_ctx ctx;
+    struct dp_stage_ctx *stage_ctx;
     const struct dp_stage *stages;
     uint16_t stage_count;
     uint16_t burst;
@@ -41,6 +42,8 @@ struct dp_rtc_worker {
     uint16_t port_ids[DP_CONF_MAX_PORTS];
     /* 离线模式：所有口连续空闲超过该 TSC 周期数即视为 PCAP 读完；0 表示在线常驻。 */
     uint64_t idle_exit_tsc;
+    uint64_t timer_period_tsc;
+    uint64_t last_timer_tsc;
     const _Atomic bool *stop;
     uint64_t bursts;
     uint64_t stage_errors;
@@ -65,6 +68,11 @@ int dp_rtc_worker_init(struct dp_rtc_worker *worker, const struct dp_stage *stag
                        uint16_t stage_count, uint16_t burst, const uint16_t *port_ids,
                        uint16_t port_count, uint16_t queue_id, uint16_t lcore_id, uint16_t numa_id,
                        const _Atomic bool *stop, uint64_t idle_exit_tsc);
+int dp_rtc_worker_init_stages(struct dp_rtc_worker *worker, const struct dp_stage *stages,
+                              struct dp_stage_ctx *stage_ctx, uint16_t stage_count, uint16_t burst,
+                              const uint16_t *port_ids, uint16_t port_count, uint16_t queue_id,
+                              uint16_t lcore_id, uint16_t numa_id, const _Atomic bool *stop,
+                              uint64_t idle_exit_tsc);
 /*
  * 处理一批已收到的报文：填写 pkt_meta、运行阶段数组并释放 mbuf。
  * 热路径内联进调用方（轮询循环），与内联调度快速路径共用栈帧；鲲鹏上跨编译单元调用的
@@ -99,7 +107,8 @@ static inline void dp_rtc_process_burst(struct dp_rtc_worker *worker, struct rte
         meta->port_id = port_id;
         meta->queue_id = queue_id;
     }
-    status = dp_stage_run_rtc_trusted(&worker->ctx, stages, stage_count, packets, count, &result);
+    status = dp_stage_run_rtc_trusted(&worker->ctx, worker->stage_ctx, stages, stage_count, packets,
+                                      count, &result);
     worker->bursts++;
     dp_stats_add(&worker->stats, DP_STAT_PACKETS, count);
     if (status != DP_STAGE_OK) {

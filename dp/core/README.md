@@ -36,6 +36,8 @@
 - 停止标志与 `finished` 标志用 C11 acquire/release，不依赖 x86 强内存序。
 - 离线（PCAP）模式：所有口连续空闲超过 `run.offline_idle_ms` 即视为读完退出；在线模式常驻直到信号。
 - 阶段返回错误时整批计入 `DP_STAT_DROPS` 与 `stage_errors`，Worker 不中断。
+- `dp_rtc_worker_init_stages` 接收调用方持有的每阶段上下文；初始化、处理和定时器均使用同一阶段上下文。
+  轮询在有包和空闲时均按约 1 ms 调度定时器。未设置定时器的核不额外读取 TSC。
 
 ### 计数阶段与摘要
 
@@ -51,7 +53,8 @@
 - **在途计数**：带 `pkt_meta.flow` 的报文入下一级前 `dp_flow_inflight_acquire`，下一级处理完（转发或释放）后 `dp_flow_inflight_release`；下一跳先加计数、本跳后释放，报文在 pipeline 中始终持有至少一次计数。acquire 失败（会话已关闭）的报文丢弃并计 `flow_closed`。
 - **QSBR 延迟回收**：全部 pipeline 核注册到同一 `rte_rcu_qsbr`，每轮轮询后报告静默点，退出前 offline。级 1（会话归属核）各带一个 1024 项 `dp_reclaim_queue`：`dp_flow_retire` 先确保队列有空位，再 CAS inflight 0 → CLOSED，成功后取 QSBR 令牌入队；轮询间隙非阻塞执行已过宽限期的回调（每轮至多 8 个）。不经 `pkt_meta.flow`、只通过共享会话表读会话的检测核由宽限期保护。
 - **阶段**：每级独立阶段数组（可为空，会话级暂空待 T22）；跨核只支持 CONTINUE/DROP，`DP_NEXT_STAGE` 跳转计 `stage_errors` 并丢包。
-- **退出**：RX 级按停止标志或离线空闲退出；下游级在上游全部 `finished`（release/acquire）后再轮询一遍确认 ring 为空才退出，保证离线回放不丢尾包。`dp_pipeline_free` 清空残留 ring（释放 mbuf 与在途计数）并执行剩余回收。
+- **上下文与时钟**：`dp_pipeline_params.stage_ctx` 按级和核顺序配置每核的阶段上下文；为兼容既有调用方，未配置的核使用默认上下文。生产轮询按约 1 ms 调度定时器，测试注入用的 `dp_pipe_core_poll_once` 不引入实时时钟。
+- **退出**：RX 级按停止标志或离线空闲退出；下游级在上游全部 `finished`（release/acquire）后再轮询一遍确认 ring 为空才退出，保证离线回放不丢尾包。核退出后可先调用 `dp_pipeline_drain` 清空残留 ring、释放在途计数并执行剩余回收，保留队列与 QSBR 供调用方冲刷阶段，之后再调用 `dp_pipeline_free` 销毁调度资源。生产业务阶段的冲刷接线待完成。
 - **mbuf 核算**：启动时要求 `port.mbufs ≥ ring 总槽位 + RX 描述符 + 各核缓存与批量`，否则拒绝启动，避免 ring 填满后 mbuf 池耗尽导致静默丢包。按最大帧多段 mbuf（9600 B MTU 约 5 段）计算的预算不足时只打印 warning 不拒绝（否则默认 pipeline3 配置无法启动）；持续 Jumbo 流量填满 ring 时的 mbuf 耗尽体现在端口 `rx_nombuf`。
 - **汇总 JSON**：pipeline 模式额外输出 `pipeline` 对象：`tiers`、`rings`、`ring_size`、`high_watermark`、`policy`、`rx_packets`、`enqueued`、`ring_full`、`high_events`、`max_used`、`wait_spins`、`flow_closed`、`reclaim_deferred`、`reclaim_done`、`dispatch`（末级每核包数）。
 

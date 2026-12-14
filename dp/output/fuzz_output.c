@@ -14,12 +14,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     struct dp_output_json json;
     uint8_t row[OUTPUT_ROWBINARY_MAX];
     unsigned table;
-    const struct dp_output_json prepared = {
-        .type = size == 0U ? DP_EVENT_SESSION : DP_EVENT_SESSION + data[0] % 4U,
-        .data = (const char *)data,
-        .length = size,
-    };
-    (void)output_rowbinary_prepared(&prepared, row, &table);
+    const uint16_t type = size == 0U ? DP_EVENT_SESSION : DP_EVENT_SESSION + data[0] % 4U;
+    (void)output_rowbinary_prepared((const char *)data, size, type, row, &table);
     if (dp_output_serialize(data, size, &json)) {
         (void)output_rowbinary(data, size, row, &table);
         dp_output_json_clear(&json);

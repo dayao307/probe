@@ -42,25 +42,7 @@ struct replay_state {
     struct flow_worker *worker;
 };
 
-static uint16_t decode_rtc(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
-                           uint8_t *next)
-{
-    struct replay_state *state = ctx->user_data;
-    struct dp_stage_ctx local = *ctx;
-    local.user_data = &state->decoder;
-    return dp_decode_stage.process(&local, packets, count, next);
-}
-
-static uint16_t flow_rtc(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
-                         uint8_t *next)
-{
-    struct replay_state *state = ctx->user_data;
-    struct dp_stage_ctx local = *ctx;
-    local.user_data = state->worker;
-    return flow_table_stage.process(&local, packets, count, next);
-}
-
-static bool run_packet(struct replay_state *state, struct dp_pipeline *pipeline,
+static bool run_packet(struct dp_rtc_worker *rtc, struct dp_pipeline *pipeline,
                        struct rte_mbuf *packet, uint64_t ts)
 {
     if (pipeline != NULL) {
@@ -69,16 +51,8 @@ static bool run_packet(struct replay_state *state, struct dp_pipeline *pipeline,
         uint32_t done = dp_pipe_core_poll_once(dp_pipeline_core(pipeline, 2U, 0U));
         return flow == 1U && done == 1U;
     }
-    const struct dp_stage stages[] = {{.name = "decode", .process = decode_rtc},
-                                      {.name = "flow", .process = flow_rtc}};
-    struct dp_stage_ctx ctx = {.user_data = state};
-    struct dp_stage_run_result result;
-    pkt_meta_from_mbuf(packet)->timestamp_tsc = ts;
-    bool ok =
-        dp_stage_run_rtc(&ctx, stages, RTE_DIM(stages), &packet, 1U, &result) == DP_STAGE_OK &&
-        result.completed == 1U;
-    rte_pktmbuf_free(packet);
-    return ok;
+    dp_rtc_process_burst(rtc, &packet, 1U, 0U, ts);
+    return rtc->stage_errors == 0U && dp_stats_read(&rtc->stats, DP_STAT_DROPS) == 0U;
 }
 
 static bool replay(struct replay_state *state, const char *filename, bool pipeline3)
@@ -92,12 +66,19 @@ static bool replay(struct replay_state *state, const char *filename, bool pipeli
     struct rte_mempool *pool = rte_pktmbuf_pool_create("xdr_replay", 63U, 0U, PKT_META_PRIV_SIZE,
                                                        RTE_MBUF_DEFAULT_BUF_SIZE, SOCKET_ID_ANY);
     static struct dp_pipeline pipeline;
+    struct dp_rtc_worker rtc;
     _Atomic bool stop = false;
+    struct dp_stage stages[] = {dp_decode_stage, flow_table_stage};
+    stages[0].timer = NULL;
+    stages[1].timer = NULL;
+    struct dp_stage_ctx ctx[] = {{.user_data = &state->decoder}, {.user_data = state->worker}};
+    struct dp_stage_ctx *pipeline_ctx[] = {&ctx[0], &ctx[1], NULL};
     const struct dp_pipeline_params params = {
         .mode = DP_SCHED_PIPELINE3,
         .tier_cores = {1U, 1U, 1U},
-        .stages = {&dp_decode_stage, &flow_table_stage, NULL},
+        .stages = {&stages[0], &stages[1], NULL},
         .stage_count = {1U, 1U, 0U},
+        .stage_ctx = pipeline_ctx,
         .burst = DP_MAX_BURST,
         .ring_size = 64U,
         .high_watermark_pct = 80U,
@@ -107,12 +88,10 @@ static bool replay(struct replay_state *state, const char *filename, bool pipeli
     };
     bool ready = pool != NULL && pcap_datalink(pcap) == DLT_EN10MB &&
                  dp_decode_worker_init(&state->decoder, NULL, 0U, 0U, 0U, false);
-    ready =
-        ready && (!pipeline3 || dp_pipeline_init(&pipeline, &params, error, sizeof(error)) == 0);
-    if (ready && pipeline3) {
-        dp_pipeline_core(&pipeline, 0U, 0U)->ctx.user_data = &state->decoder;
-        dp_pipeline_core(&pipeline, 1U, 0U)->ctx.user_data = state->worker;
-    }
+    ready = ready &&
+            (pipeline3 ? dp_pipeline_init(&pipeline, &params, error, sizeof(error)) == 0
+                       : dp_rtc_worker_init_stages(&rtc, stages, ctx, RTE_DIM(stages), DP_MAX_BURST,
+                                                   NULL, 0U, 0U, 0U, 0U, &stop, 0U) == 0);
     bool ok = false;
     for (unsigned i = 0U; ready && i < 64U; i++) {
         struct pcap_pkthdr *header;
@@ -137,7 +116,7 @@ static bool replay(struct replay_state *state, const char *filename, bool pipeli
         }
         memcpy(payload, bytes, header->caplen);
         pkt_meta_init(pkt_meta_from_mbuf(packet));
-        if (!run_packet(state, pipeline3 ? &pipeline : NULL, packet, (uint64_t)header->ts.tv_sec)) {
+        if (!run_packet(&rtc, pipeline3 ? &pipeline : NULL, packet, (uint64_t)header->ts.tv_sec)) {
             break;
         }
     }

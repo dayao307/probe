@@ -222,7 +222,8 @@ bool output_clickhouse_add_prepared(struct output_clickhouse *sink,
                                     const struct dp_output_json *json)
 {
     unsigned table = 0U;
-    size_t size = output_rowbinary_prepared(json, sink->row, &table);
+    size_t size =
+        output_rowbinary_prepared(json->data, json->length, json->type, sink->row, &table);
     return append_row(sink, json->type, table, size);
 }
 

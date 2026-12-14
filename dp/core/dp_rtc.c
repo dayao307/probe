@@ -85,10 +85,11 @@ uint16_t dp_count_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
     return count;
 }
 
-int dp_rtc_worker_init(struct dp_rtc_worker *worker, const struct dp_stage *stages,
-                       uint16_t stage_count, uint16_t burst, const uint16_t *port_ids,
-                       uint16_t port_count, uint16_t queue_id, uint16_t lcore_id, uint16_t numa_id,
-                       const _Atomic bool *stop, uint64_t idle_exit_tsc)
+int dp_rtc_worker_init_stages(struct dp_rtc_worker *worker, const struct dp_stage *stages,
+                              struct dp_stage_ctx *stage_ctx, uint16_t stage_count, uint16_t burst,
+                              const uint16_t *port_ids, uint16_t port_count, uint16_t queue_id,
+                              uint16_t lcore_id, uint16_t numa_id, const _Atomic bool *stop,
+                              uint64_t idle_exit_tsc)
 {
     uint16_t i;
 
@@ -106,6 +107,7 @@ int dp_rtc_worker_init(struct dp_rtc_worker *worker, const struct dp_stage *stag
     worker->ctx.lcore_id = lcore_id;
     worker->ctx.numa_id = numa_id;
     worker->ctx.user_data = &worker->count;
+    worker->stage_ctx = stage_ctx;
     worker->stages = stages;
     worker->stage_count = stage_count;
     worker->burst = burst;
@@ -119,11 +121,26 @@ int dp_rtc_worker_init(struct dp_rtc_worker *worker, const struct dp_stage *stag
     atomic_init(&worker->finished, false);
     dp_stats_init(&worker->stats);
     for (i = 0U; i < stage_count; i++) {
-        if (stages[i].init != NULL && stages[i].init(&worker->ctx) != 0) {
+        struct dp_stage_ctx *ctx = stage_ctx == NULL ? &worker->ctx : &stage_ctx[i];
+        ctx->lcore_id = lcore_id;
+        ctx->numa_id = numa_id;
+        if (stages[i].timer != NULL) {
+            worker->timer_period_tsc = rte_get_tsc_hz() / 1000U;
+        }
+        if (stages[i].init != NULL && stages[i].init(ctx) != 0) {
             return -1;
         }
     }
     return 0;
+}
+
+int dp_rtc_worker_init(struct dp_rtc_worker *worker, const struct dp_stage *stages,
+                       uint16_t stage_count, uint16_t burst, const uint16_t *port_ids,
+                       uint16_t port_count, uint16_t queue_id, uint16_t lcore_id, uint16_t numa_id,
+                       const _Atomic bool *stop, uint64_t idle_exit_tsc)
+{
+    return dp_rtc_worker_init_stages(worker, stages, NULL, stage_count, burst, port_ids, port_count,
+                                     queue_id, lcore_id, numa_id, stop, idle_exit_tsc);
 }
 
 uint32_t dp_rtc_poll_once(struct dp_rtc_worker *worker)
@@ -140,6 +157,14 @@ uint32_t dp_rtc_poll_once(struct dp_rtc_worker *worker)
             /* 软件时间戳：每 burst 读取一次 CPU 计数器（DP-IN-05）。 */
             dp_rtc_process_burst(worker, packets, count, port_id, rte_rdtsc());
             received += count;
+        }
+    }
+    if (worker->timer_period_tsc != 0U) {
+        const uint64_t now = rte_rdtsc();
+        if (now - worker->last_timer_tsc >= worker->timer_period_tsc) {
+            dp_stage_tick(&worker->ctx, worker->stage_ctx, worker->stages, worker->stage_count,
+                          now);
+            worker->last_timer_tsc = now;
         }
     }
     return received;

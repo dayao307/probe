@@ -640,12 +640,13 @@ static uint8_t *prepared_field(uint8_t *out, const uint8_t *end,
     }
 }
 
-size_t output_rowbinary_prepared(const struct dp_output_json *json, uint8_t *row, unsigned *table)
+size_t output_rowbinary_prepared(const char *data, size_t length, uint16_t type, uint8_t *row,
+                                 unsigned *table)
 {
-    if (json->data == NULL || json->length == 0U || json->length > PREPARED_JSON_MAX) {
+    if (data == NULL || length == 0U || length > PREPARED_JSON_MAX) {
         return 0U;
     }
-    yyjson_doc *doc = yyjson_read(json->data, json->length, 0U);
+    yyjson_doc *doc = yyjson_read(data, length, 0U);
     yyjson_val *root = yyjson_doc_get_root(doc);
     yyjson_val *kind = yyjson_obj_get(root, "record_type");
     const char *name = yyjson_get_str(kind);
@@ -653,7 +654,7 @@ size_t output_rowbinary_prepared(const struct dp_output_json *json, uint8_t *row
     if (name != NULL && yyjson_get_len(kind) <= UINT16_MAX) {
         const struct dp_event_tlv tlv = {RECORD_TYPE, (uint16_t)yyjson_get_len(kind),
                                          (const uint8_t *)name};
-        const struct record_desc *record = select_record(json->type, &tlv, 1U);
+        const struct record_desc *record = select_record(type, &tlv, 1U);
         if (record != NULL && same_string(&tlv, record->name)) {
             uint8_t *out = row;
             for (size_t i = 0U; i < record->count && out != NULL; i++) {

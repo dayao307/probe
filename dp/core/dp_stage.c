@@ -24,10 +24,10 @@ static void stage_set_result(struct dp_stage_run_result *result, uint32_t dispat
  * 独立成非内联函数，线性快速路径的栈帧与寄存器保存不受其影响。
  */
 static __attribute__((noinline)) enum dp_stage_status
-stage_run_generic(struct dp_stage_ctx *ctx, const struct dp_stage *stages, uint16_t stage_count,
-                  struct rte_mbuf **packets, uint16_t packet_count, uint8_t *current_stage,
-                  bool *finished, uint16_t dropped, uint32_t dispatches,
-                  struct dp_stage_run_result *result)
+stage_run_generic(struct dp_stage_ctx *ctx, struct dp_stage_ctx *stage_ctx,
+                  const struct dp_stage *stages, uint16_t stage_count, struct rte_mbuf **packets,
+                  uint16_t packet_count, uint8_t *current_stage, bool *finished, uint16_t dropped,
+                  uint32_t dispatches, struct dp_stage_run_result *result)
 {
     uint16_t i;
 
@@ -68,7 +68,8 @@ stage_run_generic(struct dp_stage_ctx *ctx, const struct dp_stage *stages, uint1
         for (i = 0U; i < batch_count; i++) {
             next[i] = DP_NEXT_CONTINUE;
         }
-        processed = stages[stage_id].process(ctx, batch, batch_count, next);
+        processed = stages[stage_id].process(stage_ctx == NULL ? ctx : &stage_ctx[stage_id], batch,
+                                             batch_count, next);
         if (processed != batch_count) {
             return DP_STAGE_ERR_PROCESS;
         }
@@ -109,10 +110,11 @@ stage_run_generic(struct dp_stage_ctx *ctx, const struct dp_stage *stages, uint1
  * active_index 为 NULL 表示本批与调用方数组下标一致。
  */
 static __attribute__((noinline)) enum dp_stage_status
-stage_resume_generic(struct dp_stage_ctx *ctx, const struct dp_stage *stages, uint16_t stage_count,
-                     struct rte_mbuf **packets, uint16_t packet_count, uint8_t stage_id,
-                     const uint8_t *next, uint16_t active_count, const uint16_t *active_index,
-                     uint16_t dropped, uint32_t dispatches, struct dp_stage_run_result *result)
+stage_resume_generic(struct dp_stage_ctx *ctx, struct dp_stage_ctx *stage_ctx,
+                     const struct dp_stage *stages, uint16_t stage_count, struct rte_mbuf **packets,
+                     uint16_t packet_count, uint8_t stage_id, const uint8_t *next,
+                     uint16_t active_count, const uint16_t *active_index, uint16_t dropped,
+                     uint32_t dispatches, struct dp_stage_run_result *result)
 {
     uint8_t current_stage[DP_MAX_BURST];
     bool finished[DP_MAX_BURST];
@@ -136,8 +138,8 @@ stage_resume_generic(struct dp_stage_ctx *ctx, const struct dp_stage *stages, ui
             current_stage[packet_index] = DP_NEXT_STAGE_ID(decision);
         }
     }
-    return stage_run_generic(ctx, stages, stage_count, packets, packet_count, current_stage,
-                             finished, dropped, dispatches, result);
+    return stage_run_generic(ctx, stage_ctx, stages, stage_count, packets, packet_count,
+                             current_stage, finished, dropped, dispatches, result);
 }
 
 /*
@@ -146,12 +148,10 @@ stage_resume_generic(struct dp_stage_ctx *ctx, const struct dp_stage *stages, ui
  * DP_NEXT_STAGE 跳转时转入通用循环。阶段调用顺序与批次组成与通用循环完全一致。
  * stage_id 每轮严格递增且不超过 DP_STAGE_MAX_COUNT，循环有界，不会触及分发上限。
  */
-enum dp_stage_status dp_stage_rtc_decide_slow(struct dp_stage_ctx *ctx,
-                                              const struct dp_stage *stages, uint16_t stage_count,
-                                              struct rte_mbuf **packets, uint16_t packet_count,
-                                              uint8_t stage_id, const uint8_t *decided,
-                                              uint32_t dispatches,
-                                              struct dp_stage_run_result *result)
+enum dp_stage_status dp_stage_rtc_decide_slow(
+    struct dp_stage_ctx *ctx, struct dp_stage_ctx *stage_ctx, const struct dp_stage *stages,
+    uint16_t stage_count, struct rte_mbuf **packets, uint16_t packet_count, uint8_t stage_id,
+    const uint8_t *decided, uint32_t dispatches, struct dp_stage_run_result *result)
 {
     struct rte_mbuf *active[DP_MAX_BURST];
     uint16_t active_index[DP_MAX_BURST];
@@ -182,9 +182,9 @@ enum dp_stage_status dp_stage_rtc_decide_slow(struct dp_stage_ctx *ctx,
             }
         }
         if (jumped) {
-            return stage_resume_generic(ctx, stages, stage_count, packets, packet_count, stage_id,
-                                        next, active_count, identity ? NULL : active_index, dropped,
-                                        dispatches, result);
+            return stage_resume_generic(
+                ctx, stage_ctx, stages, stage_count, packets, packet_count, stage_id, next,
+                active_count, identity ? NULL : active_index, dropped, dispatches, result);
         }
         if (kept != active_count) {
             kept = 0U;
@@ -202,7 +202,8 @@ enum dp_stage_status dp_stage_rtc_decide_slow(struct dp_stage_ctx *ctx,
         /* 调用后续阶段，直到某阶段给出非 CONTINUE 判定或全部阶段结束。 */
         for (stage_id++; stage_id < stage_count && active_count > 0U; stage_id++) {
             memset(next, DP_NEXT_CONTINUE, sizeof(next));
-            if (stages[stage_id].process(ctx, batch, active_count, next) != active_count) {
+            if (stages[stage_id].process(stage_ctx == NULL ? ctx : &stage_ctx[stage_id], batch,
+                                         active_count, next) != active_count) {
                 return DP_STAGE_ERR_PROCESS;
             }
             dispatches++;
@@ -245,5 +246,5 @@ enum dp_stage_status dp_stage_run_rtc(struct dp_stage_ctx *ctx, const struct dp_
     if (missing) {
         return DP_STAGE_ERR_ARGUMENT;
     }
-    return dp_stage_run_rtc_trusted(ctx, stages, stage_count, packets, packet_count, result);
+    return dp_stage_run_rtc_trusted(ctx, NULL, stages, stage_count, packets, packet_count, result);
 }

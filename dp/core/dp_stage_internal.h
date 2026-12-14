@@ -28,12 +28,10 @@ static inline bool dp_stage_next_all_continue(const uint8_t *next, uint16_t coun
 }
 
 /* 慢路径：stage_id 阶段已调用且 decided[]（DP_MAX_BURST 字节）含非 CONTINUE 判定。 */
-enum dp_stage_status dp_stage_rtc_decide_slow(struct dp_stage_ctx *ctx,
-                                              const struct dp_stage *stages, uint16_t stage_count,
-                                              struct rte_mbuf **packets, uint16_t packet_count,
-                                              uint8_t stage_id, const uint8_t *decided,
-                                              uint32_t dispatches,
-                                              struct dp_stage_run_result *result);
+enum dp_stage_status dp_stage_rtc_decide_slow(
+    struct dp_stage_ctx *ctx, struct dp_stage_ctx *stage_ctx, const struct dp_stage *stages,
+    uint16_t stage_count, struct rte_mbuf **packets, uint16_t packet_count, uint8_t stage_id,
+    const uint8_t *decided, uint32_t dispatches, struct dp_stage_run_result *result);
 
 /*
  * dp/core 内部入口：与 dp_stage_run_rtc 语义相同，但不做参数校验，且内联进调用方。
@@ -44,8 +42,9 @@ enum dp_stage_status dp_stage_rtc_decide_slow(struct dp_stage_ctx *ctx,
  * 避免鲲鹏上额外的寄存器保存与存储压力。出现其他判定时转入非内联慢路径。
  */
 static inline enum dp_stage_status
-dp_stage_run_rtc_trusted(struct dp_stage_ctx *ctx, const struct dp_stage *stages,
-                         uint16_t stage_count, struct rte_mbuf **packets, uint16_t packet_count,
+dp_stage_run_rtc_trusted(struct dp_stage_ctx *ctx, struct dp_stage_ctx *stage_ctx,
+                         const struct dp_stage *stages, uint16_t stage_count,
+                         struct rte_mbuf **packets, uint16_t packet_count,
                          struct dp_stage_run_result *result)
 {
     uint8_t next[DP_MAX_BURST] __attribute__((aligned(8)));
@@ -59,18 +58,30 @@ dp_stage_run_rtc_trusted(struct dp_stage_ctx *ctx, const struct dp_stage *stages
     }
     for (stage_id = 0U; stage_id < stage_count; stage_id++) {
         memset(next, DP_NEXT_CONTINUE, sizeof(next));
-        if (stages[stage_id].process(ctx, packets, packet_count, next) != packet_count) {
+        if (stages[stage_id].process(stage_ctx == NULL ? ctx : &stage_ctx[stage_id], packets,
+                                     packet_count, next) != packet_count) {
             return DP_STAGE_ERR_PROCESS;
         }
         if (!dp_stage_next_all_continue(next, packet_count)) {
-            return dp_stage_rtc_decide_slow(ctx, stages, stage_count, packets, packet_count,
-                                            stage_id, next, (uint32_t)stage_id + 1U, result);
+            return dp_stage_rtc_decide_slow(ctx, stage_ctx, stages, stage_count, packets,
+                                            packet_count, stage_id, next, (uint32_t)stage_id + 1U,
+                                            result);
         }
     }
     result->dispatched = stage_count;
     result->completed = packet_count;
     result->dropped = 0U;
     return DP_STAGE_OK;
+}
+
+static inline void dp_stage_tick(struct dp_stage_ctx *ctx, struct dp_stage_ctx *stage_ctx,
+                                 const struct dp_stage *stages, uint16_t count, uint64_t now)
+{
+    for (uint16_t i = 0U; i < count; i++) {
+        if (stages[i].timer != NULL) {
+            stages[i].timer(stage_ctx == NULL ? ctx : &stage_ctx[i], now);
+        }
+    }
 }
 
 #endif

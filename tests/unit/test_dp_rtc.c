@@ -218,6 +218,72 @@ static void test_rtc_worker_init_rejects(void **state)
     dp_rtc_process_burst(&g_worker, NULL, 0U, 0U, 0U);
 }
 
+struct stage_calls {
+    uint16_t packets;
+    unsigned init;
+    unsigned tick;
+};
+
+static int stage_init(struct dp_stage_ctx *ctx)
+{
+    struct stage_calls *calls = ctx->user_data;
+    assert_int_equal(ctx->lcore_id, 7U);
+    assert_int_equal(ctx->numa_id, 1U);
+    calls->init++;
+    return 0;
+}
+
+static uint16_t stage_jump(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
+                           uint8_t *next)
+{
+    struct stage_calls *calls = ctx->user_data;
+    (void)packets;
+    calls->packets += count;
+    next[0] = DP_NEXT_STAGE(1U);
+    return count;
+}
+
+static uint16_t stage_finish(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
+                             uint8_t *next)
+{
+    struct stage_calls *calls = ctx->user_data;
+    (void)packets;
+    (void)next;
+    calls->packets += count;
+    return count;
+}
+
+static void stage_timer(struct dp_stage_ctx *ctx, uint64_t now)
+{
+    struct stage_calls *calls = ctx->user_data;
+    assert_true(now >= 1U);
+    calls->tick++;
+}
+
+static void test_rtc_stage_contexts(void **state)
+{
+    (void)state;
+    struct stage_calls calls[2] = {0};
+    struct dp_stage_ctx ctx[] = {{.user_data = &calls[0]}, {.user_data = &calls[1]}};
+    const struct dp_stage stages[] = {
+        {.name = "jump", .process = stage_jump, .init = stage_init, .timer = stage_timer},
+        {.name = "finish", .process = stage_finish, .init = stage_init, .timer = stage_timer},
+    };
+    struct rte_mbuf *packets[2];
+    assert_int_equal(dp_rtc_worker_init_stages(&g_worker, stages, ctx, 2U, DP_MAX_BURST, NULL, 0U,
+                                               0U, 7U, 1U, &g_stop, 0U),
+                     0);
+    fill_burst(packets, 2U, 32U);
+    dp_rtc_process_burst(&g_worker, packets, 2U, 0U, 1U);
+    assert_int_equal(dp_rtc_poll_once(&g_worker), 0U);
+    assert_int_equal(g_worker.stage_errors, 0U);
+    for (unsigned i = 0U; i < 2U; i++) {
+        assert_int_equal(calls[i].init, 1U);
+        assert_int_equal(calls[i].packets, 2U);
+        assert_int_equal(calls[i].tick, 1U);
+    }
+}
+
 static uint32_t mock_rx_queue_count(void *queue) { return *(const uint32_t *)queue; }
 
 static uint16_t mock_rx_burst(void *queue, struct rte_mbuf **packets, uint16_t count)
@@ -266,6 +332,7 @@ int main(void)
         cmocka_unit_test(test_rtc_multiseg_digest),
         cmocka_unit_test(test_rtc_drop_and_error_paths),
         cmocka_unit_test(test_rtc_worker_init_rejects),
+        cmocka_unit_test(test_rtc_stage_contexts),
         cmocka_unit_test(test_rtc_samples_before_burst),
     };
 
