@@ -110,6 +110,15 @@ probe_dp = executable(
 )
 
 if not cross_configure_only
-  test('netpcap-xdr', output_python,
-    args: [files('../tests/netpcap/xdr.py'), probe_dp], timeout: 120)
+  xdr_replay_args = [files('../tests/netpcap/xdr.py'), probe_dp]
+  if get_option('b_sanitize') == 'none'
+    test('netpcap-xdr', output_python,
+      args: xdr_replay_args + ['--manifest', meson.project_source_root() / 'tests/pcap/MANIFEST.yaml'],
+      is_parallel: false, timeout: 900)
+    test('netpcap-xdr-smoke', output_python,
+      args: xdr_replay_args, is_parallel: false, timeout: 120)
+  else
+    test('netpcap-xdr', output_python,
+      args: xdr_replay_args + ['--sanitizer-subset'], is_parallel: false, timeout: 120)
+  endif
 endif

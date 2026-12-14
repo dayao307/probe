@@ -97,6 +97,14 @@ APP_SMOKE = tuple(ROOT / "tests/pcap/protocols" / name for name in
                    "ftp/active.pcap",
                    "tftp/read.pcap", "smb-cifs/ntlm-login.pcap", "telnet/t37-handshake.pcap",
                    "vnc/t37-handshake.pcap", "ntlm/smb-guest-fallback.pcap"))
+SANITIZER_SAMPLES = (
+    SCAN, DHCP, IOC, *TIME_CONTROLS,
+    *(ROOT / "tests/pcap/protocols" / name for name in (
+        "dns/sample-01.pcap", "smtp/mime.pcap", "http-1x/t31-split.pcap",
+        "http-2/multiplex.pcap", "tls-ssl/t33-certificate.pcap", "quic/t33-reordered-initial.pcap",
+        "ftp/active.pcap", "ftp/passive.pcap", "smb-cifs/ntlm-login.pcap",
+        "mysql/queries.pcap", "ldap/bind.pcap")),
+)
 APP_MASKED = {"remote_user", "db_user", "db_sql", "auth_user", "auth_domain", "auth_service",
               "auth_calling_station", "ftp_user", "smb_user", "smb_domain"}
 TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
@@ -453,7 +461,10 @@ def replay(binary, captures, root, port, manifest=None, ioc_fields=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--manifest", type=Path)
+    coverage = parser.add_mutually_exclusive_group()
+    coverage.add_argument("--manifest", type=Path)
+    coverage.add_argument("--sanitizer-subset", action="store_true",
+                          help="replay the representative sanitizer samples in all modes")
     parser.add_argument("--clickhouse", action="store_true")
     args = parser.parse_args()
     if len(os.sched_getaffinity(0)) < max(MODE_CPUS[mode] for mode in MODES):
@@ -466,6 +477,8 @@ def main():
         assert captures and len(set(captures)) == len(captures)
         assert all(hashlib.sha256(path.read_bytes()).hexdigest() == sample["sha256"]
                    for path, sample in zip(captures, samples))
+    elif args.sanitizer_subset:
+        captures = SANITIZER_SAMPLES
     else:
         captures = [ROOT / "tests/pcap/protocols/dns/sample-01.pcap",
                     ROOT / "tests/pcap/attacks/vulnerability-exploitation/sample-01.pcap"]
@@ -482,8 +495,9 @@ def main():
                    input=SCHEMA.read_text(encoding="utf-8"), check=True)
         with TemporaryDirectory(prefix="probe-t70-") as directory:
             manifest = dict(zip(captures, samples)) if args.manifest else None
-            rows, failures = replay(args.binary.resolve(), captures, Path(directory), port, manifest)
-            if not args.manifest:
+            rows, failures = replay(args.binary.resolve(), captures, Path(directory), port,
+                                    manifest, ioc_fields=args.sanitizer_subset)
+            if not args.manifest and not args.sanitizer_subset:
                 assert Counter(row["record_type"] for row in rows) == {
                     "session": 2 * len(MODES), "dns": len(MODES), "alert": 2 * len(MODES),
                     "http": len(MODES)}

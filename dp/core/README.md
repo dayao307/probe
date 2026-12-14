@@ -75,6 +75,7 @@ detect.ioc_dir = /etc/probe/ioc
 - 文件目录绝对路径必填；ClickHouse 主机、端口和实例独占溢出目录必须一起设置；规则文件可省略，不配置规则则不扫描。
 - RTC 在同一个核上执行解码、流表、nDPI、TCP 重组、DNS、SMTP/POP3/IMAP、基础协议、报文载荷检测与计数。pipeline2 在 RX 核解码，在 Worker 核执行有状态业务和计数；pipeline3 在 RX 核解码，在会话核执行有状态业务，最后一级只消费并计数。这样不新增跨核关闭协议：会话关闭提交后、写最终话单前，由归属核关闭 TCP 重组、协议事务、nDPI 与检测状态。停机时先等调度核退出并排空在途引用，再依次冲刷会话、输出队列和文件。
 - `python3 tests/netpcap/xdr.py build/native/dp/probe-dp --manifest tests/pcap/MANIFEST.yaml --clickhouse` 用同一个生产二进制逐个回放 T13 的 210 个样本，比较 RTC、pipeline2、pipeline3 的话单和告警，并分别核对话单完整性、`.ok` 与 ClickHouse 各列。
+- 原生 Meson `netpcap-xdr` 跑全清单并校验话单；ClickHouse 逐列校验使用上述原生验收命令。ASan/UBSan 的同名用例只跑 16 个代表性样本，仍覆盖三种调度。Meson 串行运行话单回放，避免与 `offline-replay` 争用 CPU。
 - 各会话核预分配 1024 会话和 256 个事件槽；输出准备器为所有目的地统一生成 `boot_id/out_seq`，ClickHouse 溢出重放沿用原有批次，不重新发号。退出 JSON 中的 `xdr.ended` 独立汇总流表关闭计数；与 `xdr.final`、`xdr.written`、`xdr.out_seq` 和 ClickHouse 交付计数核对。
 - SMTP/POP3/IMAP 常用端口用于确定服务端方向，包括从服务端问候开始的抓包；邮件与认证话单沿用统一脱敏策略。邮件附件还原由管理核消费，不写入文件仓库；每实例预分配 8 个槽、每槽 4 MiB，事件队列上限 1024。
 - HTTP/1.x 与 HTTP/2 共用每会话核 32 个预分配解析槽；前 8 KiB 用于区分 HTTP/1.x、拆分的 HTTP/2 前导和明文 h2c 升级。关闭前冲刷仍有缺口的 HTTP 重组流。检测使用同一个入口包最多四份事务视图，每个缓冲区最多 8 KiB，同一规则对同一包只计一次。
