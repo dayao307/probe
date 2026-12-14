@@ -21,6 +21,8 @@ from test_clickhouse import IMAGE, docker, reserved_port, wait_for_server
 MODES = ("rtc", "pipeline3")
 SCHEMA = ROOT / "schema/gen/clickhouse.sql"
 RULES = ROOT / "tests/detect/t13.rules"
+TIME_CONTROLS = tuple(ROOT / "tests/pcap/protocols/behavior-controls" / f"spaced-{name}.pcap"
+                      for name in ("syn", "dns"))
 TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
           "rtt_client_us", "rtt_server_us", "first_resp_ms"}
 RUN_IDS = {"boot_id", "out_seq", "record_id", "session_id"}
@@ -133,6 +135,9 @@ def replay(binary, captures, root, port):
                     assert xdr["clickhouse"] == len(rows), xdr
                 all_rows.extend(rows)
                 rows_by_mode[mode] = content(rows)
+                if capture in TIME_CONTROLS:
+                    assert not any(row["record_type"] == "alert" for row in rows), (
+                        "capture timestamps place packets outside the detection window")
             except (AssertionError, RuntimeError) as error:
                 failures += 1
                 print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
@@ -176,9 +181,13 @@ def main():
                    input=SCHEMA.read_text(encoding="utf-8"), check=True)
         with TemporaryDirectory(prefix="probe-t70-") as directory:
             rows, failures = replay(args.binary.resolve(), captures, Path(directory), port)
-        if not args.manifest:
-            assert Counter(row["record_type"] for row in rows) == {
-                "session": 4, "dns": 2, "alert": 2}
+            if not args.manifest:
+                assert Counter(row["record_type"] for row in rows) == {
+                    "session": 4, "dns": 2, "alert": 2}
+                control_rows, control_failures = replay(args.binary.resolve(), TIME_CONTROLS,
+                                                         Path(directory) / "controls", port)
+                rows.extend(control_rows)
+                failures += control_failures
         if port:
             count = read_clickhouse(container, rows)
             print(f"ClickHouse: {count} rows match every generated DDL column")

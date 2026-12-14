@@ -76,6 +76,11 @@ detect.rules = /etc/probe/detect.rules
 - 各会话核预分配 1024 会话和 256 个事件槽；输出准备器为所有目的地统一生成 `boot_id/out_seq`，ClickHouse 溢出重放沿用原有批次，不重新发号。退出 JSON 中的 `xdr.ended` 独立汇总流表关闭计数；与 `xdr.final`、`xdr.written`、`xdr.out_seq` 和 ClickHouse 交付计数核对。
 - 当前还未装配其他应用协议解析器、检测缓冲区（除包载荷）、IOC 与文件还原。多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
 
+#### 设计决策
+
+- 保留 pipeline3 双会话核与对称五元组分发。跨流检测阈值（含 `track by_src/by_dst`）和 DHCP 关联改为每 NUMA 实例共享的有界哈希状态，检测按 IP 键，DHCP 关联还须保留客户端身份；多 Worker RTC 同样共享。计数用 C11 acquire/release 原子或 DPDK 原子；满表降级并计数，热路径不加锁、不分配。共享状态接线待完成。
+- 时间窗检测在 `net_pcap` 回放中使用 PMD 提供的抓包时间（微秒转纳秒）；时间缺失或越界视为未知，不用回放到达时间代替。在线口仍用收包 TSC，调度与停机计时不变。
+
 ### RCU 配置切换（第 3 部分）
 
 `dp_cfgsw.{h,c}`：运行期可热切换的参数复用 T11 公共 `struct dp_config`（`flow_timeout_seconds`、

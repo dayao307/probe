@@ -12,6 +12,7 @@
 #include <rte_byteorder.h>
 #include <rte_lcore.h>
 #include <rte_malloc.h>
+#include <rte_mbuf_dyn.h>
 
 #include "../../app/app_ndpi.h"
 #include "basic.h"
@@ -72,6 +73,8 @@ static struct dp_output *output;
 static uint16_t worker_count;
 static uint8_t instance_id;
 static bool clickhouse;
+static int pcap_timestamp_offset;
+static uint64_t pcap_timestamp_flag;
 
 static void load_rule(const struct rule_record *record, void *arg)
 {
@@ -213,7 +216,20 @@ static void detect_context(void *arg, const struct rte_mbuf *packet, const struc
                            struct engine_context *ctx)
 {
     (void)arg;
-    (void)packet;
+    if ((packet->ol_flags & pcap_timestamp_flag) != 0U) {
+        const uint64_t us =
+            *RTE_MBUF_DYNFIELD(packet, pcap_timestamp_offset, const rte_mbuf_timestamp_t *);
+        *ctx = (struct engine_context){0};
+        if (us <= UINT64_MAX / 1000U) {
+            ctx->time_ns = us * 1000U;
+            ctx->flags = ENGINE_TIME_KNOWN;
+        }
+        return;
+    }
+    if (pcap_timestamp_flag != 0U) {
+        *ctx = (struct engine_context){0};
+        return;
+    }
     *ctx = (struct engine_context){.time_ns = pkt_tsc_to_ns(meta->timestamp_tsc, clock_anchor.hz),
                                    .flags = ENGINE_TIME_KNOWN};
 }
@@ -401,6 +417,10 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
     struct dp_xdr_identity id;
     struct timespec now;
     size_t count = 0U;
+    if (conf->ports[0].kind == DP_PORT_PCAP && conf->detect_rules[0] != '\0' &&
+        rte_mbuf_dyn_rx_timestamp_register(&pcap_timestamp_offset, &pcap_timestamp_flag) != 0) {
+        return false;
+    }
     if (clock_gettime(CLOCK_REALTIME, &now) != 0 || !app_ndpi_init() ||
         !dp_xdr_identity_init(&id, device_id) || !start_rules(conf->detect_rules)) {
         return false;
