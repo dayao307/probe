@@ -363,7 +363,18 @@ static bool threshold_key(struct engine_threshold_key *key, enum rule_threshold_
     return true;
 }
 
-bool engine_threshold_allow(struct engine_state *state, const struct engine_program *p,
+bool engine_threshold_commit(struct engine_threshold_table *table, const struct engine_db *db,
+                             uint32_t rule_index, const struct pkt_meta *meta,
+                             const struct engine_context *context, struct engine_stats *stats)
+{
+    if (db == NULL || rule_index >= db->count || meta == NULL || stats == NULL) {
+        return false;
+    }
+    return engine_threshold_allow(table, &db->programs[rule_index], rule_index, meta, context,
+                                  stats);
+}
+
+bool engine_threshold_allow(struct engine_threshold_table *table, const struct engine_program *p,
                             uint32_t rule_id, const struct pkt_meta *meta,
                             const struct engine_context *context, struct engine_stats *stats)
 {
@@ -371,7 +382,7 @@ bool engine_threshold_allow(struct engine_state *state, const struct engine_prog
         return true;
     struct engine_threshold_key key = {0};
     const struct rule_option *opt = p->threshold;
-    if (context == NULL || (context->flags & ENGINE_TIME_KNOWN) == 0 ||
+    if (table == NULL || context == NULL || (context->flags & ENGINE_TIME_KNOWN) == 0 ||
         !threshold_key(&key, opt->data.threshold.track, &meta->key)) {
         stats->threshold_limits++;
         return false;
@@ -382,7 +393,7 @@ bool engine_threshold_allow(struct engine_state *state, const struct engine_prog
     for (size_t i = 0; i < sizeof(key); i++)
         hash = (hash ^ bytes[i]) * UINT32_C(16777619);
     hash ^= hash >> 16;
-    struct engine_threshold_entry *bucket = state->threshold[hash % ENGINE_THRESHOLD_BUCKETS];
+    struct engine_threshold_entry *bucket = table->buckets[hash % ENGINE_THRESHOLD_BUCKETS];
     struct engine_threshold_entry *same = NULL, *available = NULL;
     for (size_t i = 0; i < ENGINE_THRESHOLD_WAYS; i++) {
         struct engine_threshold_entry *entry = &bucket[i];
@@ -401,25 +412,24 @@ bool engine_threshold_allow(struct engine_state *state, const struct engine_prog
             return false;
         }
         same = available;
-        *same = (struct engine_threshold_entry){
-            .key = key,
-            .start_ns = now,
-            .duration_ns = (uint64_t)opt->data.threshold.seconds * UINT64_C(1000000000),
-            .rule_id = rule_id + 1U,
-        };
+        same->key = key;
+        same->start_ns = now;
+        same->duration_ns = (uint64_t)opt->data.threshold.seconds * UINT64_C(1000000000);
+        same->rule_id = rule_id + 1U;
+        atomic_store_explicit(&same->count, 0U, memory_order_release);
     } else if (now >= same->start_ns && now - same->start_ns >= same->duration_ns) {
         same->start_ns = now;
-        same->count = 0;
+        atomic_store_explicit(&same->count, 0U, memory_order_release);
     }
     const uint32_t target = opt->data.threshold.count;
-    if (same->count >= target)
+    const uint32_t count = atomic_load_explicit(&same->count, memory_order_acquire);
+    if (count >= target)
         return false;
-    same->count++;
+    const uint32_t updated =
+        opt->data.threshold.mode == RULE_THRESHOLD_THRESHOLD && count + 1U == target ? 0U
+                                                                                     : count + 1U;
+    atomic_store_explicit(&same->count, updated, memory_order_release);
     if (opt->data.threshold.mode == RULE_THRESHOLD_LIMIT)
         return true;
-    if (same->count != target)
-        return false;
-    if (opt->data.threshold.mode == RULE_THRESHOLD_THRESHOLD)
-        same->count = 0;
-    return true;
+    return count + 1U == target;
 }

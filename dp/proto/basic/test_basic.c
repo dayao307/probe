@@ -9,7 +9,9 @@
 
 #include "basic.h"
 #include "event.h"
+#include "flow.h"
 #include "gen/xdr_fields.h"
+#include "pkt_meta.h"
 
 struct result {
     struct basic_record last;
@@ -116,6 +118,73 @@ static void dhcp(void **unused)
     assert_int_equal(out.count, 2U);
     const uint8_t client[] = {192U, 0U, 2U, 1U};
     assert_memory_equal(out.last.src, client, sizeof(client));
+    basic_worker_destroy(in.worker);
+}
+
+static void ordered_dhcp(void **unused)
+{
+    (void)unused;
+    struct result out = {0};
+    struct basic_input in = start(&out, BASIC_TEXT);
+    struct rte_mempool *pool = rte_pktmbuf_pool_create("ordered-dhcp", 63, 0, PKT_META_PRIV_SIZE,
+                                                       RTE_MBUF_DEFAULT_BUF_SIZE, SOCKET_ID_ANY);
+    assert_non_null(pool);
+    struct rte_mbuf *packet = rte_pktmbuf_alloc(pool);
+    assert_non_null(packet);
+    const uint16_t length = 14U + 244U;
+    uint8_t *data = (uint8_t *)rte_pktmbuf_append(packet, length);
+    assert_non_null(data);
+    memset(data, 0, length);
+    data[12] = 8U;
+    uint8_t *p = data + 14U;
+    p[0] = 1U;
+    p[1] = 1U;
+    p[2] = 6U;
+    p[7] = 1U;
+    p[28] = 2U;
+    memcpy(p + 236U, (const uint8_t[]){0x63, 0x82, 0x53, 0x63, 53, 1, 3, 255}, 8U);
+    struct pkt_meta *meta = pkt_meta_from_mbuf(packet);
+    pkt_meta_init(meta);
+    meta->key.ip_version = 4U;
+    meta->key.l4_proto = 17U;
+    meta->key.src_port = rte_cpu_to_be_16(68U);
+    meta->key.dst_port = rte_cpu_to_be_16(67U);
+    memcpy(&meta->key.address.ipv4.src, in.src, 4U);
+    meta->payload_offset = 14U;
+    meta->payload_length = 244U;
+    meta->timestamp_tsc = 100U;
+    struct dp_flow request, reply;
+    dp_flow_init(&request, 0U, 1U);
+    dp_flow_init(&reply, 0U, 2U);
+    meta->flow = &request;
+    for (uint8_t i = 1U; i <= 5U; i++) {
+        p[33] = i;
+        basic_dhcp_commit(in.worker, packet);
+    }
+    assert_int_equal(basic_worker_stats(in.worker)->dhcp_full, 1U);
+    assert_int_equal(out.count, 0U);
+
+    meta->flow = &reply;
+    meta->key.src_port = rte_cpu_to_be_16(67U);
+    meta->key.dst_port = rte_cpu_to_be_16(68U);
+    meta->key.address.ipv4.dst = UINT32_MAX;
+    meta->timestamp_tsc = 101U;
+    p[0] = 2U;
+    p[33] = 1U;
+    p[242] = 6U;
+    struct dp_stage_ctx stage = {.user_data = in.worker};
+    uint8_t next;
+    assert_int_equal(basic_stage_without_dhcp.process(&stage, &packet, 1U, &next), 1U);
+    assert_int_equal(out.count, 0U);
+    basic_dhcp_commit(in.worker, packet);
+    basic_dhcp_commit(in.worker, packet);
+    assert_int_equal(out.count, 1U);
+    assert_int_equal(out.last.session_id, 2U);
+    assert_memory_equal(out.last.src, in.src, 4U);
+    assert_int_equal(out.last.txn_seq, 1U);
+
+    rte_pktmbuf_free(packet);
+    rte_mempool_free(pool);
     basic_worker_destroy(in.worker);
 }
 
@@ -267,9 +336,10 @@ int main(void)
     if (basic_test_eal() < 0) {
         return 1;
     }
-    const struct CMUnitTest tests[] = {cmocka_unit_test(dhcp), cmocka_unit_test(arp),
-                                       cmocka_unit_test(icmp), cmocka_unit_test(ntp),
-                                       cmocka_unit_test(snmp), cmocka_unit_test(vlan)};
+    const struct CMUnitTest tests[] = {cmocka_unit_test(dhcp), cmocka_unit_test(ordered_dhcp),
+                                       cmocka_unit_test(arp),  cmocka_unit_test(icmp),
+                                       cmocka_unit_test(ntp),  cmocka_unit_test(snmp),
+                                       cmocka_unit_test(vlan)};
     const int rc = cmocka_run_group_tests(tests, NULL, NULL);
     (void)rte_eal_cleanup();
     return rc;

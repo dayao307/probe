@@ -55,7 +55,7 @@ struct basic_config {
 };
 
 struct basic_stats {
-    uint64_t malformed, oversize, unmatched, expired, displaced, arp_displaced;
+    uint64_t malformed, oversize, unmatched, expired, displaced, arp_displaced, dhcp_full;
 };
 
 struct basic_worker;
@@ -84,6 +84,10 @@ enum proto_parse_status basic_feed(const struct basic_input *, enum basic_proto,
                                    uint32_t);
 void basic_close(struct basic_worker *, uint64_t session_id);
 extern const struct dp_stage basic_stage;
+extern const struct dp_stage basic_stage_without_dhcp;
+
+/* 仅按入口序号提交的消费者调用；worker 是每 NUMA 的 DHCP 实例。 */
+void basic_dhcp_commit(struct basic_worker *worker, const struct rte_mbuf *packet);
 
 const char *basic_snmp_pdu(uint8_t type);
 size_t basic_record_event(const struct basic_record *, uint64_t ts_ns, uint16_t core, uint8_t *,

@@ -51,6 +51,28 @@ static void state_free(void *ptr, bool hugepages)
         free(ptr);
 }
 
+struct engine_threshold_table *engine_threshold_create(int socket_id, bool hugepages)
+{
+    struct engine_threshold_table *table =
+        state_alloc("detect-threshold", sizeof(*table), socket_id, hugepages);
+    if (table != NULL) {
+        table->hugepages = hugepages;
+        for (size_t i = 0U; i < ENGINE_THRESHOLD_BUCKETS; i++) {
+            for (size_t j = 0U; j < ENGINE_THRESHOLD_WAYS; j++) {
+                atomic_init(&table->buckets[i][j].count, 0U);
+            }
+        }
+    }
+    return table;
+}
+
+void engine_threshold_destroy(struct engine_threshold_table *table)
+{
+    if (table != NULL) {
+        state_free(table, table->hugepages);
+    }
+}
+
 struct engine_worker *engine_worker_create(const struct engine_db *db, int socket_id,
                                            bool hugepages)
 {
@@ -84,9 +106,7 @@ struct engine_worker *engine_worker_create_with_flowbit_slots(const struct engin
         }
     }
     if (db->has_threshold) {
-        w->state.threshold =
-            state_alloc("detect-threshold", ENGINE_THRESHOLD_BUCKETS * sizeof(*w->state.threshold),
-                        socket_id, hugepages);
+        w->state.threshold = engine_threshold_create(socket_id, hugepages);
         if (w->state.threshold == NULL)
             goto fail;
     }
@@ -113,7 +133,7 @@ void engine_worker_destroy(struct engine_worker *w)
         mpm_scratch_pool_destroy(w->pool);
         mpm_pcre_scratch_destroy(w->regex);
         state_free(w->state.flow_bits, w->hugepages);
-        state_free(w->state.threshold, w->hugepages);
+        engine_threshold_destroy(w->state.threshold);
         state_free(w->profile, w->hugepages);
         state_free(w, w->hugepages);
     }
@@ -340,7 +360,7 @@ static __rte_always_inline void check_candidates(struct engine_worker *w,
             continue;
         }
         if (!p->noalert && p->rule->action != RULE_PASS &&
-            engine_threshold_allow(&w->state, p, id, meta, context, &w->stats))
+            engine_threshold_allow(w->state.threshold, p, id, meta, context, &w->stats))
             report(w, p, meta, emit, arg);
     }
 }

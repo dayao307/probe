@@ -82,6 +82,14 @@ struct engine_db *engine_compile(const struct rule *const *rules, size_t count,
                                  struct engine_error *error);
 void engine_db_destroy(struct engine_db *db);
 
+/* 每 NUMA 实例预分配；共享表只由按入口序号提交的消费者访问。 */
+struct engine_threshold_table;
+struct engine_threshold_table *engine_threshold_create(int socket_id, bool hugepages);
+void engine_threshold_destroy(struct engine_threshold_table *table);
+bool engine_threshold_commit(struct engine_threshold_table *table, const struct engine_db *db,
+                             uint32_t rule_index, const struct pkt_meta *meta,
+                             const struct engine_context *context, struct engine_stats *stats);
+
 /* 管理面预建每核状态，生产用 NUMA 大页；测试可用普通对齐内存。
  * Preallocate worker state on NUMA hugepages, or aligned memory for offline tests.
  */

@@ -168,11 +168,12 @@ static void expire(struct basic_worker *w, struct basic_session *s, uint64_t now
 }
 
 static struct basic_session *session(struct basic_worker *w, const struct basic_key *key,
-                                     uint64_t tsc, bool create)
+                                     uint64_t tsc, bool create, bool ordered_dhcp)
 {
     const uint32_t hash = rte_jhash(key, sizeof(*key), 0U);
     struct basic_session *set = w->buckets[hash & (w->config.buckets - 1U)].sessions;
     struct basic_session *victim = &set[0];
+    struct basic_session *available = NULL;
     for (unsigned i = 0U; i < BASIC_WAYS; ++i) {
         struct basic_session *s = &set[i];
         if (s->used && memcmp(&s->key, key, sizeof(*key)) == 0) {
@@ -183,9 +184,20 @@ static struct basic_session *session(struct basic_worker *w, const struct basic_
         if (!s->used || (victim->used && s->touched < victim->touched)) {
             victim = s;
         }
+        if (ordered_dhcp && available == NULL &&
+            (!s->used || elapsed(s->touched, tsc, w->config.timeout_ticks))) {
+            available = s;
+        }
     }
     if (!create) {
         return NULL;
+    }
+    if (ordered_dhcp) {
+        if (available == NULL) {
+            w->stats.dhcp_full++;
+            return NULL;
+        }
+        victim = available;
     }
     for (unsigned i = 0U; i < BASIC_PENDING; ++i) {
         w->stats.displaced += victim->pending[i].used && !victim->pending[i].finished;
@@ -194,7 +206,7 @@ static struct basic_session *session(struct basic_worker *w, const struct basic_
     return victim;
 }
 
-static void transaction(const struct basic_input *in, struct basic_message *m)
+static void transaction(const struct basic_input *in, struct basic_message *m, bool ordered_dhcp)
 {
     struct basic_worker *w = in->worker;
     struct basic_record *r = &m->record;
@@ -215,7 +227,7 @@ static void transaction(const struct basic_input *in, struct basic_message *m)
         key.server_port = m->response ? in->src_port : in->dst_port;
     }
 
-    struct basic_session *s = session(w, &key, in->tsc, !m->response || dhcp);
+    struct basic_session *s = session(w, &key, in->tsc, !m->response || dhcp, ordered_dhcp);
     if (s == NULL) {
         if (m->response) {
             ++w->stats.unmatched;
@@ -308,8 +320,8 @@ static void transaction(const struct basic_input *in, struct basic_message *m)
     emit(w, r);
 }
 
-enum proto_parse_status basic_feed(const struct basic_input *in, enum basic_proto proto,
-                                   const uint8_t *data, uint32_t len)
+static enum proto_parse_status feed(const struct basic_input *in, enum basic_proto proto,
+                                    const uint8_t *data, uint32_t len, bool ordered_dhcp)
 {
     static const basic_decode decoders[] = {basic_dhcp, basic_arp, basic_icmp, basic_ntp,
                                             basic_snmp};
@@ -354,9 +366,15 @@ enum proto_parse_status basic_feed(const struct basic_input *in, enum basic_prot
     if (proto == BASIC_ARP && m.record.has_ip) {
         arp(in, &m.record);
     } else if (m.terminal) {
-        transaction(in, &m);
+        transaction(in, &m, ordered_dhcp);
     }
     return PROTO_PARSE_OK;
+}
+
+enum proto_parse_status basic_feed(const struct basic_input *in, enum basic_proto proto,
+                                   const uint8_t *data, uint32_t len)
+{
+    return feed(in, proto, data, len, false);
 }
 
 void basic_close(struct basic_worker *w, uint64_t session_id)
@@ -419,7 +437,9 @@ static bool vlan_tag(uint16_t type)
     return type == 0x8100U || type == 0x88a8U || type == 0x9100U;
 }
 
-static void packet(struct basic_worker *w, const struct rte_mbuf *m)
+enum basic_dispatch { BASIC_ALL, BASIC_EXCLUDE_DHCP, BASIC_ORDERED_DHCP };
+
+static void packet(struct basic_worker *w, const struct rte_mbuf *m, enum basic_dispatch dispatch)
 {
     const struct pkt_meta *meta = pkt_meta_from_mbuf_const(m);
     if ((meta->flags & (PKT_META_F_FRAGMENT | PKT_META_F_TRUNCATED | PKT_META_F_TUNNEL)) != 0U) {
@@ -497,6 +517,10 @@ static void packet(struct basic_worker *w, const struct rte_mbuf *m)
             return;
         }
     }
+    if ((dispatch == BASIC_EXCLUDE_DHCP && proto == BASIC_DHCP) ||
+        (dispatch == BASIC_ORDERED_DHCP && proto != BASIC_DHCP)) {
+        return;
+    }
     if (len > BASIC_MAX_PACKET) {
         ++w->stats.oversize;
         return;
@@ -507,6 +531,10 @@ static void packet(struct basic_worker *w, const struct rte_mbuf *m)
         return;
     }
     p = rte_pktmbuf_read(m, off, len, w->scratch);
+    if (dispatch == BASIC_ORDERED_DHCP) {
+        (void)feed(&in, proto, p, len, true);
+        return;
+    }
     struct proto_parse_ctx ctx = {.flow = meta->flow, .session_state = &in};
     (void)proto_parser_run(&basic_registry[proto], &ctx, p, len, meta->direction);
     if (p == w->scratch && proto == BASIC_SNMP) {
@@ -514,16 +542,33 @@ static void packet(struct basic_worker *w, const struct rte_mbuf *m)
     }
 }
 
-static uint16_t process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
-                        uint8_t *next)
+void basic_dhcp_commit(struct basic_worker *w, const struct rte_mbuf *m)
+{
+    packet(w, m, BASIC_ORDERED_DHCP);
+}
+
+static uint16_t dispatch_packets(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                 uint16_t count, uint8_t *next, enum basic_dispatch dispatch)
 {
     for (uint16_t i = 0U; i < count; ++i) {
         if (ctx->user_data != NULL) {
-            packet(ctx->user_data, packets[i]);
+            packet(ctx->user_data, packets[i], dispatch);
         }
         next[i] = DP_NEXT_CONTINUE;
     }
     return count;
+}
+
+static uint16_t process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
+                        uint8_t *next)
+{
+    return dispatch_packets(ctx, packets, count, next, BASIC_ALL);
+}
+
+static uint16_t process_without_dhcp(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                     uint16_t count, uint8_t *next)
+{
+    return dispatch_packets(ctx, packets, count, next, BASIC_EXCLUDE_DHCP);
 }
 
 static void timer(struct dp_stage_ctx *ctx, uint64_t now)
@@ -541,6 +586,13 @@ static void timer(struct dp_stage_ctx *ctx, uint64_t now)
 const struct dp_stage basic_stage = {
     .name = "basic",
     .process = process,
+    .timer = timer,
+    .flags = DP_STAGE_F_MULTI_INSTANCE,
+};
+
+const struct dp_stage basic_stage_without_dhcp = {
+    .name = "basic",
+    .process = process_without_dhcp,
     .timer = timer,
     .flags = DP_STAGE_F_MULTI_INSTANCE,
 };
