@@ -26,6 +26,11 @@ TIME_CONTROLS = tuple(ROOT / "tests/pcap/protocols/behavior-controls" / f"spaced
 SCAN = ROOT / "tests/pcap/attacks/scanning/sample-01.pcap"
 DHCP = ROOT / "tests/pcap/protocols/dhcp/broadcast-replies.pcap"
 DHCP_EXPECTED = ROOT / "tests/pcap/expected/protocols/dhcp/broadcast-replies.basic.jsonl"
+MAIL_PROTOCOLS = ("smtp", "pop3", "imap")
+MAIL_SMOKE = tuple(ROOT / f"tests/pcap/protocols/{proto}/{sample}.pcap"
+                   for proto in MAIL_PROTOCOLS for sample in ("session", "mime"))
+MAIL_MASKED_STRINGS = {"auth_user", "mail_from", "mail_subject", "mail_message_id"}
+MAIL_MASKED_LISTS = {"mail_to", "mail_cc"}
 TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
           "rtt_client_us", "rtt_server_us", "first_resp_ms"}
 RUN_IDS = {"boot_id", "out_seq", "record_id", "session_id"}
@@ -116,6 +121,20 @@ def content(rows):
                    for row in rows)
 
 
+def check_mail(capture, rows):
+    baseline = (ROOT / "tests/pcap/expected/protocols" / capture.parent.name /
+                f"{capture.stem}.mail.jsonl")
+    expected = list(map(json.loads, baseline.read_text(encoding="utf-8").splitlines()))
+    observed = sorted((r for r in rows if r["record_type"] in {"auth", "mail"}),
+                      key=lambda r: r["out_seq"])
+    assert len(observed) == len(expected), (observed, expected)
+    for got, want in zip(observed, expected):
+        projected = {k: "***" if k in MAIL_MASKED_STRINGS else v for k, v in want.items()
+                     if k not in TIMING | RUN_IDS | MAIL_MASKED_LISTS}
+        assert all(got.get(k) == v for k, v in projected.items()), (got, projected)
+        assert MAIL_MASKED_LISTS.isdisjoint(got), got
+
+
 def replay(binary, captures, root, port):
     all_rows, failures = [], 0
     for index, capture in enumerate(captures):
@@ -159,6 +178,8 @@ def replay(binary, captures, root, port):
                     for got, want in zip(observed, expected):
                         assert all(got.get(k) == v for k, v in want.items() if k not in TIMING), (
                             got, want)
+                elif capture.parent.name in MAIL_PROTOCOLS:
+                    check_mail(capture, rows)
             except (AssertionError, RuntimeError) as error:
                 failures += 1
                 print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
@@ -213,6 +234,10 @@ def main():
                                                          Path(directory) / "ordered", port)
                 rows.extend(ordered_rows)
                 failures += ordered_failures
+                mail_rows, mail_failures = replay(args.binary.resolve(), MAIL_SMOKE,
+                                                   Path(directory) / "mail", port)
+                rows.extend(mail_rows)
+                failures += mail_failures
         if port:
             count = read_clickhouse(container, rows)
             print(f"ClickHouse: {count} rows match every generated DDL column")

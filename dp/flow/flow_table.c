@@ -453,6 +453,19 @@ static void client_key(const struct pkt_flow_key *canonical, uint8_t origin,
     }
 }
 
+bool flow_worker_origin_key(const struct flow_worker *w, const struct dp_flow *flow,
+                            struct pkt_flow_key *key)
+{
+    void *canonical = NULL;
+    if (w == NULL || flow == NULL || key == NULL ||
+        rte_hash_get_key_with_position(w->table, (int32_t)flow->cl0.hash_position, &canonical) !=
+            0) {
+        return false;
+    }
+    client_key(canonical, w->nodes[flow - w->flows].origin, key);
+    return true;
+}
+
 static void build_record(struct flow_worker *w, uint32_t id, const struct pkt_flow_key *key,
                          uint8_t reason, struct flow_session_record *r)
 {

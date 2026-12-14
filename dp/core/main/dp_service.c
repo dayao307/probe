@@ -20,13 +20,19 @@
 #include "decode.h"
 #include "dns.h"
 #include "engine.h"
+#include "file_restore.h"
 #include "file_sink.h"
 #include "flow_table.h"
 #include "gen/xdr_fields.h"
+#include "mail.h"
 #include "rule_file.h"
 #include "tcp_reasm_stage.h"
 
 #define SERVICE_FLOWS 1024U
+#define SERVICE_MAIL_FLOWS 256U
+#define SERVICE_FILE_SLOTS 8U
+#define SERVICE_FILE_QUEUE 1024U
+#define SERVICE_FILE_BYTES (4U * 1024U * 1024U)
 #define SERVICE_QUEUE 256U
 #define SERVICE_STRIDE 16384U
 #define SERVICE_RULE_BYTES (16U * 1024U * 1024U)
@@ -67,6 +73,7 @@ struct service_worker {
     struct flow_worker *flow;
     struct app_ndpi_worker *app;
     struct dns_worker *dns;
+    struct mail_worker *mail;
     struct basic_worker *basic;
     struct engine_stage_ctx detect;
     struct service_pending *pending, *collecting;
@@ -90,6 +97,7 @@ static struct service_rules rules;
 static struct engine_db *rule_db;
 static struct flow_clock clock_anchor;
 static struct dp_xdr_file_sink *files;
+static struct file_restore *restoration;
 static struct dp_xdr *xdr;
 static struct dp_output *output;
 static uint16_t worker_count;
@@ -242,6 +250,28 @@ static bool dns_emit(void *arg, const struct dns_record *record)
     return transaction_ready(w) &&
            submit(w, dns_record_event(record, wall_ns(record->tsc), w->lcore, w->event,
                                       sizeof(w->event), w->scratch, sizeof(w->scratch)));
+}
+
+static bool mail_emit(void *arg, const struct mail_record *record)
+{
+    struct service_worker *w = arg;
+    return transaction_ready(w) &&
+           submit(w, mail_record_event(record, wall_ns(record->tsc), w->lcore, w->event,
+                                       sizeof(w->event), w->scratch, sizeof(w->scratch)));
+}
+
+static bool mail_auth_emit(void *arg, const struct mail_auth_record *record)
+{
+    struct service_worker *w = arg;
+    return transaction_ready(w) &&
+           submit(w, mail_auth_event(record, wall_ns(record->tsc), w->lcore, w->event,
+                                     sizeof(w->event), w->scratch, sizeof(w->scratch)));
+}
+
+static uint64_t mail_file(void *arg, const struct mail_file_event *event)
+{
+    (void)arg;
+    return file_restore_mail(restoration, event);
 }
 
 static void basic_emit(void *arg, const struct basic_record *record)
@@ -399,7 +429,11 @@ static unsigned ordered_poll(uint64_t now, uint64_t timeout)
     return i;
 }
 
-void dp_service_poll(uint64_t now) { (void)ordered_poll(now, ordered_timeout); }
+void dp_service_poll(uint64_t now)
+{
+    (void)ordered_poll(now, ordered_timeout);
+    (void)file_restore_drain(restoration, DP_MAX_BURST, wall_ns(now));
+}
 
 static void complete_pending(struct service_worker *w, unsigned budget)
 {
@@ -493,27 +527,73 @@ static void detect_timer(struct dp_stage_ctx *ctx, uint64_t now)
     complete_pending(ctx->user_data, DP_MAX_BURST);
 }
 
+static uint16_t mail_port(uint16_t port)
+{
+    switch (rte_be_to_cpu_16(port)) {
+    case 25U:
+    case 587U:
+        return MAIL_SMTP_APP_ID;
+    case 110U:
+        return MAIL_POP3_APP_ID;
+    case 143U:
+        return MAIL_IMAP_APP_ID;
+    default:
+        return 0U;
+    }
+}
+
+static uint16_t mail_route(struct service_worker *w, const struct dp_flow *flow, uint8_t *dir)
+{
+    struct pkt_flow_key key;
+    const uint16_t detected = (uint16_t)flow->cl2.app_id;
+    if (flow_worker_origin_key(w->flow, flow, &key) && key.l4_proto == 6U) {
+        const uint16_t src = mail_port(key.src_port), dst = mail_port(key.dst_port);
+        if ((src == 0U) != (dst == 0U)) {
+            *dir ^= src != 0U;
+            return src != 0U ? src : dst;
+        }
+    }
+    return mail_parser_lookup(detected) != NULL ? detected : 0U;
+}
+
+static bool mail_reasm(struct service_worker *w, struct dp_flow *flow, uint8_t dir,
+                       const uint8_t *data, uint32_t length)
+{
+    const uint16_t mail = mail_route(w, flow, &dir);
+    if (mail == 0U) {
+        return false;
+    }
+    const uint32_t previous = flow->cl2.app_id;
+    flow->cl2.app_id = mail;
+    if (data != NULL) {
+        (void)mail_tcp_stream(w->mail, flow, mail, data, length, dir, flow->cl0.last_tsc);
+    } else {
+        mail_tcp_gap(w->mail, flow, dir, length, flow->cl0.last_tsc);
+    }
+    flow->cl2.app_id = previous;
+    return true;
+}
+
 static void tcp_deliver(void *arg, struct dp_flow *flow, uint8_t dir, const uint8_t *data,
                         uint32_t length, enum tcp_reasm_delivery mode)
 {
     struct service_worker *w = arg;
-    if (flow->cl2.app_id != DNS_APP_ID) {
-        return;
-    }
-    if (mode == TCP_REASM_STREAM) {
-        (void)dns_tcp_stream(w->dns, flow, data, length, dir, flow->cl0.last_tsc);
-    } else {
-        dns_tcp_gap(w->dns, flow, flow->cl0.last_tsc);
+    const uint64_t tsc = flow->cl0.last_tsc;
+    if (!mail_reasm(w, flow, dir, mode == TCP_REASM_STREAM ? data : NULL, length) &&
+        flow->cl2.app_id == DNS_APP_ID) {
+        if (mode == TCP_REASM_STREAM) {
+            (void)dns_tcp_stream(w->dns, flow, data, length, dir, tsc);
+        } else {
+            dns_tcp_gap(w->dns, flow, tsc);
+        }
     }
 }
 
 static void tcp_gap(void *arg, struct dp_flow *flow, uint8_t dir, uint32_t seq, uint32_t length)
 {
     struct service_worker *w = arg;
-    (void)dir;
     (void)seq;
-    (void)length;
-    if (flow->cl2.app_id == DNS_APP_ID) {
+    if (!mail_reasm(w, flow, dir, NULL, length) && flow->cl2.app_id == DNS_APP_ID) {
         dns_tcp_gap(w->dns, flow, flow->cl0.last_tsc);
     }
 }
@@ -523,6 +603,16 @@ static void session_close(void *arg, struct dp_flow *flow)
     struct service_worker *w = arg;
     w->errors += !tcp_reasm_release(w->tcp.worker, flow);
     dns_flow_close(w->dns, flow, flow->cl0.last_tsc);
+    if (flow->cl2.parser_state != NULL) {
+        uint8_t dir = 0U;
+        const uint16_t mail = mail_route(w, flow, &dir);
+        if (mail != 0U) {
+            const uint32_t previous = flow->cl2.app_id;
+            flow->cl2.app_id = mail;
+            mail_flow_close(w->mail, flow, flow->cl0.last_tsc);
+            flow->cl2.app_id = previous;
+        }
+    }
     basic_close(w->basic, flow->cl0.session_id);
     w->errors += !app_ndpi_flow_close(w->app, flow);
     engine_flow_release(w->detect.worker, flow);
@@ -573,6 +663,16 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     dns.emit = dns_emit;
     dns.arg = w;
     w->dns = dns_worker_create(&dns);
+    struct mail_config mail;
+    mail_config_default(&mail, clock_anchor.hz);
+    mail.sessions = SERVICE_MAIL_FLOWS;
+    mail.attach_max_bytes = SERVICE_FILE_BYTES;
+    mail.socket_id = socket;
+    mail.emit = mail_emit;
+    mail.emit_auth = mail_auth_emit;
+    mail.file = mail_file;
+    mail.arg = w;
+    w->mail = mail_worker_create(&mail);
     struct basic_config basic;
     if (!basic_config_default(&basic, clock_anchor.hz)) {
         return false;
@@ -609,7 +709,8 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     const struct tcp_reasm_output sink = {.deliver = tcp_deliver, .gap = tcp_gap, .opaque = w};
     w->tcp.worker = tcp_reasm_worker_create(&tcp, &sink);
     w->tcp.timer_budget = 16U;
-    return w->app != NULL && w->dns != NULL && w->basic != NULL && w->tcp.worker != NULL;
+    return w->app != NULL && w->dns != NULL && w->mail != NULL && w->basic != NULL &&
+           w->tcp.worker != NULL;
 }
 
 static bool owns_sessions(uint8_t role)
@@ -649,7 +750,15 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
     dhcp.emit = capture_dhcp;
     ordered_dhcp = basic_worker_create(&dhcp);
     threshold = rule_db == NULL ? NULL : engine_threshold_create((int)rte_socket_id(), true);
-    if (ordered_dhcp == NULL || (rule_db != NULL && threshold == NULL)) {
+    const struct file_restore_config file_cfg = {
+        .max_bytes = SERVICE_FILE_BYTES,
+        .active_files = SERVICE_FILE_SLOTS,
+        .queue_slots = SERVICE_FILE_QUEUE,
+        .idle_ns = UINT64_C(30000000000),
+        .socket_id = (int)rte_socket_id(),
+    };
+    restoration = file_restore_create(&file_cfg);
+    if (ordered_dhcp == NULL || (rule_db != NULL && threshold == NULL) || restoration == NULL) {
         return false;
     }
     stages[DECODE] = dp_decode_stage;
@@ -686,9 +795,9 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
             queues[count++] = &w->queue;
         }
     }
-    const struct dp_xdr_file_sink_config file_cfg = {
+    const struct dp_xdr_file_sink_config sink_cfg = {
         .dir = conf->xdr_dir, .device_id = id.device_id, .format = DP_XDR_FORMAT_JSONL};
-    files = dp_xdr_file_sink_create(&file_cfg);
+    files = dp_xdr_file_sink_create(&sink_cfg);
     const struct dp_xdr_policy policy = {.kinds = DP_XDR_ALL_KINDS,
                                          .sample_per_million = DP_XDR_SAMPLE_SCALE};
     if (files == NULL) {
@@ -786,7 +895,12 @@ bool dp_service_stop(struct dp_service_totals *totals)
         }
         dns_worker_destroy(w->dns, rte_rdtsc());
         w->dns = NULL;
+        mail_worker_destroy(w->mail, rte_rdtsc());
+        w->mail = NULL;
     }
+    (void)file_restore_drain(restoration, SERVICE_FILE_QUEUE, wall_ns(rte_rdtsc()));
+    file_restore_finish(restoration);
+    file_restore_destroy(restoration);
     if (output != NULL) {
         struct dp_output_stats stats = {0};
         dp_output_stop(output, &stats);

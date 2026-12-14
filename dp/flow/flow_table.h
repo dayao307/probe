@@ -156,6 +156,9 @@ void flow_worker_flush(struct flow_worker *worker);
 /* 仍有活跃或待回收会话时返回 false，不释放。 / Refuses to free active or retired flows. */
 bool flow_worker_destroy(struct flow_worker *worker);
 const struct flow_worker_stats *flow_worker_stats(const struct flow_worker *worker);
+/* 只在归属核读取该 Worker 仍持有的会话。 */
+bool flow_worker_origin_key(const struct flow_worker *worker, const struct dp_flow *flow,
+                            struct pkt_flow_key *key);
 
 /* 输入为已解码五元组（网络字节序），输出在原位。 / Consume decoded tuples
  * (network byte order); write results in place. */
