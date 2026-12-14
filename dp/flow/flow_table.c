@@ -1067,8 +1067,8 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
     flow_worker_process_ex(w, metas, packets, count);
 }
 
-void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas,
-                            const struct flow_packet *packets, uint16_t count)
+static void process_packets(struct flow_worker *w, struct pkt_meta *const *metas,
+                            const struct flow_packet *packets, uint16_t count, uint64_t *created)
 {
     struct pkt_flow_key keys[DP_MAX_BURST];
     const void *lookup[DP_MAX_BURST];
@@ -1155,6 +1155,9 @@ void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas
         if (flow == NULL) {
             flow = flow_create(w, metas[pos], &packets[pos], &keys[i], hashes[i], dirs[i],
                                &aging_budget);
+            if (flow != NULL && created != NULL) {
+                *created |= UINT64_C(1) << pos;
+            }
         }
         if (flow != NULL) {
             flow_touch(w, flow, metas[pos], &packets[pos], dirs[i]);
@@ -1173,13 +1176,19 @@ void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas
     }
 }
 
+void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas,
+                            const struct flow_packet *packets, uint16_t count)
+{
+    process_packets(w, metas, packets, count, NULL);
+}
+
 static int flow_stage_init(struct dp_stage_ctx *ctx)
 {
     return ctx != NULL && ctx->user_data != NULL ? 0 : -1;
 }
 
-static uint16_t flow_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
-                                   uint16_t count, uint8_t *next)
+uint16_t flow_stage_process_created(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                    uint16_t count, uint8_t *next, uint64_t *created)
 {
     struct pkt_meta *metas[DP_MAX_BURST];
     struct flow_packet infos[DP_MAX_BURST] = {0};
@@ -1197,8 +1206,17 @@ static uint16_t flow_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **p
             next[i] = DP_NEXT_CONTINUE;
         }
     }
-    flow_worker_process_ex(ctx->user_data, metas, infos, count);
+    if (created != NULL) {
+        *created = 0U;
+    }
+    process_packets(ctx->user_data, metas, infos, count, created);
     return count;
+}
+
+static uint16_t flow_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                   uint16_t count, uint8_t *next)
+{
+    return flow_stage_process_created(ctx, packets, count, next, NULL);
 }
 
 static void flow_stage_timer(struct dp_stage_ctx *ctx, uint64_t now_tsc)

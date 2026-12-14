@@ -409,6 +409,8 @@ static int apply_key(struct dp_conf *conf, const char *key, const char *value,
         rc = copy_optional_path(conf->spool_dir, sizeof(conf->spool_dir), value);
     } else if (strcmp(key, "detect.rules") == 0) {
         rc = copy_optional_path(conf->detect_rules, sizeof(conf->detect_rules), value);
+    } else if (strcmp(key, "detect.ioc_dir") == 0) {
+        rc = copy_optional_path(conf->ioc_dir, sizeof(conf->ioc_dir), value);
     } else if (strcmp(key, "run.ctl_socket") == 0) {
         rc = copy_optional_path(conf->ctl_socket, sizeof(conf->ctl_socket), value);
     } else if (strcmp(key, "run.stats_shm") == 0) {
@@ -552,6 +554,9 @@ int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err)
     }
     if (conf->detect_rules[0] != '\0' && conf->xdr_dir[0] == '\0') {
         return conf_fail(err, "detect.rules requires output.xdr_dir");
+    }
+    if (conf->ioc_dir[0] != '\0' && conf->xdr_dir[0] == '\0') {
+        return conf_fail(err, "detect.ioc_dir requires output.xdr_dir");
     }
     if (!dp_config_valid(&conf->runtime)) {
         return conf_fail(err, "runtime.* 配置无效");

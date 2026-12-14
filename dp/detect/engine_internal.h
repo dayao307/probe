@@ -80,7 +80,8 @@ struct engine_program {
     const struct rule_option *threshold;
     struct engine_bit_op *bit_ops;
     struct rule_span msg, classtype;
-    uint32_t buffers, flow_flags;
+    uint64_t buffers;
+    uint32_t flow_flags;
     uint16_t protocol;
     uint8_t count, bit_count, tcp_flags;
     bool noalert, has_tcp_flags;

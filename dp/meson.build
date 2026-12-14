@@ -98,13 +98,13 @@ subdir('file')
 
 probe_dp = executable(
   'probe-dp',
-  ['core/main/probe_dp.c', 'core/main/dp_service.c'],
+  ['core/main/probe_dp.c', 'core/main/dp_service.c', 'core/main/dp_ioc.c'],
   include_directories: [dp_include_dirs, flow_inc, include_directories('detect')],
   link_with: [dp_interfaces_lib, flow_lib, app_ndpi_library],
   dependencies: interface_dependencies + [decode_dep, xdr_dep, tcp_reasm_dep, dns_dep, mail_dep,
                                            basic_dep, engine_dep, file_dep, http2_dep, ndpi_dep,
                                            tls_dep, remote_dep, db_dep, auth_dep, ftp_dep, smb_dep,
-                                           yyjson_dep],
+                                           yyjson_dep, ioc_dep],
   c_args: interface_c_args,
   install: false,
 )

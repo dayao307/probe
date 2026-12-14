@@ -9,11 +9,13 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import sys
 from tempfile import TemporaryDirectory
 import uuid
+import zlib
 
-from run import MODE_CPUS, ROOT, read_pcap, run_probe
+from run import MODE_CPUS, ROOT, read_pcap, read_pcap_frames, run_probe
 
 sys.path.insert(0, str(ROOT / "dp/output"))
 from test_clickhouse import IMAGE, docker, reserved_port, wait_for_server
@@ -21,12 +23,36 @@ from test_clickhouse import IMAGE, docker, reserved_port, wait_for_server
 MODES = ("rtc", "pipeline3")
 SCHEMA = ROOT / "schema/gen/clickhouse.sql"
 RULES = ROOT / "tests/detect/t13.rules"
-RULE_CATEGORIES = {int(sid): category for category, sid in re.findall(
-    r'msg:"T13 ([a-z0-9-]+)";.*?sid:(\d+);', RULES.read_text(encoding="utf-8"))}
+ATTACK_SIDS = {
+    "vulnerability-exploitation": (42001,) * 3,
+    "sql-injection": (42002,) * 3,
+    "xss": (42003,) * 3,
+    "command-injection": (42004,) * 3,
+    "file-inclusion": (42005,) * 3,
+    "webshell": (42006,) * 3,
+    "trojan-c2": (42007,) * 3,
+    "worm": (42008,) * 3,
+    "cryptomining": (42009,) * 3,
+    "scanning": (42016, 42017, 42018, 42019, 42020, 42010),
+    "brute-force": (42011, 42012, 42013),
+    "dos-ddos": (42021, 42014, 42022, 42023, 42024, 42015),
+}
 TIME_CONTROLS = tuple(ROOT / "tests/pcap/protocols/behavior-controls" / f"spaced-{name}.pcap"
                       for name in ("syn", "dns"))
 SCAN = ROOT / "tests/pcap/attacks/scanning/sample-01.pcap"
 DHCP = ROOT / "tests/pcap/protocols/dhcp/broadcast-replies.pcap"
+IOC = ROOT / "tests/pcap/protocols/ioc/t43-ioc.pcap"
+IOC_IPS = ("192.0.2.1", "198.51.100.14", "2001:db8:1::2")
+IOC_FIELDS = {
+    "dns/sample-01.pcap": ((2, "sample1.test"),),
+    "http-1x/t31-split.pcap": ((2, "split.example.test"),
+                              (4, "http://split.example.test/split/path"),
+                              (7, hashlib.sha256(b"abcdefghijklmnopqrstuvwxyz").hexdigest())),
+    "tls-ssl/t33-certificate.pcap": (
+        (2, "probe.fixture"), (8, "2e69d70ae69ab605ef8e8b948b0dbd5f"),
+        (9, "084f01263cc1fb5649879a851841816a966888fa"),
+        (10, "4305b08f7202eeeca54fa59627a9b40ace3f6623b4649d567063caf99aee6249")),
+}
 BASIC_EXPECTED = {**dict.fromkeys(("arp", "icmp", "ntp", "snmp"), "basic"),
                   "dhcp": "dhcp", "dns": "dns"}
 MAIL_PROTOCOLS = ("smtp", "pop3", "imap")
@@ -52,6 +78,11 @@ BUFFER_SMOKE = {
                               42905),
     "quic/t33-reordered-initial.pcap": ('udp', 'tls.sni; content:"quic.fixture"', 42906),
     "ftp/passive.pcap": ('tcp', 'file.data; content:"probe123"', 42907),
+    "ftp/active.pcap": ('tcp', 'ftp.filename; content:"next.bin"', 42908),
+    "ssh/t37-handshake.pcap": ('tcp', 'remote.client_version; content:"SSH-2.0-TestClient"', 42909),
+    "mysql/queries.pcap": ('tcp', 'db.sql; content:"SELECT 1"', 42910),
+    "ldap/bind.pcap": ('tcp', 'auth.user; content:"Li, Mei"', 42911),
+    "smb-cifs/ntlm-login.pcap": ('tcp', 'smb.host; content:"WS-01"', 42912),
 }
 APP_EXPECTED = {
     **dict.fromkeys(("ssh", "telnet", "rdp", "vnc"), "remote"),
@@ -63,6 +94,7 @@ APP_EXPECTED = {
 APP_SMOKE = tuple(ROOT / "tests/pcap/protocols" / name for name in
                   ("ssh/t37-handshake.pcap", "mysql/queries.pcap", "ldap/bind.pcap",
                    "kerberos/tgs-udp.pcap", "radius/access.pcap", "ftp/passive.pcap",
+                   "ftp/active.pcap",
                    "tftp/read.pcap", "smb-cifs/ntlm-login.pcap", "telnet/t37-handshake.pcap",
                    "vnc/t37-handshake.pcap", "ntlm/smb-guest-fallback.pcap"))
 APP_MASKED = {"remote_user", "db_user", "db_sql", "auth_user", "auth_domain", "auth_service",
@@ -112,7 +144,7 @@ def normalize(value, type_name):
         return "" if value is None else value
     if type_name == "Bool":
         return bool(value)
-    if type_name.startswith(("UInt", "DateTime64")):
+    if type_name.startswith(("UInt", "Int", "DateTime64")):
         return 0 if value is None else int(value)
     if type_name.startswith("Float"):
         return 0.0 if value is None else float(value)
@@ -199,8 +231,7 @@ def check_secure(capture, rows):
                       key=lambda r: r["out_seq"])
     assert len(observed) == len(expected), (observed, expected)
     for got, want in zip(observed, expected):
-        diff = {k: (got.get(k), v) for k, v in want.items()
-                if k != "tls_cert_self_signed" and got.get(k) != v}
+        diff = {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v}
         assert not diff, diff
 
 
@@ -238,24 +269,87 @@ def check_basic(capture, rows):
         assert not diff, diff
 
 
-def check_t13_alerts(sample, rows):
+def write_ioc_fixture(work, fields):
+    if fields:
+        records = [(kind, 0, value.encode()) for kind, value in fields]
+        limits = (0, 0, 0, 0, len(records), 4096)
+    else:
+        networks = map(ipaddress.ip_network, ("192.0.2.1", "198.51.100.0/24", "2001:db8:1::/48"))
+        records = [(int(net.version == 6), net.prefixlen, net.network_address.packed)
+                   for net in networks]
+        limits = (2, 1, 1, 8, 0, 0)
+    body = b"".join(struct.pack("<BBHI", kind, depth, len(key), index) + key
+                    for index, (kind, depth, key) in enumerate(records, 1))
+    header = struct.pack("<4sHH7IQI16x", b"PIOC", 1, 0, len(records), *limits, len(body),
+                         zlib.crc32(body))
+    (work / "ioc.pioc").write_bytes(header + body)
+    (work / "ioc.meta.jsonl").write_text("".join(
+        json.dumps({"id": i, "source": "T43 fixture", "threat_type": "test", "confidence": 80 + i})
+        + "\n" for i in range(1, len(records) + 1)), encoding="utf-8")
+
+
+def check_ioc(rows, fields):
+    alerts = sorted((r for r in rows if r["record_type"] == "alert" and
+                     r.get("ioc_source") == "T43 fixture"), key=lambda r: r["rule_id"])
+    indicators = tuple(value for _, value in fields) if fields else IOC_IPS
+    assert [(r["rule_id"], r["ioc"], r["ioc_source"], r["confidence"], r["category"])
+            for r in alerts] == [(i, ip, "T43 fixture", 80 + i, "test")
+                                 for i, ip in enumerate(indicators, 1)], alerts
+    sessions = {r["session_id"]: r for r in rows if r["record_type"] == "session" and r["is_final"]}
+    if fields:
+        assert len({r["session_id"] for r in alerts}) == 1
+        assert alerts[0]["session_id"] in sessions
+        if any(kind == 7 for kind, _ in fields):
+            assert alerts[-1]["record_id"].endswith("-file")
+    else:
+        assert alerts[0]["session_id"] == alerts[1]["session_id"] != alerts[2]["session_id"]
+        counts = Counter(r["session_id"] for r in alerts)
+        for alert in alerts:
+            session = sessions[alert["session_id"]]
+            assert session["alert_count"] == counts[alert["session_id"]]
+            assert (alert["src_ip"], alert["dst_ip"]) == (session["src_ip"], session["dst_ip"])
+
+
+def ipv4_tuple(frame):
+    header = 14
+    assert frame[12:14] == b"\x08\x00"
+    proto = frame[header + 9]
+    src = str(ipaddress.IPv4Address(frame[header + 12:header + 16]))
+    dst = str(ipaddress.IPv4Address(frame[header + 16:header + 20]))
+    transport = header + 4 * (frame[header] & 15)
+    ports = struct.unpack_from("!HH", frame, transport) if proto in (6, 17) else (0, 0)
+    return src, dst, *ports, proto
+
+
+def check_t13_alerts(sample, capture, rows):
     alerts = [row for row in rows if row["record_type"] == "alert"]
     if sample["kind"] == "attack":
-        assert alerts, "no T13 alert"
-        assert {RULE_CATEGORIES.get(row["rule_id"]) for row in alerts} == {sample["category"]}, (
-            sample["category"], [row["rule_id"] for row in alerts])
+        category = sample["category"]
+        sid = ATTACK_SIDS[category][int(capture.stem.rsplit("-", 1)[1]) - 1]
+        assert [(row["rule_id"], row["rule_name"], row.get("category")) for row in alerts] == [
+            (sid, f"T13 {category}", category)], alerts
+        packets = read_pcap_frames(capture)
+        trigger = 5 if category == "scanning" else 11 if category == "dos-ddos" else 0
+        timestamp, frame = packets[trigger]
+        want = ipv4_tuple(frame)
+        keys = ("src_ip", "dst_ip", "src_port", "dst_port", "proto")
+        alert = alerts[0]
+        assert alert["ts"] == timestamp, (alert, timestamp)
+        assert tuple(alert.get(key, 0) for key in keys) == want, (alert, want)
         final = {row["session_id"]: row for row in rows
                  if row["record_type"] == "session" and row["is_final"]}
-        counts = Counter(row["session_id"] for row in alerts)
-        for session, count in counts.items():
-            assert session in final and final[session]["alert_count"] == count, (session, count)
+        session = final[alert["session_id"]]
+        assert tuple(session.get(key, 0) for key in keys) == want, (session, want)
+        assert {key: row.get("alert_count", 0) for key, row in final.items()
+                if row.get("alert_count", 0)} == {alert["session_id"]: 1}
     elif sample["kind"] == "protocol":
         assert not alerts, [row["rule_id"] for row in alerts]
 
 
-def replay(binary, captures, root, port, manifest=None):
+def replay(binary, captures, root, port, manifest=None, ioc_fields=False):
     all_rows, failures = [], 0
     for index, capture in enumerate(captures):
+        fields = IOC_FIELDS.get(f"{capture.parent.name}/{capture.name}", ()) if ioc_fields else ()
         rows_by_mode = {}
         for mode in MODES:
             work = root / str(index) / mode
@@ -275,6 +369,11 @@ def replay(binary, captures, root, port, manifest=None):
                 rules.write_text(
                     f'alert {proto} any any -> any any (msg:"Parsed buffer"; {term}; sid:{sid}; rev:1;)\n')
             extra = [f"output.xdr_dir = {dest}", f"detect.rules = {rules}"]
+            if capture == IOC or fields:
+                write_ioc_fixture(work, fields)
+                extra += [f"detect.ioc_dir = {work}"]
+                if capture == IOC:
+                    extra += ["eal.memory_mb = 512"]
             if port:
                 extra += ["output.clickhouse_host = 127.0.0.1", f"output.clickhouse_port = {port}",
                           f"output.spool_dir = {work / 'spool'}"]
@@ -291,8 +390,10 @@ def replay(binary, captures, root, port, manifest=None):
                     assert xdr["clickhouse"] == len(rows), xdr
                 all_rows.extend(rows)
                 rows_by_mode[mode] = content(rows)
-                if manifest is not None and rules == RULES:
-                    check_t13_alerts(manifest[capture], rows)
+                if capture == IOC or fields:
+                    check_ioc(rows, fields)
+                elif manifest is not None and rules == RULES:
+                    check_t13_alerts(manifest[capture], capture, rows)
                 if capture in TIME_CONTROLS:
                     assert not any(row["record_type"] == "alert" for row in rows), (
                         "capture timestamps place packets outside the detection window")
@@ -312,24 +413,27 @@ def replay(binary, captures, root, port, manifest=None):
                     assert summary["tls"]["pool_full"] == 0, summary["tls"]
                 elif capture.parent.name in APP_EXPECTED:
                     check_app(capture, rows)
+                    if capture.parent.name == "ftp":
+                        assert summary["ftp"]["ordered_timeout"] == 0, summary["ftp"]
                 elif capture.parent.name in {"http-1x", "http-2"}:
                     check_http(capture, rows)
                     assert summary["http"]["pool_full"] == 0, summary["http"]
                     if capture in HTTP_SMOKE:
-                        alerts = [r for r in rows if r["record_type"] == "alert"]
+                        alerts = [r for r in rows if r["record_type"] == "alert" and not r.get("ioc")]
                         assert [r["rule_id"] for r in alerts] == [42901], alerts
                         sessions = {r["session_id"] for r in rows if r["record_type"] == "http"}
                         assert {r["session_id"] for r in alerts} == sessions, alerts
                 if buffer_rule:
-                    alerts = [r for r in rows if r["record_type"] == "alert"]
+                    alerts = [r for r in rows if r["record_type"] == "alert" and not r.get("ioc")]
                     assert [r["rule_id"] for r in alerts] == [buffer_rule[2]], alerts
-                    if capture.parent.name == "ftp":
+                    if buffer_rule[2] == 42907:
                         ids = {r["ftp_data_session_id"] for r in rows if "ftp_data_session_id" in r}
                         sessions = {r["session_id"] for r in rows if r["record_type"] == "session"
                                     and r["session_id"].rsplit("-", 1)[-1] in ids}
                     else:
+                        kind = APP_EXPECTED.get(capture.parent.name)
                         sessions = {r["session_id"] for r in rows
-                                    if r["record_type"] in {"dns", "tls", "quic"}}
+                                    if r["record_type"] in {"dns", "tls", "quic", kind}}
                     assert {r["session_id"] for r in alerts} == sessions, alerts
             except (AssertionError, RuntimeError) as error:
                 failures += 1
@@ -386,24 +490,35 @@ def main():
                                                          Path(directory) / "ordered", port)
                 rows.extend(ordered_rows)
                 failures += ordered_failures
+                ioc_rows, ioc_failures = replay(args.binary.resolve(), (IOC,),
+                                                 Path(directory) / "ioc", port)
+                rows.extend(ioc_rows)
+                failures += ioc_failures
                 mail_rows, mail_failures = replay(args.binary.resolve(), MAIL_SMOKE,
                                                    Path(directory) / "mail", port)
                 rows.extend(mail_rows)
                 failures += mail_failures
                 http_rows, http_failures = replay(args.binary.resolve(), HTTP_SMOKE + HTTP_GAPS,
-                                                   Path(directory) / "http", port)
+                                                   Path(directory) / "http", port, ioc_fields=True)
                 rows.extend(http_rows)
                 failures += http_failures
                 secure_samples = tuple(ROOT / "tests/pcap/protocols" / name
-                                       for name in BUFFER_SMOKE if not name.startswith("dns/"))
+                                       for name in BUFFER_SMOKE
+                                       if name.split("/")[0] in SECURE_EXPECTED)
                 secure_rows, secure_failures = replay(args.binary.resolve(), secure_samples,
-                                                       Path(directory) / "secure", port)
+                                                       Path(directory) / "secure", port,
+                                                       ioc_fields=True)
                 rows.extend(secure_rows)
                 failures += secure_failures
                 app_rows, app_failures = replay(args.binary.resolve(), APP_SMOKE,
                                                 Path(directory) / "application", port)
                 rows.extend(app_rows)
                 failures += app_failures
+                dns_ioc_rows, dns_ioc_failures = replay(
+                    args.binary.resolve(), (captures[0],), Path(directory) / "dns-ioc", port,
+                    ioc_fields=True)
+                rows.extend(dns_ioc_rows)
+                failures += dns_ioc_failures
         if port:
             count = read_clickhouse(container, rows)
             print(f"ClickHouse: {count} rows match every generated DDL column")

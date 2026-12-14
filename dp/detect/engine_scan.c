@@ -27,7 +27,8 @@ struct engine_worker {
     struct mpm_worker_scratch *mpm;
     struct engine_regex_scratch *regex;
     struct engine_state state;
-    uint32_t candidates, ready, literal_work, regex_work, term_work;
+    uint64_t ready;
+    uint32_t candidates, literal_work, regex_work, term_work;
     uint32_t profile_next;
     bool hugepages, candidate_limit, work_limit;
     struct engine_stats stats;
@@ -194,7 +195,7 @@ static int collect_candidate(const struct mpm_match *match, void *arg)
         w->stats.scan_errors++;
         return 1;
     }
-    const uint32_t required = w->db->programs[match->id].buffers;
+    const uint64_t required = w->db->programs[match->id].buffers;
     if ((w->ready & required) != required)
         return 0;
     if (w->candidates == ENGINE_MAX_CANDIDATES) {
@@ -406,14 +407,14 @@ static void scan(struct engine_worker *w, const struct detect_buf *buffers, uint
         return;
     }
     const struct detect_buf *views[ENGINE_BUFFER_COUNT] = {0};
-    uint32_t seen = 0, ready = 0;
+    uint64_t seen = 0, ready = 0;
     for (uint32_t i = 0; i < count; i++) {
         const struct detect_buf *b = &buffers[i];
         if (b->buffer_id >= ENGINE_BUFFER_COUNT || !detect_buf_valid(b)) {
             w->stats.invalid_buffers++;
             continue;
         }
-        const uint32_t bit = UINT32_C(1) << b->buffer_id;
+        const uint64_t bit = UINT64_C(1) << b->buffer_id;
         if ((seen & bit) != 0) {
             w->stats.invalid_buffers++;
             return;

@@ -69,6 +69,7 @@ output.clickhouse_host = 127.0.0.1
 output.clickhouse_port = 8123
 output.spool_dir = /data/probe/spool
 detect.rules = /etc/probe/detect.rules
+detect.ioc_dir = /etc/probe/ioc
 ```
 
 - 文件目录绝对路径必填；ClickHouse 主机、端口和实例独占溢出目录必须一起设置；规则文件可省略，不配置规则则不扫描。
@@ -76,9 +77,10 @@ detect.rules = /etc/probe/detect.rules
 - 各会话核预分配 1024 会话和 256 个事件槽；输出准备器为所有目的地统一生成 `boot_id/out_seq`，ClickHouse 溢出重放沿用原有批次，不重新发号。退出 JSON 中的 `xdr.ended` 独立汇总流表关闭计数；与 `xdr.final`、`xdr.written`、`xdr.out_seq` 和 ClickHouse 交付计数核对。
 - SMTP/POP3/IMAP 常用端口用于确定服务端方向，包括从服务端问候开始的抓包；邮件与认证话单沿用统一脱敏策略。邮件附件还原由管理核消费，不写入文件仓库；每实例预分配 8 个槽、每槽 4 MiB，事件队列上限 1024。
 - HTTP/1.x 与 HTTP/2 共用每会话核 32 个预分配解析槽；前 8 KiB 用于区分 HTTP/1.x、拆分的 HTTP/2 前导和明文 h2c 升级。关闭前冲刷仍有缺口的 HTTP 重组流。检测使用同一个入口包最多四份事务视图，每个缓冲区最多 8 KiB，同一规则对同一包只计一次。
-- TLS 与 QUIC Initial 共用每会话核 32 个预分配解析槽。TLS 使用重组字节流，QUIC 使用完整 UDP 载荷。检测接入 DNS 查询名、TLS SNI/JA3/证书主题和 QUIC SNI。证书自签名校验需要 OpenSSL 分配，当前生产 Worker 不执行此校验。
-- 远程访问、数据库、认证、FTP/TFTP 和 SMB 使用常用服务端口或关联表接入生产路径。FTP/TFTP 与 SMB 文件事件进入有界还原队列；HTTP 响应体、FTP/TFTP 数据、SMB 数据与 MIME 附件数据接入 `file.data`。FTP/TFTP 关联表共享不等于有序：两条流分布在不同会话核时，尚未保证数据首包在控制命令发布关联条目之后处理。
-- IOC 生产注册须评审 [T43 数据面接线申请](../../docs/interface-change/T43-IOC数据面接线.md)；其余应用字段专用检测缓冲区尚未接入规则引擎。多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
+- TLS 与 QUIC Initial 共用每会话核 32 个预分配解析槽。TLS 使用重组字节流，QUIC 使用完整 UDP 载荷。检测接入 DNS 查询名、TLS SNI/JA3/证书主题和 QUIC SNI。Worker 将证书 DER 复制到有界预分配槽；输出线程执行 OpenSSL 自签名校验并把结果写入两种目的地共用的话单。槽满时计数并省略该字段。
+- 远程访问、数据库、认证、FTP/TFTP 和 SMB 使用常用服务端口或关联表接入生产路径，协议字段映射到专用检测缓冲区。FTP/TFTP 与 SMB 文件事件进入有界还原队列；HTTP 响应体、FTP/TFTP 数据、SMB 数据与 MIME 附件数据接入 `file.data`。FTP 主动模式数据连接首次未认领时按入口票号有限重试，不改变双会话核分流；超时降级计数。
+- 按已批准的 [T43 数据面接线申请](../../docs/interface-change/T43-IOC数据面接线.md)，配置 `detect.ioc_dir` 后启动时加载该目录的 `ioc.pioc` 与 `ioc.meta.jsonl`。两种调度共用新建会话 IP、DNS、HTTP、TLS 和还原文件哈希的匹配路径；告警使用既有 `ioc`、`ioc_source`、`confidence` 与 `category` 字段。冻结 schema 不含家族和标签列。
+- 多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
 
 #### 设计决策
 

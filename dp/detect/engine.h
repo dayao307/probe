@@ -7,7 +7,7 @@
 #include "dp_stage.h"
 #include "rule.h"
 
-#define ENGINE_BUFFER_COUNT ((uint32_t)RULE_BUFFER_FILE_DATA + 1U)
+#define ENGINE_BUFFER_COUNT ((uint32_t)RULE_BUFFER_COUNT)
 #define ENGINE_MAX_RULES 65536U
 #define ENGINE_MAX_CANDIDATES 1024U
 #define ENGINE_MAX_VIEWS 4U

@@ -92,6 +92,7 @@ struct dp_conf {
     uint16_t clickhouse_port;
     char spool_dir[DP_CONF_PATH_MAX];
     char detect_rules[DP_CONF_PATH_MAX];
+    char ioc_dir[DP_CONF_PATH_MAX];
     /* T20 第 3 部分：管理线程 / Part 3: management thread. */
     /* Unix Socket 控制协议路径，空表示关闭 / Control socket path; empty disables it. */
     char ctl_socket[DP_CONF_SOCK_PATH_MAX];

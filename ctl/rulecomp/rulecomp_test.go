@@ -156,7 +156,7 @@ func TestTamperedAndInvalidImages(t *testing.T) {
 }
 
 func TestCompileErrors(t *testing.T) {
-	if _, err := Compile([]byte(sampleRules), Options{BufferModes: map[uint16]Mode{40: ModeBlock}}); err == nil {
+	if _, err := Compile([]byte(sampleRules), Options{BufferModes: map[uint16]Mode{uint16(MaxBuffers): ModeBlock}}); err == nil {
 		t.Fatalf("out of range buffer accepted")
 	}
 	if _, err := Compile([]byte(sampleRules), Options{DefaultMode: Mode(9)}); err == nil {

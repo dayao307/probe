@@ -11,6 +11,7 @@ struct dp_service_totals {
     uint64_t threshold_limits, dhcp_full, dhcp_expired;
     uint64_t web_full, web_buffer_limits;
     uint64_t secure_full;
+    uint64_t ftp_ordered_timeout;
 };
 
 bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *plan,

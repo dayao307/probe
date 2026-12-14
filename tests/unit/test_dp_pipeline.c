@@ -662,8 +662,8 @@ static void test_ordered_commit(void **state)
 {
     struct dp_ordered order;
     _Atomic uint64_t cells[2];
-    uint64_t first, second, third, fourth, ticket;
-    uint16_t token;
+    uint64_t first = 0U, second = 0U, third = 0U, fourth = 0U, ticket = 0U;
+    uint16_t token = 0U;
     (void)state;
 
     assert_false(dp_ordered_init(&order, cells, 3U));
