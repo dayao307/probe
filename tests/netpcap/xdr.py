@@ -4,6 +4,7 @@
 import argparse
 from collections import Counter
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import ipaddress
 import json
 import os
@@ -12,6 +13,7 @@ import re
 import struct
 import sys
 from tempfile import TemporaryDirectory
+from threading import Thread
 from time import perf_counter
 import uuid
 import zlib
@@ -253,6 +255,45 @@ def check_rule_free_tls(binary, work):
     rows = file_rows(dest, summary["xdr"])
     check_secure(capture, rows)
     assert all(r["ts"] in timestamps for r in rows if r["record_type"] == "tls"), rows
+
+
+def check_spool_restart(binary, capture, work):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    failed, recovered = work / "failed", work / "recovered"
+    failed.mkdir(parents=True)
+    recovered.mkdir()
+    sock, port = reserved_port()
+    spool = work / "spool"
+    extra = ["output.clickhouse_host = 127.0.0.1", f"output.clickhouse_port = {port}",
+             f"output.spool_dir = {spool}"]
+    with sock:
+        try:
+            run_probe(binary, [capture], failed, 0, extra=[
+                *extra, f"output.xdr_dir = {failed / 'xdr'}"])
+        except RuntimeError as error:
+            assert "data-plane service did not flush all records" in str(error), error
+        else:
+            raise AssertionError("ClickHouse unavailable but replay succeeded")
+    with HTTPServer(("127.0.0.1", port), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            dest = recovered / "xdr"
+            summary = run_probe(binary, [capture], recovered, 0, extra=[
+                *extra, f"output.xdr_dir = {dest}"])
+            rows = file_rows(dest, summary["xdr"])
+            assert rows and summary["xdr"]["clickhouse"] == 2 * len(rows), summary
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def check_app(capture, rows):
@@ -523,6 +564,7 @@ def main():
                                     report_timing=args.sanitizer_subset)
             if not args.manifest and not args.sanitizer_subset:
                 check_rule_free_tls(args.binary.resolve(), Path(directory) / "rule-free")
+                check_spool_restart(args.binary.resolve(), captures[0], Path(directory) / "spool")
                 assert Counter(row["record_type"] for row in rows) == {
                     "session": 2 * len(MODES), "dns": len(MODES), "alert": 2 * len(MODES),
                     "http": len(MODES)}

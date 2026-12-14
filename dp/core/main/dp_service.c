@@ -2359,7 +2359,11 @@ bool dp_service_stop(struct dp_service_totals *totals)
         totals->clickhouse = stats.clickhouse_delivered;
         ok &= stats.invalid == 0U && stats.prepare_errors == 0U;
         if (clickhouse) {
-            ok &= stats.clickhouse_errors == 0U && stats.spool_pending == 0U;
+            ok &= stats.clickhouse_errors == 0U && stats.spool_errors == 0U &&
+                  stats.spool_pending == 0U;
+            for (size_t i = 0U; i < RTE_DIM(stats.spool_dropped); i++) {
+                ok &= stats.spool_dropped[i] == 0U;
+            }
         }
     }
     if (xdr != NULL) {
@@ -2403,5 +2407,5 @@ bool dp_service_stop(struct dp_service_totals *totals)
     dp_xdr_destroy(xdr);
     dp_xdr_file_sink_destroy(files);
     return ok && totals->ended == totals->final &&
-           (!clickhouse || totals->clickhouse == totals->written);
+           (!clickhouse || totals->clickhouse >= totals->written);
 }
