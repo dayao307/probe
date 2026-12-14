@@ -23,6 +23,9 @@ SCHEMA = ROOT / "schema/gen/clickhouse.sql"
 RULES = ROOT / "tests/detect/t13.rules"
 TIME_CONTROLS = tuple(ROOT / "tests/pcap/protocols/behavior-controls" / f"spaced-{name}.pcap"
                       for name in ("syn", "dns"))
+SCAN = ROOT / "tests/pcap/attacks/scanning/sample-01.pcap"
+DHCP = ROOT / "tests/pcap/protocols/dhcp/broadcast-replies.pcap"
+DHCP_EXPECTED = ROOT / "tests/pcap/expected/protocols/dhcp/broadcast-replies.basic.jsonl"
 TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
           "rtt_client_us", "rtt_server_us", "first_resp_ms"}
 RUN_IDS = {"boot_id", "out_seq", "record_id", "session_id"}
@@ -131,6 +134,9 @@ def replay(binary, captures, root, port):
                 assert summary["ports"][0]["ipackets"] == len(read_pcap(capture)), summary
                 xdr = summary["xdr"]
                 rows = file_rows(dest, xdr)
+                ordered = summary["ordered"]
+                assert not any(ordered[key] for key in ("rejected", "expired", "worker_full",
+                                                        "late", "dhcp_full")), ordered
                 if port:
                     assert xdr["clickhouse"] == len(rows), xdr
                 all_rows.extend(rows)
@@ -138,6 +144,21 @@ def replay(binary, captures, root, port):
                 if capture in TIME_CONTROLS:
                     assert not any(row["record_type"] == "alert" for row in rows), (
                         "capture timestamps place packets outside the detection window")
+                elif capture == SCAN:
+                    alerts = [row for row in rows if row["record_type"] == "alert"]
+                    assert [(row["rule_id"], row["src_port"]) for row in alerts] == [(42016, 40005)]
+                    by_session = {row["session_id"]: row for row in rows
+                                  if row["record_type"] == "session" and row["is_final"]}
+                    trigger = by_session[alerts[0]["session_id"]]
+                    assert trigger["src_port"] == 40005 and trigger["alert_count"] == 1
+                elif capture == DHCP:
+                    expected = list(map(json.loads, DHCP_EXPECTED.read_text().splitlines()))
+                    observed = sorted((r for r in rows if r["record_type"] == "dhcp"),
+                                      key=lambda r: r["txn_seq"])
+                    assert len(observed) == len(expected)
+                    for got, want in zip(observed, expected):
+                        assert all(got.get(k) == v for k, v in want.items() if k not in TIMING), (
+                            got, want)
             except (AssertionError, RuntimeError) as error:
                 failures += 1
                 print(f"FAIL: {mode} {capture.relative_to(ROOT)}: {error}", flush=True)
@@ -188,6 +209,10 @@ def main():
                                                          Path(directory) / "controls", port)
                 rows.extend(control_rows)
                 failures += control_failures
+                ordered_rows, ordered_failures = replay(args.binary.resolve(), (SCAN, DHCP),
+                                                         Path(directory) / "ordered", port)
+                rows.extend(ordered_rows)
+                failures += ordered_failures
         if port:
             count = read_clickhouse(container, rows)
             print(f"ClickHouse: {count} rows match every generated DDL column")

@@ -23,6 +23,7 @@
 #include <rte_lcore.h>
 #include <rte_malloc.h>
 #include <rte_mbuf.h>
+#include <rte_pause.h>
 #include <rte_rcu_qsbr.h>
 
 #include "dp_cfgsw.h"
@@ -278,6 +279,12 @@ static uint64_t print_summary(const char *prefix, bool reta_equal)
                ",\"written\":%" PRIu64 ",\"clickhouse\":%" PRIu64 "}",
                g_service.ended, g_service.final, g_service.out_seq, g_service.written,
                g_service.clickhouse);
+        printf(",\"ordered\":{\"rejected\":%" PRIu64 ",\"expired\":%" PRIu64
+               ",\"worker_full\":%" PRIu64 ",\"late\":%" PRIu64 ",\"threshold_limits\":%" PRIu64
+               ",\"dhcp_full\":%" PRIu64 ",\"dhcp_expired\":%" PRIu64 "}",
+               g_service.ordered_rejected, g_service.ordered_expired, g_service.ordered_full,
+               g_service.ordered_late, g_service.threshold_limits, g_service.dhcp_full,
+               g_service.dhcp_expired);
     }
     printf("}\n");
     (void)fflush(stdout);
@@ -303,9 +310,21 @@ static void manage_until_stop(void)
 {
     uint64_t hz = rte_get_tsc_hz();
     uint64_t deadline = g_conf.duration_s == 0U ? 0U : rte_rdtsc() + hz * g_conf.duration_s;
+    uint64_t last_tick = 0U;
+    const bool service = has_service();
 
     for (;;) {
-        dp_mgmt_tick(&g_mgmt, PROBE_DP_MGMT_TICK_MS);
+        if (service) {
+            const uint64_t now = rte_rdtsc();
+            dp_service_poll(now);
+            if (now - last_tick >= hz / 1000U) {
+                dp_mgmt_tick(&g_mgmt, 0);
+                last_tick = now;
+            }
+            rte_pause();
+        } else {
+            dp_mgmt_tick(&g_mgmt, PROBE_DP_MGMT_TICK_MS);
+        }
         if (g_signal != 0 || all_workers_finished() || dp_mgmt_stop_requested(&g_mgmt) ||
             (deadline != 0U && rte_rdtsc() >= deadline)) {
             break;

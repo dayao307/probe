@@ -15,6 +15,7 @@
 #include <rte_mbuf_dyn.h>
 
 #include "../../app/app_ndpi.h"
+#include "../dp_ordered.h"
 #include "basic.h"
 #include "decode.h"
 #include "dns.h"
@@ -31,6 +32,13 @@
 #define SERVICE_RULE_BYTES (16U * 1024U * 1024U)
 #define SERVICE_FRAG_ENTRIES 64U
 #define SERVICE_FRAGS 16U
+#define SERVICE_ORDERED 4096U
+#define SERVICE_PENDING 256U
+#define SERVICE_EMPTY_TOKEN 1U
+#define SERVICE_TOKEN_BASE 2U
+
+_Static_assert(DP_CONF_MAX_LCORES *SERVICE_PENDING + SERVICE_TOKEN_BASE <= UINT16_MAX,
+               "ordered token must address every worker slot");
 
 enum service_stage { DECODE, FLOW, APP, TCP, DNS, BASIC, DETECT, COUNT, STAGE_COUNT };
 
@@ -41,6 +49,17 @@ struct service_rules {
     bool invalid;
 };
 
+struct service_pending {
+    _Atomic bool complete;
+    bool has_dhcp;
+    uint16_t count;
+    uint16_t matches[ENGINE_MAX_CANDIDATES];
+    struct engine_context context;
+    struct pkt_meta meta;
+    struct rte_mbuf *dhcp_packet;
+    struct basic_record dhcp;
+} __rte_cache_aligned;
+
 struct service_worker {
     struct dp_decode_worker decoder;
     struct dp_decode_reasm_entry fragments[SERVICE_FRAG_ENTRIES];
@@ -50,6 +69,9 @@ struct service_worker {
     struct dns_worker *dns;
     struct basic_worker *basic;
     struct engine_stage_ctx detect;
+    struct service_pending *pending, *collecting;
+    uint32_t pending_head, pending_tail;
+    uint64_t ordered_full, ordered_late;
     struct tcp_reasm_stage_state tcp;
     struct dp_reclaim_queue *reclaim;
     struct dp_stage_ctx ctx[STAGE_COUNT];
@@ -75,6 +97,42 @@ static uint8_t instance_id;
 static bool clickhouse;
 static int pcap_timestamp_offset;
 static uint64_t pcap_timestamp_flag;
+static int ordered_offset;
+static struct dp_ordered ordered;
+static _Atomic uint64_t ordered_cells[SERVICE_ORDERED];
+static struct basic_worker *ordered_dhcp;
+static struct engine_threshold_table *threshold;
+static struct engine_stats ordered_stats;
+static struct service_pending *ordered_dhcp_result;
+static uint64_t ordered_timeout;
+
+static inline uint64_t *entry_ticket(struct rte_mbuf *packet)
+{
+    return RTE_MBUF_DYNFIELD(packet, ordered_offset, uint64_t *);
+}
+
+static uint16_t ingress_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
+                                uint8_t *next)
+{
+    if (count > DP_MAX_BURST) {
+        return 0U;
+    }
+    uint64_t tickets[DP_MAX_BURST];
+    for (uint16_t i = 0U; i < count; i++) {
+        if (!dp_ordered_reserve(&ordered, &tickets[i])) {
+            tickets[i] = UINT64_MAX;
+        }
+    }
+    const uint16_t done = dp_decode_stage.process(ctx, packets, count, next);
+    for (uint16_t i = 0U; i < count; i++) {
+        if (i < done && next[i] == DP_NEXT_CONTINUE) {
+            *entry_ticket(packets[i]) = tickets[i];
+        } else if (tickets[i] != UINT64_MAX) {
+            (void)dp_ordered_publish(&ordered, tickets[i], SERVICE_EMPTY_TOKEN);
+        }
+    }
+    return done;
+}
 
 static void load_rule(const struct rule_record *record, void *arg)
 {
@@ -283,15 +341,156 @@ static void detect_alert(void *arg, const struct engine_alert *alert)
     (void)submit(w, hdr.length);
 }
 
+static void collect_match(void *arg, uint32_t id, const struct pkt_meta *meta,
+                          const struct engine_context *context)
+{
+    struct service_worker *w = arg;
+    struct service_pending *p = w->collecting;
+    (void)meta;
+    if (p != NULL && p->count < RTE_DIM(p->matches)) {
+        p->context = *context;
+        p->matches[p->count++] = (uint16_t)id;
+    }
+}
+
+static void capture_dhcp(void *arg, const struct basic_record *record)
+{
+    (void)arg;
+    ordered_dhcp_result->dhcp = *record;
+    ordered_dhcp_result->has_dhcp = true;
+}
+
+static unsigned ordered_poll(uint64_t now, uint64_t timeout)
+{
+    unsigned i;
+    if (ordered.cells == NULL) {
+        return 0U;
+    }
+    for (i = 0U; i < DP_MAX_BURST; i++) {
+        uint64_t ticket;
+        uint16_t token;
+        const enum dp_ordered_result result =
+            dp_ordered_take(&ordered, now, timeout, &ticket, &token);
+        if (result == DP_ORDERED_IDLE) {
+            break;
+        }
+        if (result != DP_ORDERED_READY || token == SERVICE_EMPTY_TOKEN) {
+            continue;
+        }
+        const unsigned slot = token - SERVICE_TOKEN_BASE;
+        struct service_pending *p =
+            &workers[slot / SERVICE_PENDING].pending[slot % SERVICE_PENDING];
+        uint16_t allowed = 0U;
+        for (uint16_t j = 0U; j < p->count; j++) {
+            const uint16_t id = p->matches[j];
+            if (engine_threshold_commit(threshold, rule_db, id, &p->meta, &p->context,
+                                        &ordered_stats)) {
+                p->matches[allowed++] = id;
+            }
+        }
+        p->count = allowed;
+        if (p->dhcp_packet != NULL) {
+            ordered_dhcp_result = p;
+            basic_dhcp_commit(ordered_dhcp, p->dhcp_packet);
+            rte_pktmbuf_free(p->dhcp_packet);
+        }
+        atomic_store_explicit(&p->complete, true, memory_order_release);
+    }
+    return i;
+}
+
+void dp_service_poll(uint64_t now) { (void)ordered_poll(now, ordered_timeout); }
+
+static void complete_pending(struct service_worker *w, unsigned budget)
+{
+    for (unsigned i = 0; i < budget && w->pending_tail != w->pending_head; i++) {
+        struct service_pending *p = &w->pending[w->pending_tail % SERVICE_PENDING];
+        if (!atomic_load_explicit(&p->complete, memory_order_acquire)) {
+            break;
+        }
+        if (p->has_dhcp) {
+            basic_emit(w, &p->dhcp);
+        }
+        for (uint16_t j = 0U; j < p->count; j++) {
+            engine_report_deferred(w->detect.worker, p->matches[j], &p->meta, detect_alert, w);
+        }
+        if (p->meta.flow != NULL) {
+            (void)dp_flow_inflight_release(p->meta.flow);
+        }
+        w->pending_tail++;
+    }
+}
+
+static bool is_dhcp(const struct pkt_meta *m)
+{
+    const uint16_t src = rte_be_to_cpu_16(m->key.src_port), dst = rte_be_to_cpu_16(m->key.dst_port);
+    return m->key.ip_version == 4U && m->key.l4_proto == 17U && (src == 67U || src == 68U) &&
+           (dst == 67U || dst == 68U) && (src == 67U || dst == 67U);
+}
+
 static uint16_t detect_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                uint8_t *next)
 {
-    const struct engine_stage_ctx *detect = ctx->user_data;
-    if (detect->worker != NULL) {
-        return dp_detect_stage.process(ctx, packets, count, next);
+    struct service_worker *w = ctx->user_data;
+    struct dp_stage_ctx detect_ctx = *ctx;
+    detect_ctx.user_data = &w->detect;
+    complete_pending(w, DP_MAX_BURST);
+    for (uint16_t i = 0U; i < count; i++) {
+        struct rte_mbuf *packet = packets[i];
+        const struct pkt_meta *meta = pkt_meta_from_mbuf_const(packet);
+        const uint64_t ticket = *entry_ticket(packet);
+        const uint32_t slot = w->pending_head % SERVICE_PENDING;
+        const bool room = w->pending_head - w->pending_tail < SERVICE_PENDING;
+        struct service_pending *p = room && ticket != UINT64_MAX ? &w->pending[slot] : NULL;
+        if (p != NULL) {
+            p->count = 0U;
+        } else if (!room && ticket != UINT64_MAX) {
+            w->ordered_full++;
+        }
+        w->collecting = p;
+        if (w->detect.worker != NULL) {
+            (void)dp_detect_stage.process(&detect_ctx, &packet, 1U, &next[i]);
+        }
+        w->collecting = NULL;
+        next[i] = DP_NEXT_CONTINUE;
+        if (ticket == UINT64_MAX) {
+            continue;
+        }
+        const bool dhcp = is_dhcp(meta);
+        uint16_t token = SERVICE_EMPTY_TOKEN;
+        if (p != NULL && (p->count != 0U || dhcp)) {
+            if (meta->flow != NULL && !dp_flow_inflight_acquire(meta->flow)) {
+                w->ordered_full++;
+            } else {
+                atomic_store_explicit(&p->complete, false, memory_order_relaxed);
+                p->meta = *meta;
+                p->has_dhcp = false;
+                p->dhcp_packet = dhcp ? packet : NULL;
+                if (dhcp) {
+                    rte_pktmbuf_refcnt_update(packet, 1);
+                }
+                token = (uint16_t)(SERVICE_TOKEN_BASE + w->index * SERVICE_PENDING + slot);
+            }
+        }
+        if (dp_ordered_publish(&ordered, ticket, token)) {
+            w->pending_head += token != SERVICE_EMPTY_TOKEN;
+        } else if (token != SERVICE_EMPTY_TOKEN) {
+            w->ordered_late++;
+            if (dhcp) {
+                rte_pktmbuf_free(packet);
+            }
+            if (meta->flow != NULL) {
+                (void)dp_flow_inflight_release(meta->flow);
+            }
+        }
     }
-    memset(next, DP_NEXT_CONTINUE, count);
     return count;
+}
+
+static void detect_timer(struct dp_stage_ctx *ctx, uint64_t now)
+{
+    (void)now;
+    complete_pending(ctx->user_data, DP_MAX_BURST);
 }
 
 static void tcp_deliver(void *arg, struct dp_flow *flow, uint8_t dir, const uint8_t *data,
@@ -381,9 +580,18 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     basic.emit = basic_emit;
     basic.arg = w;
     w->basic = basic_worker_create(&basic);
+    w->pending = rte_zmalloc_socket("ordered-pending", SERVICE_PENDING * sizeof(*w->pending),
+                                    RTE_CACHE_LINE_SIZE, socket);
+    if (w->pending == NULL) {
+        return false;
+    }
+    for (unsigned j = 0U; j < SERVICE_PENDING; j++) {
+        atomic_init(&w->pending[j].complete, false);
+    }
     if (rule_db != NULL) {
         w->detect = (struct engine_stage_ctx){
-            .worker = engine_worker_create_with_flowbit_slots(rule_db, socket, true, SERVICE_FLOWS),
+            .worker =
+                engine_worker_create_deferred(rule_db, socket, true, SERVICE_FLOWS, collect_match),
             .buffers = detect_buffers,
             .context = detect_context,
             .alert = detect_alert,
@@ -429,15 +637,32 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
                                        .ns0 = (uint64_t)now.tv_sec * UINT64_C(1000000000) +
                                               (uint64_t)now.tv_nsec,
                                        .hz = rte_get_tsc_hz()};
+    const struct rte_mbuf_dynfield ingress = {
+        .name = "probe_ordered_ticket", .size = sizeof(uint64_t), .align = _Alignof(uint64_t)};
+    ordered_offset = rte_mbuf_dynfield_register(&ingress);
+    struct basic_config dhcp;
+    if (ordered_offset < 0 || !basic_config_default(&dhcp, clock_anchor.hz) ||
+        !dp_ordered_init(&ordered, ordered_cells, RTE_DIM(ordered_cells))) {
+        return false;
+    }
+    ordered_timeout = clock_anchor.hz / 20U;
+    dhcp.emit = capture_dhcp;
+    ordered_dhcp = basic_worker_create(&dhcp);
+    threshold = rule_db == NULL ? NULL : engine_threshold_create((int)rte_socket_id(), true);
+    if (ordered_dhcp == NULL || (rule_db != NULL && threshold == NULL)) {
+        return false;
+    }
     stages[DECODE] = dp_decode_stage;
+    stages[DECODE].process = ingress_process;
     stages[FLOW] = flow_table_stage;
     stages[FLOW].init = session_init;
     stages[APP] = app_ndpi_stage;
     stages[TCP] = dp_tcp_reasm_stage;
     stages[DNS] = dp_dns_stage;
-    stages[BASIC] = basic_stage;
+    stages[BASIC] = basic_stage_without_dhcp;
     stages[DETECT] = dp_detect_stage;
     stages[DETECT].process = detect_process;
+    stages[DETECT].timer = detect_timer;
     stages[COUNT] = dp_count_stage;
     instance_id = (uint8_t)conf->instance_id;
     worker_count = plan->slot_count;
@@ -519,7 +744,7 @@ struct dp_stage_ctx *dp_service_contexts(uint16_t index, uint8_t role, struct dp
     w->ctx[TCP].user_data = &w->tcp;
     w->ctx[DNS].user_data = w->dns;
     w->ctx[BASIC].user_data = w->basic;
-    w->ctx[DETECT].user_data = &w->detect;
+    w->ctx[DETECT].user_data = w;
     w->ctx[COUNT].user_data = count;
     if (role == DP_LCORE_ROLE_DETECT) {
         return &w->ctx[COUNT];
@@ -530,10 +755,29 @@ struct dp_stage_ctx *dp_service_contexts(uint16_t index, uint8_t role, struct dp
 bool dp_service_stop(struct dp_service_totals *totals)
 {
     bool ok = true;
+    for (unsigned i = 0U; i < SERVICE_ORDERED / DP_MAX_BURST; i++) {
+        if (ordered_poll(rte_rdtsc(), 0U) < DP_MAX_BURST) {
+            break;
+        }
+    }
+    if (ordered.cells != NULL) {
+        totals->ordered_rejected = atomic_load_explicit(&ordered.rejected, memory_order_relaxed);
+        totals->ordered_expired = atomic_load_explicit(&ordered.expired, memory_order_relaxed);
+    }
+    const struct basic_stats *dhcp = basic_worker_stats(ordered_dhcp);
+    if (dhcp != NULL) {
+        totals->dhcp_full = dhcp->dhcp_full;
+        totals->dhcp_expired = dhcp->expired;
+    }
+    totals->threshold_limits = ordered_stats.threshold_limits;
     for (uint16_t i = 0U; i < worker_count; i++) {
         struct service_worker *w = &workers[i];
         dp_decode_worker_flush(&w->decoder);
         w->flushing = true;
+        complete_pending(w, SERVICE_PENDING);
+        totals->ordered_full += w->ordered_full;
+        totals->ordered_late += w->ordered_late;
+        ok &= w->pending_head == w->pending_tail;
         if (w->flow != NULL) {
             flow_worker_flush(w->flow);
             const struct flow_worker_stats *s = flow_worker_stats(w->flow);
@@ -577,8 +821,11 @@ bool dp_service_stop(struct dp_service_totals *totals)
         basic_worker_destroy(w->basic);
         engine_worker_destroy(w->detect.worker);
         rte_free(w->arena);
+        rte_free(w->pending);
         ok &= w->errors == 0U;
     }
+    engine_threshold_destroy(threshold);
+    basic_worker_destroy(ordered_dhcp);
     engine_db_destroy(rule_db);
     for (size_t i = 0U; i < rules.count; i++) {
         rule_free(rules.entries[i]);

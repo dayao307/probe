@@ -76,6 +76,8 @@ struct engine_alert {
 };
 
 typedef void (*engine_alert_fn)(void *arg, const struct engine_alert *alert);
+typedef void (*engine_match_fn)(void *arg, uint32_t rule_index, const struct pkt_meta *meta,
+                                const struct engine_context *context);
 
 /* 只接收 T40 解析对象；其生命周期覆盖 DB / T40 parser output must outlive the DB. */
 struct engine_db *engine_compile(const struct rule *const *rules, size_t count,
@@ -89,6 +91,13 @@ void engine_threshold_destroy(struct engine_threshold_table *table);
 bool engine_threshold_commit(struct engine_threshold_table *table, const struct engine_db *db,
                              uint32_t rule_index, const struct pkt_meta *meta,
                              const struct engine_context *context, struct engine_stats *stats);
+
+/* 所属核匹配与回填；提交结果仅包含规则标识，不保留匹配缓冲区。 */
+struct engine_worker *engine_worker_create_deferred(const struct engine_db *db, int socket_id,
+                                                    bool hugepages, size_t flowbit_slots,
+                                                    engine_match_fn match);
+void engine_report_deferred(struct engine_worker *worker, uint32_t rule_index,
+                            const struct pkt_meta *meta, engine_alert_fn emit, void *arg);
 
 /* 管理面预建每核状态，生产用 NUMA 大页；测试可用普通对齐内存。
  * Preallocate worker state on NUMA hugepages, or aligned memory for offline tests.
