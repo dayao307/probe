@@ -33,6 +33,12 @@ enum flow_tcp_record_state {
     FLOW_TCP_NONE,
 };
 
+enum flow_rule_tcp_state {
+    FLOW_RULE_TCP_UNKNOWN,
+    FLOW_RULE_TCP_PENDING,
+    FLOW_RULE_TCP_ESTABLISHED,
+};
+
 /* 逐包输入：wire_len 为报文长度；tcp_valid 时其余 TCP 头字段有效（主机序）。
  * Per-packet input: wire length plus host-order TCP header fields when tcp_valid is set. */
 struct flow_packet {
@@ -170,8 +176,9 @@ void flow_worker_process(struct flow_worker *worker, struct pkt_meta *const *met
 void flow_worker_process_ex(struct flow_worker *worker, struct pkt_meta *const *metas,
                             const struct flow_packet *packets, uint16_t count);
 void flow_worker_tick(struct flow_worker *worker, uint64_t now_tsc, uint32_t budget);
-uint16_t flow_stage_process_created(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
-                                    uint16_t count, uint8_t *next, uint64_t *created);
+uint16_t flow_stage_process_state(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                  uint16_t count, uint8_t *next, uint64_t *created,
+                                  uint8_t *tcp_states);
 
 /* 规范键的方向为源端点是否排在后面；会话方向以观察到的首包为准。
  * Canonical direction means source sorts last; session direction uses the first packet. */

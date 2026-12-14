@@ -1068,7 +1068,8 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
 }
 
 static void process_packets(struct flow_worker *w, struct pkt_meta *const *metas,
-                            const struct flow_packet *packets, uint16_t count, uint64_t *created)
+                            const struct flow_packet *packets, uint16_t count, uint64_t *created,
+                            uint8_t *tcp_states)
 {
     struct pkt_flow_key keys[DP_MAX_BURST];
     const void *lookup[DP_MAX_BURST];
@@ -1161,6 +1162,14 @@ static void process_packets(struct flow_worker *w, struct pkt_meta *const *metas
         }
         if (flow != NULL) {
             flow_touch(w, flow, metas[pos], &packets[pos], dirs[i]);
+            if (tcp_states != NULL && packets[pos].tcp_valid != 0U) {
+                const struct flow_node *node = &w->nodes[flow - w->flows];
+                if ((node->tcp_bits & TB_HANDSHAKE) != 0U) {
+                    tcp_states[pos] = FLOW_RULE_TCP_ESTABLISHED;
+                } else if (node->tcp_state == TS_SYN_SENT || node->tcp_state == TS_SYN_RCVD) {
+                    tcp_states[pos] = FLOW_RULE_TCP_PENDING;
+                }
+            }
         }
     }
     for (uint16_t i = 0U; i < n; i++) {
@@ -1179,7 +1188,7 @@ static void process_packets(struct flow_worker *w, struct pkt_meta *const *metas
 void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas,
                             const struct flow_packet *packets, uint16_t count)
 {
-    process_packets(w, metas, packets, count, NULL);
+    process_packets(w, metas, packets, count, NULL, NULL);
 }
 
 static int flow_stage_init(struct dp_stage_ctx *ctx)
@@ -1187,8 +1196,9 @@ static int flow_stage_init(struct dp_stage_ctx *ctx)
     return ctx != NULL && ctx->user_data != NULL ? 0 : -1;
 }
 
-uint16_t flow_stage_process_created(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
-                                    uint16_t count, uint8_t *next, uint64_t *created)
+uint16_t flow_stage_process_state(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                  uint16_t count, uint8_t *next, uint64_t *created,
+                                  uint8_t *tcp_states)
 {
     struct pkt_meta *metas[DP_MAX_BURST];
     struct flow_packet infos[DP_MAX_BURST] = {0};
@@ -1209,14 +1219,17 @@ uint16_t flow_stage_process_created(struct dp_stage_ctx *ctx, struct rte_mbuf **
     if (created != NULL) {
         *created = 0U;
     }
-    process_packets(ctx->user_data, metas, infos, count, created);
+    if (tcp_states != NULL) {
+        memset(tcp_states, FLOW_RULE_TCP_UNKNOWN, count);
+    }
+    process_packets(ctx->user_data, metas, infos, count, created, tcp_states);
     return count;
 }
 
 static uint16_t flow_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
                                    uint16_t count, uint8_t *next)
 {
-    return flow_stage_process_created(ctx, packets, count, next, NULL);
+    return flow_stage_process_state(ctx, packets, count, next, NULL, NULL);
 }
 
 static void flow_stage_timer(struct dp_stage_ctx *ctx, uint64_t now_tsc)

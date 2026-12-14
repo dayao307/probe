@@ -257,6 +257,29 @@ def check_rule_free_tls(binary, work):
     assert all(r["ts"] in timestamps for r in rows if r["record_type"] == "tls"), rows
 
 
+def check_tcp_rule_state(binary, work):
+    work.mkdir()
+    source = HTTP_SMOKE[0]
+    handshake = read_pcap_frames(source)[:3]
+    capture = work / "handshake.pcap"
+    capture.write_bytes(source.read_bytes()[:24 + sum(16 + len(f) for _, f in handshake)])
+    rules = work / "tcp-state.rules"
+    rules.write_text(
+        'alert tcp any any -> any any (msg:"Established"; flow:established; sid:42913;)\n'
+        'alert tcp any any -> any any (msg:"Pending"; flow:not_established; sid:42914;)\n',
+        encoding="utf-8")
+    expected = [(handshake[0][0], 42914), (handshake[1][0], 42914), (handshake[2][0], 42913)]
+    for mode in MODES:
+        mode_dir = work / mode
+        mode_dir.mkdir()
+        dest = mode_dir / "xdr"
+        summary = run_probe(binary, [capture], mode_dir, 0, mode, [
+            f"output.xdr_dir = {dest}", f"detect.rules = {rules}"])
+        rows = file_rows(dest, summary["xdr"])
+        alerts = sorted((r["ts"], r["rule_id"]) for r in rows if r["record_type"] == "alert")
+        assert alerts == expected, (mode, alerts, expected)
+
+
 def check_spool_restart(binary, capture, work):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -615,6 +638,7 @@ def main():
                                     report_timing=args.sanitizer_subset)
             if not args.manifest and not args.sanitizer_subset:
                 check_rule_free_tls(args.binary.resolve(), Path(directory) / "rule-free")
+                check_tcp_rule_state(args.binary.resolve(), Path(directory) / "tcp-state")
                 check_spool_restart(args.binary.resolve(), captures[0], Path(directory) / "spool")
                 check_long_url_ioc(args.binary.resolve(), Path(directory) / "long-url")
                 check_dhcp_shared_flow(args.binary.resolve(), Path(directory) / "shared-dhcp")

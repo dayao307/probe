@@ -133,6 +133,7 @@ struct service_rules {
     const struct rule *views[ENGINE_MAX_RULES];
     size_t count;
     bool invalid;
+    bool tcp_state;
 };
 
 struct service_pending {
@@ -224,6 +225,7 @@ static uint16_t worker_count;
 static uint8_t instance_id;
 static bool clickhouse;
 static int pcap_timestamp_offset;
+static int tcp_state_offset = -1;
 static uint64_t pcap_timestamp_flag;
 static int ordered_offset;
 static struct dp_ordered ordered;
@@ -283,6 +285,13 @@ static void load_rule(const struct rule_record *record, void *arg)
     }
     list->entries[list->count] = rule;
     list->views[list->count++] = rule;
+    for (uint8_t i = 0U; i < rule->option_count; i++) {
+        const struct rule_option *option = &rule->options[i];
+        if (option->kind == RULE_KW_FLOW &&
+            (option->data.number & (RULE_FLOW_ESTABLISHED | RULE_FLOW_NOT_ESTABLISHED)) != 0U) {
+            list->tcp_state = true;
+        }
+    }
 }
 
 static bool start_rules(const char *path)
@@ -880,15 +889,24 @@ static void detect_context(void *arg, const struct rte_mbuf *packet, const struc
                            struct engine_context *ctx)
 {
     (void)arg;
+    *ctx = (struct engine_context){0};
+    if (tcp_state_offset >= 0) {
+        const uint8_t state = *RTE_MBUF_DYNFIELD(packet, tcp_state_offset, const uint8_t *);
+        if (state != FLOW_RULE_TCP_UNKNOWN) {
+            ctx->flags |= ENGINE_STATE_KNOWN;
+            if (state == FLOW_RULE_TCP_ESTABLISHED) {
+                ctx->flags |= ENGINE_ESTABLISHED;
+            }
+        }
+    }
     if (pcap_timestamp_flag != 0U) {
-        *ctx = (struct engine_context){0};
         if (captured_ns(packet, &ctx->time_ns)) {
-            ctx->flags = ENGINE_TIME_KNOWN;
+            ctx->flags |= ENGINE_TIME_KNOWN;
         }
         return;
     }
-    *ctx = (struct engine_context){.time_ns = pkt_tsc_to_ns(meta->timestamp_tsc, clock_anchor.hz),
-                                   .flags = ENGINE_TIME_KNOWN};
+    ctx->time_ns = pkt_tsc_to_ns(meta->timestamp_tsc, clock_anchor.hz);
+    ctx->flags |= ENGINE_TIME_KNOWN;
 }
 
 struct service_alert {
@@ -1984,9 +2002,14 @@ static uint16_t session_process(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
                                 uint8_t *next)
 {
     uint64_t created;
-    const uint16_t done = flow_stage_process_created(ctx, packets, count, next, &created);
+    uint8_t tcp_states[DP_MAX_BURST];
+    const uint16_t done = flow_stage_process_state(ctx, packets, count, next, &created,
+                                                   tcp_state_offset < 0 ? NULL : tcp_states);
     for (uint16_t i = 0U; i < done; ++i) {
         if (next[i] == DP_NEXT_CONTINUE) {
+            if (tcp_state_offset >= 0) {
+                *RTE_MBUF_DYNFIELD(packets[i], tcp_state_offset, uint8_t *) = tcp_states[i];
+            }
             packets[i]->ol_flags &= ~new_flow_flag;
             if ((created & (UINT64_C(1) << i)) != 0U) {
                 packets[i]->ol_flags |= new_flow_flag;
@@ -2171,6 +2194,14 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
         !dp_xdr_identity_init(&id, device_id) || !start_rules(conf->detect_rules)) {
         return false;
     }
+    if (rules.tcp_state) {
+        const struct rte_mbuf_dynfield state = {
+            .name = "probe_tcp_rule_state", .size = sizeof(uint8_t), .align = _Alignof(uint8_t)};
+        tcp_state_offset = rte_mbuf_dynfield_register(&state);
+        if (tcp_state_offset < 0) {
+            return false;
+        }
+    }
     clock_anchor = (struct flow_clock){.tsc0 = rte_rdtsc(),
                                        .ns0 = (uint64_t)now.tv_sec * UINT64_C(1000000000) +
                                               (uint64_t)now.tv_nsec,
@@ -2217,7 +2248,7 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
     stages[DECODE].process = ingress_process;
     stages[FLOW] = flow_table_stage;
     stages[FLOW].init = session_init;
-    if (intel != NULL) {
+    if (intel != NULL || tcp_state_offset >= 0) {
         stages[FLOW].process = session_process;
     }
     stages[APP] = app_ndpi_stage;
