@@ -18,7 +18,7 @@ static const char *scanner, *sandbox;
 static const struct dp_xdr_identity identity = {"probe", "00112233445566778899aabbccddeeff"};
 
 struct capture {
-    struct dp_output_plugin plugin;
+    struct dp_output_prepare prepare;
     yyjson_doc *files[4], *alerts[4];
     size_t file_count, alert_count;
 };
@@ -41,7 +41,7 @@ static bool emit(void *arg, const uint8_t *data, size_t len)
     struct dp_output_json json;
     assert_true(dp_output_serialize(data, len, &json));
     const struct dp_output_event_view view = {.event = data, .length = len, .json = &json};
-    const bool ok = cap->plugin.write(cap->plugin.context, &view);
+    const bool ok = cap->prepare.process(cap->prepare.context, &view, NULL, NULL);
     dp_output_json_clear(&json);
     return ok;
 }
@@ -116,7 +116,7 @@ static void integration(void **state)
                                          .sample_per_million = DP_XDR_SAMPLE_SCALE};
     struct dp_xdr *xdr = dp_xdr_create(&identity, &policy, NULL, 0U, write_record, &cap);
     assert_non_null(xdr);
-    cap.plugin = dp_xdr_plugin(xdr);
+    cap.prepare = dp_xdr_prepare(xdr);
     const unsigned cpus[] = {(unsigned)sched_getcpu(), (unsigned)sched_getcpu()};
     struct file_detection_config cfg = {
         .scan = {.scanner = scanner,

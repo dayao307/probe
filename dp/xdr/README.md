@@ -6,10 +6,13 @@
 
 Worker 继续由 flow / parse 阶段产生 T11 二进制事件，通过 T25 每 Worker SPSC
 环提交；不增加 Worker 查表、序列化或内存分配。调用方每进程调用
-`dp_xdr_identity_init` 一次，按输出通道创建 `dp_xdr`，并将 `dp_xdr_plugin`
-返回的描述符注册给 T25。插件在输出线程处理记录，向调用方的 write 回调提供
-不带换行的 JSON。回调必须复制要保留的数据；停产、排空并停止 T25 后才允许
-释放配置、通道或补充表。不要同时将未脱敏事件路由到 T25 原始输出目的地。
+`dp_xdr_identity_init` 一次，按输出通道创建 `dp_xdr`，并将 `dp_xdr_prepare`
+注册到 T25 的 `config.prepare`。同一通道的目的地共用该实例的 boot_id 和
+out_seq；准备器在输出线程生成一份不带换行的 JSON，交给文件 write 回调以及
+T25 目的地。ClickHouse 用冻结的 T12 描述符投影 RowBinary，省略字段写入列类型
+默认值；断连重试重放已编码行，不重新准备或发号。目的地失败各自计数，不回滚或
+重新分配序号；无丢失时文件中全类型合计的序号连续。回调必须复制要保留的数据；
+停产、排空并停止 T25 后才允许释放配置、通道或补充表。
 
 - **标识**：会话 ID 为 `<device>-<boot>-<16位本地会话ID>`；最终会话记录尾缀
   为 `-session-0`，中间记录为 `-session-0-<interim_seq>`。非会话记录为

@@ -15,6 +15,10 @@
 #define COMMON_COUNT (DP_XDR_SESSION_FIELD_GEO_DST - DP_XDR_SESSION_FIELD_BASE + 1U)
 #define RECORD_TYPE DP_XDR_SESSION_FIELD_RECORD_TYPE
 #define FIELD_COUNT_MAX DP_EVENT_MAX_TLVS
+#define PREPARED_JSON_MAX (6U * DP_EVENT_MAX_BYTES + 8192U)
+
+static const char base64_chars[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 struct record_desc {
     const char *name;
@@ -91,7 +95,6 @@ static uint64_t read_le(const uint8_t *bytes, size_t width)
 
 static yyjson_mut_val *encode_base64(yyjson_mut_doc *doc, const uint8_t *data, size_t length)
 {
-    static const char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const size_t size = ((length + 2U) / 3U) * 4U;
     char *encoded = malloc(size + 1U);
     if (encoded == NULL) {
@@ -101,10 +104,10 @@ static yyjson_mut_val *encode_base64(yyjson_mut_doc *doc, const uint8_t *data, s
         const uint8_t a = data[i];
         const uint8_t b = i + 1U < length ? data[i + 1U] : 0U;
         const uint8_t c = i + 2U < length ? data[i + 2U] : 0U;
-        encoded[j] = chars[a >> 2U];
-        encoded[j + 1U] = chars[((a & 3U) << 4U) | (b >> 4U)];
-        encoded[j + 2U] = i + 1U < length ? chars[((b & 15U) << 2U) | (c >> 6U)] : '=';
-        encoded[j + 3U] = i + 2U < length ? chars[c & 63U] : '=';
+        encoded[j] = base64_chars[a >> 2U];
+        encoded[j + 1U] = base64_chars[((a & 3U) << 4U) | (b >> 4U)];
+        encoded[j + 2U] = i + 1U < length ? base64_chars[((b & 15U) << 2U) | (c >> 6U)] : '=';
+        encoded[j + 3U] = i + 2U < length ? base64_chars[c & 63U] : '=';
     }
     encoded[size] = '\0';
     yyjson_mut_val *value = yyjson_mut_strncpy(doc, encoded, size);
@@ -475,4 +478,195 @@ size_t output_rowbinary(const uint8_t *data, size_t length, uint8_t *row, unsign
     }
     *table = (unsigned)(record - records);
     return (size_t)(out - row);
+}
+
+static uint8_t *prepared_string(uint8_t *out, size_t room, yyjson_val *value)
+{
+    const size_t length = yyjson_get_len(value);
+    return yyjson_is_str(value) && room >= 10U && length <= room - 10U
+               ? binary_string(out, yyjson_get_str(value), length)
+               : NULL;
+}
+
+static uint8_t *prepared_bytes(uint8_t *out, size_t room, yyjson_val *value)
+{
+    const char *text = yyjson_get_str(value);
+    const size_t length = yyjson_get_len(value);
+    if (text == NULL || length % 4U != 0U || room < 10U) {
+        return NULL;
+    }
+    size_t size = length / 4U * 3U;
+    if (length != 0U && text[length - 1U] == '=') {
+        size -= text[length - 2U] == '=' ? 2U : 1U;
+    }
+    if (size > room - 10U) {
+        return NULL;
+    }
+    out = varuint(out, size);
+    uint32_t bits = 0U;
+    size_t chars = (size * 8U + 5U) / 6U;
+    unsigned pending = 0U;
+    for (size_t i = 0U; i < chars; i++) {
+        const char *digit = text[i] == '\0' ? NULL : strchr(base64_chars, text[i]);
+        if (digit == NULL) {
+            return NULL;
+        }
+        bits = (bits << 6U) | (uint32_t)(digit - base64_chars);
+        pending += 6U;
+        if (pending >= 8U) {
+            pending -= 8U;
+            *out++ = (uint8_t)(bits >> pending);
+        }
+    }
+    return (bits & ((1U << pending) - 1U)) == 0U ? out : NULL;
+}
+
+static uint8_t *prepared_list(uint8_t *out, const uint8_t *end,
+                              const struct dp_xdr_field_desc *field, yyjson_val *value)
+{
+    size_t count = yyjson_arr_size(value);
+    if (!yyjson_is_arr(value) || count > field->max_len || (size_t)(end - out) < 10U) {
+        return NULL;
+    }
+    out = varuint(out, count);
+    size_t i, n;
+    yyjson_val *item;
+    yyjson_arr_foreach(value, i, n, item)
+    {
+        size_t room = (size_t)(end - out);
+        if (field->type == DP_XDR_TYPE_LIST_STRING) {
+            out = prepared_string(out, room, item);
+            if (out == NULL) {
+                return NULL;
+            }
+        } else {
+            uint64_t number = yyjson_get_uint(item);
+            if (room < 2U || !yyjson_is_uint(item) || number > UINT16_MAX) {
+                return NULL;
+            }
+            *out++ = (uint8_t)number;
+            *out++ = (uint8_t)(number >> 8U);
+        }
+    }
+    return out;
+}
+
+static uint8_t *prepared_numeric(uint8_t *out, unsigned type, yyjson_val *value)
+{
+    uint64_t bits;
+    unsigned width = 8U;
+    switch (type) {
+    case DP_XDR_TYPE_BOOL:
+        if (!yyjson_is_bool(value)) {
+            return NULL;
+        }
+        *out++ = (uint8_t)yyjson_get_bool(value);
+        return out;
+    case DP_XDR_TYPE_F64: {
+        const double number = yyjson_get_num(value);
+        if (!yyjson_is_num(value) || !isfinite(number)) {
+            return NULL;
+        }
+        memcpy(&bits, &number, sizeof(bits));
+        break;
+    }
+    case DP_XDR_TYPE_I64:
+        if (!yyjson_is_int(value) ||
+            (yyjson_is_uint(value) && yyjson_get_uint(value) > INT64_MAX)) {
+            return NULL;
+        }
+        bits = (uint64_t)yyjson_get_sint(value);
+        break;
+    case DP_XDR_TYPE_U8:
+    case DP_XDR_TYPE_U16:
+    case DP_XDR_TYPE_U32:
+    case DP_XDR_TYPE_TS_NS:
+    case DP_XDR_TYPE_U64:
+        if (!yyjson_is_uint(value)) {
+            return NULL;
+        }
+        bits = yyjson_get_uint(value);
+        width = type == DP_XDR_TYPE_U8    ? 1U
+                : type == DP_XDR_TYPE_U16 ? 2U
+                : type == DP_XDR_TYPE_U32 ? 4U
+                                          : 8U;
+        if (width < 8U && (bits >> (8U * width)) != 0U) {
+            return NULL;
+        }
+        break;
+    default:
+        return NULL;
+    }
+    for (unsigned i = 0U; i < width; i++) {
+        *out++ = (uint8_t)(bits >> (8U * i));
+    }
+    return out;
+}
+
+static uint8_t *prepared_field(uint8_t *out, const uint8_t *end,
+                               const struct dp_xdr_field_desc *field, yyjson_val *value)
+{
+    const size_t room = (size_t)(end - out);
+    if (room < 16U) {
+        return NULL;
+    }
+    if (value == NULL) {
+        return binary_field(out, field->type, NULL, 0U);
+    }
+    switch (field->type) {
+    case DP_XDR_TYPE_STRING:
+    case DP_XDR_TYPE_ENUM:
+    case DP_XDR_TYPE_MAC:
+        return prepared_string(out, room, value);
+    case DP_XDR_TYPE_BYTES:
+        return prepared_bytes(out, room, value);
+    case DP_XDR_TYPE_LIST_STRING:
+    case DP_XDR_TYPE_LIST_U16:
+        return prepared_list(out, end, field, value);
+    case DP_XDR_TYPE_IP: {
+        const char *text = yyjson_get_str(value);
+        uint8_t addr[16];
+        if (text == NULL || yyjson_get_len(value) != strlen(text)) {
+            return NULL;
+        }
+        if (inet_pton(AF_INET, text, addr) == 1) {
+            return binary_field(out, field->type, addr, 4U);
+        }
+        return inet_pton(AF_INET6, text, addr) == 1 ? binary_field(out, field->type, addr, 16U)
+                                                    : NULL;
+    }
+    default:
+        return prepared_numeric(out, field->type, value);
+    }
+}
+
+size_t output_rowbinary_prepared(const struct dp_output_json *json, uint8_t *row, unsigned *table)
+{
+    if (json->data == NULL || json->length == 0U || json->length > PREPARED_JSON_MAX) {
+        return 0U;
+    }
+    yyjson_doc *doc = yyjson_read(json->data, json->length, 0U);
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    yyjson_val *kind = yyjson_obj_get(root, "record_type");
+    const char *name = yyjson_get_str(kind);
+    size_t size = 0U;
+    if (name != NULL && yyjson_get_len(kind) <= UINT16_MAX) {
+        const struct dp_event_tlv tlv = {RECORD_TYPE, (uint16_t)yyjson_get_len(kind),
+                                         (const uint8_t *)name};
+        const struct record_desc *record = select_record(json->type, &tlv, 1U);
+        if (record != NULL && same_string(&tlv, record->name)) {
+            uint8_t *out = row;
+            for (size_t i = 0U; i < record->count && out != NULL; i++) {
+                const struct dp_xdr_field_desc *field = &record->fields[i];
+                out = prepared_field(out, row + OUTPUT_ROWBINARY_MAX, field,
+                                     yyjson_obj_get(root, field->name));
+            }
+            if (out != NULL) {
+                *table = (unsigned)(record - records);
+                size = (size_t)(out - row);
+            }
+        }
+    }
+    yyjson_doc_free(doc);
+    return size;
 }

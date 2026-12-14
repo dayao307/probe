@@ -26,6 +26,7 @@ struct dp_output {
     struct dp_output_plugin plugins[DP_OUTPUT_MAX_PLUGINS];
     unsigned plugin_pending[DP_OUTPUT_MAX_PLUGINS];
     size_t plugin_count;
+    struct dp_output_prepare prepare;
     uint32_t file_mask;
     uint32_t syslog_mask;
     uint32_t kafka_mask;
@@ -115,6 +116,19 @@ static void send_event(struct dp_output *output, const struct dp_output_json *js
     }
 }
 
+static bool send_prepared(void *context, const struct dp_output_json *json)
+{
+    struct dp_output *output = context;
+    if (json == NULL || json->type < DP_EVENT_SESSION || json->type >= DP_EVENT_STAT ||
+        (output->prepare.mask & DP_OUTPUT_TYPE_MASK(json->type)) == 0U) {
+        return false;
+    }
+    const bool ok = (output->clickhouse_mask & DP_OUTPUT_TYPE_MASK(json->type)) == 0U ||
+                    output_clickhouse_add_prepared(output->clickhouse, json);
+    send_event(output, json);
+    return ok;
+}
+
 static bool sweep(struct dp_output *output)
 {
     bool progressed = false;
@@ -124,17 +138,27 @@ static bool sweep(struct dp_output *output)
         for (unsigned j = 0U; j < OUTPUT_BURST && dp_output_take(queue, &slot); j++) {
             struct dp_output_json json;
             const bool valid = dp_output_serialize(slot.data, slot.length, &json);
-            if (valid && (output->clickhouse != NULL || output->ipfix != NULL ||
-                          output->plugin_count != 0U)) {
-                send_binary(output, &slot, &json);
-            }
-            dp_output_release(queue, &slot);
             progressed = true;
             if (!valid) {
+                dp_output_release(queue, &slot);
                 output->stats.invalid++;
                 continue;
             }
-            send_event(output, &json);
+            if ((output->prepare.mask & DP_OUTPUT_TYPE_MASK(json.type)) != 0U) {
+                const struct dp_output_event_view event = {slot.data, slot.length, &json};
+                if (!output->prepare.process(output->prepare.context, &event, send_prepared,
+                                             output)) {
+                    output->stats.prepare_errors++;
+                }
+                dp_output_release(queue, &slot);
+            } else {
+                if (output->clickhouse != NULL || output->ipfix != NULL ||
+                    output->plugin_count != 0U) {
+                    send_binary(output, &slot, &json);
+                }
+                dp_output_release(queue, &slot);
+                send_event(output, &json);
+            }
             dp_output_json_clear(&json);
             output->stats.processed++;
         }
@@ -232,6 +256,14 @@ static bool open_sinks(struct dp_output *output, const struct dp_output_config *
     output->syslog_mask = config->syslog.mask;
     output->kafka_mask = config->kafka.mask;
     output->clickhouse_mask = config->clickhouse.mask;
+    output->prepare = config->prepare;
+    if ((output->prepare.mask & ~(DP_OUTPUT_ALL_TYPES & ~DP_OUTPUT_TYPE_MASK(DP_EVENT_STAT))) !=
+            0U ||
+        (output->prepare.mask != 0U && output->prepare.process == NULL) ||
+        (config->ipfix.host != NULL &&
+         (output->prepare.mask & DP_OUTPUT_TYPE_MASK(DP_EVENT_SESSION)) != 0U)) {
+        return false;
+    }
     if (((output->file_mask | output->syslog_mask | output->kafka_mask) & ~DP_OUTPUT_ALL_TYPES) !=
         0U) {
         return false;
@@ -275,6 +307,7 @@ static bool open_sinks(struct dp_output *output, const struct dp_output_config *
     for (size_t i = 0U; i < config->plugin_count; i++) {
         const struct dp_output_plugin *plugin = &config->plugins[i];
         if (plugin->write == NULL || (plugin->mask & ~DP_OUTPUT_ALL_TYPES) != 0U ||
+            (plugin->mask & output->prepare.mask) != 0U ||
             (plugin->open != NULL && !plugin->open(plugin->context))) {
             return false;
         }

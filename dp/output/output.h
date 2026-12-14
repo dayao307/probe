@@ -76,6 +76,17 @@ struct dp_output_plugin {
     void (*close)(void *context);
 };
 
+/* 准备器可不发射（策略丢弃），或同步发射一次有效记录；不得保留指针。
+ * A preparer may drop a record or emit it once synchronously; pointers are borrowed. */
+typedef bool (*dp_output_emit_prepared_fn)(void *context, const struct dp_output_json *json);
+
+struct dp_output_prepare {
+    uint32_t mask;
+    void *context;
+    bool (*process)(void *context, const struct dp_output_event_view *event,
+                    dp_output_emit_prepared_fn emit, void *emit_context);
+};
+
 /* mask 为 0 禁用目的地；Kafka topics 以 dp_event_type 为下标。 / Zero mask disables a sink; Kafka
  * topics are indexed by event type. */
 struct dp_output_config {
@@ -124,6 +135,7 @@ struct dp_output_config {
     } ipfix;
     const struct dp_output_plugin *plugins;
     size_t plugin_count;
+    struct dp_output_prepare prepare;
 };
 
 /* 停止时获取的目的地计数。 / Destination counters collected at stop. */
@@ -143,6 +155,7 @@ struct dp_output_stats {
     uint64_t ipfix_errors;
     uint64_t ipfix_skipped;
     uint64_t plugin_errors[DP_OUTPUT_MAX_PLUGINS];
+    uint64_t prepare_errors;
 };
 
 struct dp_output;

@@ -175,7 +175,7 @@ static bool finish_fixture(const char *filename, struct replay_sink *sink, uint6
 
 int main(int argc, char **argv)
 {
-    if ((argc != 3 && argc != 4) || flow_test_eal("64") < 0) {
+    if ((argc != 3 && argc != 4 && argc != 6) || flow_test_eal("64") < 0) {
         return 1;
     }
     struct dp_event_slot ready[16], recycle[16];
@@ -188,7 +188,7 @@ int main(int argc, char **argv)
         .sample_per_million = DP_XDR_SAMPLE_SCALE,
     };
     struct pcap_writer writer = {0};
-    if (argc == 4) {
+    if (argc >= 4) {
         struct dp_xdr_file_sink_config fcfg = {
             .dir = argv[3],
             .device_id = "pcap",
@@ -205,8 +205,13 @@ int main(int argc, char **argv)
         rte_eal_cleanup();
         return 1;
     }
-    const struct dp_output_plugin plugin = dp_xdr_plugin(xdr);
-    const struct dp_output_config config = {.plugins = &plugin, .plugin_count = 1U};
+    struct dp_output_config config = {.prepare = dp_xdr_prepare(xdr)};
+    if (argc == 6) {
+        config.clickhouse.mask = DP_OUTPUT_TYPE_MASK(DP_EVENT_SESSION);
+        config.clickhouse.host = "127.0.0.1";
+        config.clickhouse.port = argv[4];
+        config.spool.directory = argv[5];
+    }
     struct dp_output_queue *queues[] = {&queue};
     struct dp_output *output = dp_output_start(&config, queues, RTE_DIM(queues));
     uint64_t ended = 0U;
@@ -223,7 +228,8 @@ int main(int argc, char **argv)
         ok = ok && dp_xdr_file_sink_flush(writer.file_sink);
     }
     ok = ok && ended == 2U && dp_xdr_final_count(xdr) == ended && stats.invalid == 0U &&
-         stats.plugin_errors[0] == 0U;
+         stats.prepare_errors == 0U &&
+         (argc != 6 || (stats.clickhouse_delivered == ended && stats.clickhouse_errors == 0U));
     dp_xdr_destroy(xdr);
     dp_xdr_file_sink_destroy(writer.file_sink);
     return rte_eal_cleanup() != 0 || !ok;

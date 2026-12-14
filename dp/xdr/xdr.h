@@ -128,7 +128,7 @@ struct dp_xdr;
 struct dp_xdr *dp_xdr_create(const struct dp_xdr_identity *identity,
                              const struct dp_xdr_policy *policy, struct dp_xdr_tables *tables,
                              uint16_t reader_slot, dp_xdr_write_fn write, void *arg);
-struct dp_output_plugin dp_xdr_plugin(struct dp_xdr *xdr);
+struct dp_output_prepare dp_xdr_prepare(struct dp_xdr *xdr);
 void dp_xdr_destroy(struct dp_xdr *xdr);
 
 /* 停止输出后读取快照；未归类错误不计入各协议。 / Read once output stops; unclassified errors
