@@ -355,7 +355,7 @@ void ftp_expect_tick(struct ftp_worker *w, uint64_t now, uint32_t budget)
         }
         if (now >= s->deadline) {
             w->stats.expectation_expired++;
-            finish(w, s, old, FTP_TIMEOUT, now);
+            finish(w, s, old, FTP_TIMEOUT, now == UINT64_MAX ? s->deadline : now);
         } else {
             put(s, old, SLOT_READY);
         }

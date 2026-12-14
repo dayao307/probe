@@ -117,7 +117,7 @@ struct flow_worker_params {
     struct flow_record_sink sink;
     /* 会话关闭提交后、生成最终话单前调用。业务状态与流表须由同一核拥有。
      * Runs after close commits, before the final record; caller must co-locate stage owners. */
-    void (*close)(void *arg, struct dp_flow *flow);
+    void (*close)(void *arg, struct dp_flow *flow, enum flow_end_reason reason);
     void *close_arg;
     int socket_id;
     struct dp_reclaim_queue *reclaim;

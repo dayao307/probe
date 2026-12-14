@@ -111,7 +111,7 @@ struct flow_worker {
     struct flow_snap *snaps;
     struct dp_reclaim_queue *reclaim;
     struct flow_record_sink sink;
-    void (*close)(void *arg, struct dp_flow *flow);
+    void (*close)(void *arg, struct dp_flow *flow, enum flow_end_reason reason);
     void *close_arg;
     struct dp_session_id_generator ids;
     uint64_t boot_tsc;
@@ -565,7 +565,8 @@ static void emit_interim(struct flow_worker *w, uint32_t id)
     }
 }
 
-static uint8_t end_reason(const struct flow_worker *w, uint32_t id, enum close_reason reason)
+static enum flow_end_reason end_reason(const struct flow_worker *w, uint32_t id,
+                                       enum close_reason reason)
 {
     if (reason == CLOSE_EVICTED) {
         return FLOW_END_FLOW_FULL;
@@ -588,7 +589,7 @@ static bool flow_release(struct flow_worker *w, uint32_t id, enum close_reason r
     void *key = NULL;
     bool defer = w->reclaim != NULL && reason != CLOSE_FLUSHED;
     bool ready;
-    uint8_t why;
+    enum flow_end_reason why;
 
     if (w->nodes[id].pinned ||
         rte_hash_get_key_with_position(w->table, (int32_t)flow->cl0.hash_position, &key) != 0) {
@@ -611,10 +612,12 @@ static bool flow_release(struct flow_worker *w, uint32_t id, enum close_reason r
     } else if (!dp_flow_try_release(flow)) {
         return false;
     }
-    if (w->close != NULL) {
-        w->close(w->close_arg, flow);
-    }
     why = end_reason(w, id, reason);
+    if (w->close != NULL) {
+        const enum flow_end_reason transport =
+            w->nodes[id].tcp_state == TS_CLOSED ? end_reason(w, id, CLOSE_EXPIRED) : why;
+        w->close(w->close_arg, flow, transport);
+    }
     build_record(w, id, key, why, &record);
     if (ready && sink_emit(w, &record)) {
         w->stats.final_records++;

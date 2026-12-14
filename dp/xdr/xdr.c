@@ -69,6 +69,7 @@ struct record_state {
     uint32_t txn_seq;
     uint32_t interim_seq;
     bool final;
+    bool remote_snapshot;
     bool associated;
     const char *counter_mode;
     const char *user[2], *asset[2], *geo[2], *category;
@@ -230,6 +231,8 @@ static bool read_record(struct record_state *record, uint16_t flags)
     record->associated = record->kind == DP_XDR_ALERT ||
                          (flags & DP_XDR_EVENT_ALERT_ASSOCIATED) != 0U ||
                          yyjson_get_uint(yyjson_obj_get(root, "alert_count")) > 0U;
+    record->remote_snapshot =
+        record->kind == DP_XDR_REMOTE && (flags & DP_XDR_EVENT_REMOTE_SNAPSHOT) != 0U;
     if (record->kind == DP_XDR_SESSION) {
         yyjson_val *is_final = yyjson_obj_get(root, "is_final");
         uint64_t interim = yyjson_get_uint(yyjson_obj_get(root, "interim_seq"));
@@ -343,6 +346,8 @@ static bool add_identity(yyjson_mut_doc *doc, yyjson_mut_val *root, const struct
     const char *type = kinds[record->kind].name;
     if (record->kind == DP_XDR_SESSION && !record->final) {
         n = snprintf(id, sizeof(id), "%s-%s-0-%" PRIu32, session, type, record->interim_seq);
+    } else if (record->remote_snapshot) {
+        n = snprintf(id, sizeof(id), "%s-%s-%" PRIu32 "-snapshot", session, type, record->txn_seq);
     } else {
         n = snprintf(id, sizeof(id), "%s-%s-%" PRIu32, session, type, record->txn_seq);
     }

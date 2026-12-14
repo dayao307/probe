@@ -16,19 +16,24 @@
 
 #include "../../app/app_ndpi.h"
 #include "../dp_ordered.h"
+#include "auth.h"
 #include "basic.h"
+#include "db.h"
 #include "decode.h"
 #include "dns.h"
 #include "engine.h"
 #include "file_restore.h"
 #include "file_sink.h"
 #include "flow_table.h"
+#include "ftp.h"
 #include "gen/xdr_fields.h"
 #include "http.h"
 #include "http2.h"
 #include "mail.h"
 #include "quic.h"
+#include "remote.h"
 #include "rule_file.h"
+#include "smb.h"
 #include "tcp_reasm_stage.h"
 #include "tls_event.h"
 
@@ -36,6 +41,7 @@
 #define SERVICE_MAIL_FLOWS 256U
 #define SERVICE_HTTP_FLOWS 32U
 #define SERVICE_SECURE_FLOWS 32U
+#define SERVICE_FTP_EXPECTATIONS 256U
 #define SERVICE_HTTP_BUF_BYTES 8192U
 #define SERVICE_FILE_SLOTS 8U
 #define SERVICE_FILE_QUEUE 1024U
@@ -54,6 +60,21 @@ _Static_assert(DP_CONF_MAX_LCORES *SERVICE_PENDING + SERVICE_TOKEN_BASE <= UINT1
                "ordered token must address every worker slot");
 
 enum service_stage { DECODE, FLOW, APP, BASIC, DETECT, COUNT, STAGE_COUNT };
+
+enum service_app {
+    SERVICE_APP_NONE,
+    SERVICE_APP_REMOTE,
+    SERVICE_APP_DB,
+    SERVICE_APP_AUTH,
+    SERVICE_APP_FTP,
+    SERVICE_APP_SMB
+};
+
+struct service_parser {
+    uint8_t app, type;
+    bool flip;
+    struct auth_session *ntlm;
+};
 
 struct service_secure {
     struct service_worker *worker;
@@ -85,8 +106,8 @@ struct service_http {
 
 struct service_http_view {
     uint32_t txn;
-    struct detect_buf buffers[RULE_BUFFER_HTTP_STAT_CODE + 1U];
-    uint8_t data[RULE_BUFFER_HTTP_STAT_CODE][SERVICE_HTTP_BUF_BYTES];
+    struct detect_buf buffers[ENGINE_BUFFER_COUNT];
+    uint8_t data[RULE_BUFFER_HTTP_STAT_CODE + 1U][SERVICE_HTTP_BUF_BYTES];
 };
 
 struct service_rules {
@@ -125,6 +146,12 @@ struct service_worker {
     struct service_http_view web_view[ENGINE_MAX_VIEWS];
     struct service_secure *secure;
     struct quic_worker *quic;
+    struct remote_worker *remote;
+    struct db_worker *db;
+    struct auth_worker *auth;
+    struct ftp_worker *ftp;
+    struct smb_worker *smb;
+    struct service_parser parser[SERVICE_FLOWS];
     uint16_t secure_slot[SERVICE_FLOWS], secure_free;
     uint64_t secure_full;
     uint64_t packet_ns;
@@ -134,6 +161,9 @@ struct service_worker {
     uint8_t dns_names[ENGINE_MAX_VIEWS][254];
     struct detect_buf secure_buffers[3];
     uint32_t secure_count;
+    uint32_t file_views;
+    struct detect_buf file_buffers[ENGINE_MAX_VIEWS];
+    uint8_t file_bytes[ENGINE_MAX_VIEWS][SERVICE_HTTP_BUF_BYTES];
     struct basic_worker *basic;
     struct engine_stage_ctx detect;
     struct service_pending *pending, *collecting;
@@ -158,6 +188,7 @@ static struct engine_db *rule_db;
 static struct flow_clock clock_anchor;
 static struct dp_xdr_file_sink *files;
 static struct file_restore *restoration;
+static struct ftp_expect_table *ftp_expectations;
 static struct dp_xdr *xdr;
 static struct dp_output *output;
 static uint16_t worker_count;
@@ -347,6 +378,7 @@ static void http_detect(void *arg, const struct http_detect_ctx *ctx)
         [HTTP_BUF_USER_AGENT - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_USER_AGENT,
         [HTTP_BUF_REQUEST_BODY - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_REQUEST_BODY,
         [HTTP_BUF_STAT_CODE - HTTP_BUF_METHOD] = RULE_BUFFER_HTTP_STAT_CODE,
+        [HTTP_BUF_RESPONSE_BODY - HTTP_BUF_METHOD] = RULE_BUFFER_FILE_DATA,
     };
     if (!w->web_collect) {
         return;
@@ -377,8 +409,9 @@ static void http_detect(void *arg, const struct http_detect_ctx *ctx)
             w->web_views++;
         }
         struct detect_buf *dst = &view->buffers[id];
-        uint8_t *data = view->data[id - 1U];
-        const uint32_t start = id == RULE_BUFFER_HTTP_REQUEST_BODY ? dst->length : 0U;
+        uint8_t *data =
+            view->data[id == RULE_BUFFER_FILE_DATA ? RULE_BUFFER_HTTP_STAT_CODE : id - 1U];
+        const uint32_t start = ctx->kind == HTTP_DETECT_BODY ? dst->length : 0U;
         const uint32_t size = RTE_MIN(src->length, SERVICE_HTTP_BUF_BYTES - start);
         if (size != 0U) {
             memcpy(data + start, src->data, size);
@@ -427,9 +460,42 @@ static bool mail_auth_emit(void *arg, const struct mail_auth_record *record)
                                      sizeof(w->event), w->scratch, sizeof(w->scratch)));
 }
 
+static void file_detect(struct service_worker *w, uint64_t session, const uint8_t *data,
+                        uint32_t length, uint16_t flags)
+{
+    if (!w->web_collect || w->packet_meta->flow == NULL ||
+        session != w->packet_meta->flow->cl0.session_id || length == 0U || data == NULL) {
+        return;
+    }
+    if (w->file_views == ENGINE_MAX_VIEWS) {
+        w->web_buffer_limits++;
+        return;
+    }
+    const uint32_t i = w->file_views++;
+    const uint32_t copied = RTE_MIN(length, sizeof(w->file_bytes[i]));
+    memcpy(w->file_bytes[i], data, copied);
+    w->web_buffer_limits += copied != length;
+    (void)detect_buf_init(&w->file_buffers[i], RULE_BUFFER_FILE_DATA, w->file_bytes[i], copied,
+                          flags | (copied != length ? DETECT_BUF_F_TRUNCATED : 0U));
+}
+
+static void transfer_detect(void *arg, struct dp_flow *flow, uint8_t direction,
+                            const struct detect_buf *buffer)
+{
+    (void)direction;
+    if (buffer->buffer_id == FTP_BUF_DATA || buffer->buffer_id == SMB_BUF_DATA) {
+        file_detect(arg, flow->cl0.session_id, buffer->data, buffer->length, buffer->flags);
+    }
+}
+
 static uint64_t mail_file(void *arg, const struct mail_file_event *event)
 {
-    (void)arg;
+    if (event->type == MAIL_FILE_DATA) {
+        const uint16_t invalid =
+            MAIL_FILE_F_GAP | MAIL_FILE_F_ERROR | MAIL_FILE_F_TRUNCATED | MAIL_FILE_F_LIMIT;
+        file_detect(arg, event->session_id, event->data, event->length,
+                    event->flags & invalid ? DETECT_BUF_F_TRUNCATED : 0U);
+    }
     return file_restore_mail(restoration, event);
 }
 
@@ -440,6 +506,70 @@ static void basic_emit(void *arg, const struct basic_record *record)
         (void)submit(w, basic_record_event(record, wall_ns(record->tsc), w->lcore, w->event,
                                            sizeof(w->event)));
     }
+}
+
+static bool remote_emit(void *arg, const struct remote_record *record)
+{
+    struct service_worker *w = arg;
+    if (!transaction_ready(w)) {
+        return false;
+    }
+    const size_t length =
+        remote_record_event(record, wall_ns(record->tsc), w->lcore, w->event, sizeof(w->event));
+    if (length != 0U && !record->is_final) {
+        struct dp_event_header header;
+        if (dp_event_header_decode(w->event, length, &header) != DP_EVENT_OK) {
+            return false;
+        }
+        header.flags |= DP_XDR_EVENT_REMOTE_SNAPSHOT;
+        if (dp_event_header_encode(w->event, &header) != DP_EVENT_OK) {
+            return false;
+        }
+    }
+    return submit(w, length);
+}
+
+static bool db_emit(void *arg, const struct db_record *record)
+{
+    struct service_worker *w = arg;
+    return transaction_ready(w) && submit(w, db_record_event(record, wall_ns(record->tsc), w->lcore,
+                                                             w->event, sizeof(w->event)));
+}
+
+static bool auth_emit(void *arg, const struct auth_record *record)
+{
+    struct service_worker *w = arg;
+    return transaction_ready(w) &&
+           submit(w, auth_record_event(record, wall_ns(record->tsc), w->lcore, w->event,
+                                       sizeof(w->event)));
+}
+
+static bool ftp_emit(void *arg, const struct ftp_record *record)
+{
+    struct service_worker *w = arg;
+    return transaction_ready(w) &&
+           submit(w, ftp_record_event(record, wall_ns(record->tsc), w->lcore, w->event,
+                                      sizeof(w->event)));
+}
+
+static void ftp_file(void *arg, const struct ftp_file *event)
+{
+    (void)arg;
+    file_restore_ftp(restoration, event);
+}
+
+static bool smb_emit(void *arg, const struct smb_record *record)
+{
+    struct service_worker *w = arg;
+    return transaction_ready(w) &&
+           submit(w, smb_record_event(record, wall_ns(record->tsc), w->lcore, w->event,
+                                      sizeof(w->event)));
+}
+
+static void smb_file(void *arg, const struct smb_file_chunk *event)
+{
+    (void)arg;
+    file_restore_smb(restoration, event);
 }
 
 static uint32_t detect_buffers_next(void *arg, uint32_t index, struct detect_buf *out,
@@ -454,6 +584,10 @@ static uint32_t detect_buffers_next(void *arg, uint32_t index, struct detect_buf
         const uint32_t n = RTE_MIN(capacity, w->secure_count);
         memcpy(out, w->secure_buffers, n * sizeof(*out));
         return n;
+    }
+    if (index < w->file_views && capacity != 0U) {
+        out[0] = w->file_buffers[index];
+        return 1U;
     }
     if (index >= w->web_views) {
         return 0U;
@@ -654,6 +788,8 @@ static bool is_dhcp(const struct pkt_meta *m)
 }
 
 static void quic_packet(struct service_worker *w, struct rte_mbuf *packet);
+static void auth_packet(struct service_worker *w, struct rte_mbuf *packet);
+static void ftp_packet(struct service_worker *w, struct rte_mbuf *packet);
 
 static uint16_t detect_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                uint8_t *next)
@@ -673,14 +809,17 @@ static uint16_t detect_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packe
         w->web_views = 0U;
         w->dns_views = 0U;
         w->secure_count = 0U;
+        w->file_views = 0U;
         w->packet_meta = meta;
         if (!captured_ns(packet, &w->packet_ns)) {
             w->packet_ns = wall_ns(meta->timestamp_tsc);
         }
         w->web_collect = w->detect.worker != NULL;
         (void)dp_dns_stage.process(&dns_ctx, &packet, 1U, &next[i]);
+        ftp_packet(w, packet);
         (void)dp_tcp_reasm_stage.process(&tcp_ctx, &packet, 1U, &next[i]);
         quic_packet(w, packet);
+        auth_packet(w, packet);
         w->web_collect = false;
         w->packet_meta = NULL;
         const uint32_t slot = w->pending_head % SERVICE_PENDING;
@@ -738,6 +877,7 @@ static void detect_timer(struct dp_stage_ctx *ctx, uint64_t now)
     tcp_ctx.user_data = &w->tcp;
     dp_tcp_reasm_stage.timer(&tcp_ctx, now);
     dns_worker_timer(w->dns, now);
+    ftp_expect_tick(w->ftp, now, 4U);
     complete_pending(w, DP_MAX_BURST);
 }
 
@@ -1105,19 +1245,266 @@ static void secure_close(struct service_worker *w, uint32_t index)
     w->secure_slot[index] = 0U;
 }
 
+static struct service_parser parser_port(uint16_t port, uint8_t l4)
+{
+    static const struct {
+        uint16_t port;
+        uint8_t app, type;
+    } tcp[] = {
+        {22, SERVICE_APP_REMOTE, REMOTE_SSH},
+        {23, SERVICE_APP_REMOTE, REMOTE_TELNET},
+        {3389, SERVICE_APP_REMOTE, REMOTE_RDP},
+        {5900, SERVICE_APP_REMOTE, REMOTE_VNC},
+        {3306, SERVICE_APP_DB, DB_MYSQL},
+        {5432, SERVICE_APP_DB, DB_PGSQL},
+        {1433, SERVICE_APP_DB, DB_TDS},
+        {1521, SERVICE_APP_DB, DB_TNS},
+        {6379, SERVICE_APP_DB, DB_REDIS},
+        {27017, SERVICE_APP_DB, DB_MONGODB},
+        {389, SERVICE_APP_AUTH, AUTH_LDAP},
+        {21, SERVICE_APP_FTP, FTP_CONTROL},
+        {139, SERVICE_APP_SMB, 0},
+        {445, SERVICE_APP_SMB, 0},
+    };
+    if (port == 88U && (l4 == 6U || l4 == 17U)) {
+        return (struct service_parser){.app = SERVICE_APP_AUTH, .type = AUTH_KERBEROS};
+    }
+    if (l4 == 17U && (port == 1812U || port == 1813U)) {
+        return (struct service_parser){.app = SERVICE_APP_AUTH, .type = AUTH_RADIUS};
+    }
+    if (l4 == 6U) {
+        for (unsigned i = 0U; i < RTE_DIM(tcp); i++) {
+            if (tcp[i].port == port) {
+                return (struct service_parser){.app = tcp[i].app, .type = tcp[i].type};
+            }
+        }
+    }
+    return (struct service_parser){0};
+}
+
+static struct service_parser parser_route(const struct pkt_flow_key *key)
+{
+    const struct service_parser dst = parser_port(rte_be_to_cpu_16(key->dst_port), key->l4_proto);
+    if (dst.app != SERVICE_APP_NONE) {
+        return dst;
+    }
+    struct service_parser src = parser_port(rte_be_to_cpu_16(key->src_port), key->l4_proto);
+    src.flip = src.app != SERVICE_APP_NONE;
+    return src;
+}
+
+static void auth_packet(struct service_worker *w, struct rte_mbuf *packet)
+{
+    struct pkt_meta *m = pkt_meta_from_mbuf(packet);
+    if (m->flow == NULL || m->key.l4_proto != 17U) {
+        return;
+    }
+    const struct service_parser route = parser_route(&m->key);
+    if (route.app != SERVICE_APP_AUTH) {
+        return;
+    }
+    const uint32_t index = flow_worker_index(w->flow, m->flow);
+    if (m->flow->cl2.parser_state != NULL && w->parser[index].app != SERVICE_APP_AUTH) {
+        return;
+    }
+    const uint8_t dir = m->direction;
+    const uint16_t app = m->app_proto_id;
+    m->direction = route.flip ? PKT_DIR_S2C : PKT_DIR_C2S;
+    m->app_proto_id = auth_registry[route.type].parser->app_proto_id;
+    struct dp_stage_ctx ctx = {.user_data = w->auth};
+    uint8_t next;
+    (void)auth_stage.process(&ctx, &packet, 1U, &next);
+    if (m->flow->cl2.parser_state != NULL) {
+        w->parser[index] = route;
+    }
+    m->direction = dir;
+    m->app_proto_id = app;
+}
+
+static void ftp_packet(struct service_worker *w, struct rte_mbuf *packet)
+{
+    const struct pkt_meta *meta = w->packet_meta;
+    if (meta->flow == NULL || (meta->key.l4_proto != 6U && meta->key.l4_proto != 17U) ||
+        (meta->flags & (PKT_META_F_TRUNCATED | PKT_META_F_FRAGMENT)) != 0U) {
+        return;
+    }
+    const uint32_t index = flow_worker_index(w->flow, meta->flow);
+    struct service_parser *p = &w->parser[index];
+    if ((p->app != SERVICE_APP_NONE && p->app != SERVICE_APP_FTP) ||
+        (p->app == SERVICE_APP_NONE && meta->flow->cl2.parser_state != NULL) ||
+        w->web_slot[index] != 0U || w->secure_slot[index] != 0U) {
+        return;
+    }
+    const bool tcp = meta->key.l4_proto == 6U;
+    const uint8_t *data = NULL;
+    if (!tcp) {
+        if (meta->payload_length < 2U || meta->payload_length > sizeof(w->scratch) ||
+            packet->nb_segs > DP_DECODE_MAX_SEGS) {
+            return;
+        }
+        data = rte_pktmbuf_read(packet, meta->payload_offset, meta->payload_length, w->scratch);
+        if (data == NULL) {
+            return;
+        }
+    } else if (p->app == SERVICE_APP_FTP) {
+        return;
+    }
+    struct pkt_meta tagged = *meta;
+    struct ftp_session *s =
+        ftp_attach_packet(w->ftp, &tagged, data, tcp ? 0U : meta->payload_length);
+    if (s != NULL && p->app == SERVICE_APP_NONE) {
+        *p = (struct service_parser){.app = SERVICE_APP_FTP,
+                                     .flip = tagged.direction != meta->direction};
+    }
+}
+
+static bool parser_stream(struct service_worker *w, struct dp_flow *flow, uint8_t dir,
+                          const uint8_t *data, uint32_t length)
+{
+    const uint32_t index = flow_worker_index(w->flow, flow);
+    struct service_parser *p = &w->parser[index];
+    void *state = flow->cl2.parser_state;
+    const uint64_t tsc = flow->cl0.last_tsc;
+    if (p->app == SERVICE_APP_NONE) {
+        if (state != NULL || data == NULL) {
+            return false;
+        }
+        struct pkt_flow_key key;
+        if (!flow_worker_origin_key(w->flow, flow, &key)) {
+            return false;
+        }
+        struct service_parser route = parser_route(&key);
+        const struct pkt_meta origin = {
+            .key = key,
+            .direction = route.flip,
+            .timestamp_tsc = flow->cl0.first_tsc,
+        };
+        switch (route.app) {
+        case SERVICE_APP_REMOTE:
+            state = remote_session_init(w->remote, route.type, flow, &origin);
+            break;
+        case SERVICE_APP_DB:
+            state = db_registry[route.type].session_init(w->db, route.type, flow, &origin);
+            break;
+        case SERVICE_APP_AUTH:
+            state = auth_registry[route.type].session_init(w->auth, route.type, flow, &origin);
+            break;
+        case SERVICE_APP_SMB:
+            state = smb_session_init(w->smb, flow, &origin);
+            if (state != NULL &&
+                rte_be_to_cpu_16(route.flip ? key.src_port : key.dst_port) == 445U) {
+                route.ntlm = auth_ntlm_open(w->auth, flow, &origin);
+            }
+            break;
+        default:
+            return false;
+        }
+        if (state == NULL) {
+            return true;
+        }
+        *p = route;
+    }
+    if (data == NULL) {
+        switch (p->app) {
+        case SERVICE_APP_REMOTE:
+            remote_gap(state, tsc);
+            break;
+        case SERVICE_APP_DB:
+            db_registry[p->type].gap(state, tsc);
+            break;
+        case SERVICE_APP_AUTH:
+            auth_registry[p->type].gap(state, tsc);
+            break;
+        case SERVICE_APP_FTP:
+            ftp_gap(state, tsc);
+            break;
+        case SERVICE_APP_SMB:
+            smb_gap(state, tsc);
+            auth_registry[AUTH_NTLM].gap(p->ntlm, tsc);
+            break;
+        }
+        return true;
+    }
+    struct pkt_meta meta = {.timestamp_tsc = tsc, .flow = flow};
+    dir ^= p->flip;
+    switch (p->app) {
+    case SERVICE_APP_REMOTE: {
+        struct proto_parse_ctx ctx = {.flow = flow, .meta = &meta, .session_state = state};
+        (void)proto_parser_run(remote_registry[p->type].parser, &ctx, data, length, dir);
+        break;
+    }
+    case SERVICE_APP_DB:
+        (void)db_feed(state, &meta, dir, data, length);
+        break;
+    case SERVICE_APP_AUTH:
+        (void)auth_feed(state, &meta, dir, data, length);
+        break;
+    case SERVICE_APP_FTP:
+        (void)ftp_process(state, data, length, dir, tsc);
+        break;
+    case SERVICE_APP_SMB:
+        (void)smb_process(state, data, length, dir, tsc);
+        if (p->ntlm != NULL) {
+            (void)auth_feed(p->ntlm, &meta, dir, data, length);
+        }
+        break;
+    }
+    return true;
+}
+
+static void parser_close(struct service_worker *w, struct dp_flow *flow, uint32_t index,
+                         enum flow_end_reason reason)
+{
+    const struct service_parser p = w->parser[index];
+    void *state = flow->cl2.parser_state;
+    const uint64_t tsc = flow->cl0.last_tsc;
+    switch (p.app) {
+    case SERVICE_APP_REMOTE:
+        remote_session_free(state, REMOTE_INCOMPLETE, tsc);
+        break;
+    case SERVICE_APP_DB:
+        db_registry[p.type].session_free(state, DB_INCOMPLETE, tsc);
+        break;
+    case SERVICE_APP_AUTH:
+        auth_registry[p.type].session_free(state, AUTH_INCOMPLETE, tsc);
+        break;
+    case SERVICE_APP_FTP:
+        ftp_session_free(state, reason == FLOW_END_FIN ? FTP_COMPLETE : FTP_INCOMPLETE, tsc);
+        break;
+    case SERVICE_APP_SMB:
+        auth_registry[AUTH_NTLM].session_free(p.ntlm, AUTH_INCOMPLETE, tsc);
+        smb_session_free(state, SMB_INCOMPLETE, tsc);
+        break;
+    }
+    w->parser[index] = (struct service_parser){0};
+}
+
 static void tcp_deliver(void *arg, struct dp_flow *flow, uint8_t dir, const uint8_t *data,
                         uint32_t length, enum tcp_reasm_delivery mode)
 {
     struct service_worker *w = arg;
     const uint64_t tsc = flow->cl0.last_tsc;
     const uint8_t *stream = mode == TCP_REASM_STREAM ? data : NULL;
-    if (flow->cl2.app_id == DNS_APP_ID) {
+    struct pkt_flow_key key;
+    const uint16_t dns_port = rte_cpu_to_be_16(53U);
+    const bool dns_port_match = flow->cl2.parser_state == NULL &&
+                                flow_worker_origin_key(w->flow, flow, &key) &&
+                                (key.src_port == dns_port || key.dst_port == dns_port);
+    if (dns_port_match || flow->cl2.app_id == DNS_APP_ID) {
+        if (dns_port_match) {
+            flow->cl2.app_id = DNS_APP_ID;
+        }
+        if (!dns_port_match && !flow_worker_origin_key(w->flow, flow, &key)) {
+            return;
+        }
+        dir ^= key.src_port == dns_port;
         if (mode == TCP_REASM_STREAM) {
             (void)dns_tcp_stream(w->dns, flow, data, length, dir, tsc);
         } else {
             dns_tcp_gap(w->dns, flow, tsc);
         }
-    } else if (!tls_stream(w, flow, dir, stream, length) &&
+    } else if (!parser_stream(w, flow, dir, stream, length) &&
+               !tls_stream(w, flow, dir, stream, length) &&
                !http_reasm(w, flow, dir, stream, length)) {
         (void)mail_reasm(w, flow, dir, stream, length);
     }
@@ -1130,17 +1517,19 @@ static void tcp_gap(void *arg, struct dp_flow *flow, uint8_t dir, uint32_t seq, 
     tcp_deliver(w, flow, dir, NULL, length, TCP_REASM_PACKET);
 }
 
-static void session_close(void *arg, struct dp_flow *flow)
+static void session_close(void *arg, struct dp_flow *flow, enum flow_end_reason reason)
 {
     struct service_worker *w = arg;
     const uint32_t index = flow_worker_index(w->flow, flow);
-    if (w->web_slot[index] != 0U ||
+    if (w->parser[index].app != SERVICE_APP_NONE || flow->cl2.app_id == DNS_APP_ID ||
+        w->web_slot[index] != 0U ||
         (w->secure_slot[index] != 0U && !w->secure[w->secure_slot[index] - 1U].quic)) {
         w->errors += !tcp_reasm_flush(w->tcp.worker, flow);
     }
     w->errors += !tcp_reasm_release(w->tcp.worker, flow);
     http_close(w, flow);
     secure_close(w, index);
+    parser_close(w, flow, index, reason);
     dns_flow_close(w->dns, flow, flow->cl0.last_tsc);
     if (flow->cl2.parser_state != NULL) {
         uint8_t dir = 0U;
@@ -1213,6 +1602,35 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     mail.file = mail_file;
     mail.arg = w;
     w->mail = mail_worker_create(&mail);
+    struct remote_config remote;
+    remote_config_default(&remote, clock_anchor.hz);
+    remote.emit = remote_emit;
+    remote.arg = w;
+    w->remote = remote_worker_create(&remote);
+    struct db_config db;
+    db_config_default(&db, clock_anchor.hz);
+    db.emit = db_emit;
+    db.arg = w;
+    w->db = db_worker_create(&db);
+    struct auth_config auth;
+    auth_config_default(&auth, clock_anchor.hz);
+    auth.emit = auth_emit;
+    auth.arg = w;
+    w->auth = auth_worker_create(&auth);
+    struct ftp_config ftp;
+    ftp_config_default(&ftp, clock_anchor.hz);
+    ftp.emit = ftp_emit;
+    ftp.inspect = transfer_detect;
+    ftp.file = ftp_file;
+    ftp.arg = w;
+    w->ftp = ftp_worker_create(&ftp, ftp_expectations);
+    struct smb_config smb;
+    smb_config_default(&smb, clock_anchor.hz);
+    smb.emit = smb_emit;
+    smb.inspect = transfer_detect;
+    smb.file = smb_file;
+    smb.arg = w;
+    w->smb = smb_worker_create(&smb);
     const struct http_config web_cfg = {
         .tsc_hz = clock_anchor.hz,
         .emit = http_emit,
@@ -1287,7 +1705,8 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     w->tcp.worker = tcp_reasm_worker_create(&tcp, &sink);
     w->tcp.timer_budget = 16U;
     return w->app != NULL && w->dns != NULL && w->mail != NULL && w->basic != NULL &&
-           w->tcp.worker != NULL;
+           w->tcp.worker != NULL && w->remote != NULL && w->db != NULL && w->auth != NULL &&
+           w->ftp != NULL && w->smb != NULL;
 }
 
 static bool owns_sessions(uint8_t role)
@@ -1335,7 +1754,9 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
         .socket_id = (int)rte_socket_id(),
     };
     restoration = file_restore_create(&file_cfg);
-    if (ordered_dhcp == NULL || (rule_db != NULL && threshold == NULL) || restoration == NULL) {
+    ftp_expectations = ftp_expect_create(SERVICE_FTP_EXPECTATIONS);
+    if (ordered_dhcp == NULL || (rule_db != NULL && threshold == NULL) || restoration == NULL ||
+        ftp_expectations == NULL) {
         return false;
     }
     stages[DECODE] = dp_decode_stage;
@@ -1477,7 +1898,16 @@ bool dp_service_stop(struct dp_service_totals *totals)
         rte_free(w->web);
         quic_worker_destroy(w->quic);
         rte_free(w->secure);
+        remote_worker_destroy(w->remote);
+        db_worker_destroy(w->db);
+        auth_worker_destroy(w->auth);
     }
+    for (uint16_t i = 0U; i < worker_count; i++) {
+        ftp_expect_tick(workers[i].ftp, UINT64_MAX, SERVICE_FTP_EXPECTATIONS);
+        ftp_worker_destroy(workers[i].ftp);
+        smb_worker_destroy(workers[i].smb);
+    }
+    ftp_expect_destroy(ftp_expectations);
     (void)file_restore_drain(restoration, SERVICE_FILE_QUEUE, wall_ns(rte_rdtsc()));
     file_restore_finish(restoration);
     file_restore_destroy(restoration);

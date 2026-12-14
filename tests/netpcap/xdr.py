@@ -21,11 +21,14 @@ from test_clickhouse import IMAGE, docker, reserved_port, wait_for_server
 MODES = ("rtc", "pipeline3")
 SCHEMA = ROOT / "schema/gen/clickhouse.sql"
 RULES = ROOT / "tests/detect/t13.rules"
+RULE_CATEGORIES = {int(sid): category for category, sid in re.findall(
+    r'msg:"T13 ([a-z0-9-]+)";.*?sid:(\d+);', RULES.read_text(encoding="utf-8"))}
 TIME_CONTROLS = tuple(ROOT / "tests/pcap/protocols/behavior-controls" / f"spaced-{name}.pcap"
                       for name in ("syn", "dns"))
 SCAN = ROOT / "tests/pcap/attacks/scanning/sample-01.pcap"
 DHCP = ROOT / "tests/pcap/protocols/dhcp/broadcast-replies.pcap"
-DHCP_EXPECTED = ROOT / "tests/pcap/expected/protocols/dhcp/broadcast-replies.basic.jsonl"
+BASIC_EXPECTED = {**dict.fromkeys(("arp", "icmp", "ntp", "snmp"), "basic"),
+                  "dhcp": "dhcp", "dns": "dns"}
 MAIL_PROTOCOLS = ("smtp", "pop3", "imap")
 MAIL_SMOKE = tuple(ROOT / f"tests/pcap/protocols/{proto}/{sample}.pcap"
                    for proto in MAIL_PROTOCOLS for sample in ("session", "mime"))
@@ -48,7 +51,22 @@ BUFFER_SMOKE = {
     "tls-ssl/t33-retry.pcap": ('tcp', 'ja3.hash; content:"2e69d70ae69ab605ef8e8b948b0dbd5f"',
                               42905),
     "quic/t33-reordered-initial.pcap": ('udp', 'tls.sni; content:"quic.fixture"', 42906),
+    "ftp/passive.pcap": ('tcp', 'file.data; content:"probe123"', 42907),
 }
+APP_EXPECTED = {
+    **dict.fromkeys(("ssh", "telnet", "rdp", "vnc"), "remote"),
+    **dict.fromkeys(("mysql", "pgsql", "tds", "tns", "redis", "mongodb"), "db"),
+    **dict.fromkeys(("ldap", "kerberos", "ntlm", "radius"), "auth"),
+    **dict.fromkeys(("ftp", "tftp"), "ftp"),
+    "smb-cifs": "smb",
+}
+APP_SMOKE = tuple(ROOT / "tests/pcap/protocols" / name for name in
+                  ("ssh/t37-handshake.pcap", "mysql/queries.pcap", "ldap/bind.pcap",
+                   "kerberos/tgs-udp.pcap", "radius/access.pcap", "ftp/passive.pcap",
+                   "tftp/read.pcap", "smb-cifs/ntlm-login.pcap", "telnet/t37-handshake.pcap",
+                   "vnc/t37-handshake.pcap", "ntlm/smb-guest-fallback.pcap"))
+APP_MASKED = {"remote_user", "db_user", "db_sql", "auth_user", "auth_domain", "auth_service",
+              "auth_calling_station", "ftp_user", "smb_user", "smb_domain"}
 TIMING = {"ts", "start_ts", "end_ts", "duration_ms", "resp_time_ms",
           "rtt_client_us", "rtt_server_us", "first_resp_ms"}
 RUN_IDS = {"boot_id", "out_seq", "record_id", "session_id"}
@@ -130,12 +148,16 @@ def read_clickhouse(container, all_rows):
 
 
 def content(rows):
-    def stable(row):
-        return {key: value for key, value in row.items() if key not in RUN_IDS | TIMING}
+    def fields(row):
+        return {key: value for key, value in row.items()
+                if key not in RUN_IDS | TIMING | {"ftp_data_session_id"}}
 
-    sessions = {row["session_id"]: stable(row) for row in rows
+    sessions = {row["session_id"]: fields(row) for row in rows
                 if row["record_type"] == "session" and row["is_final"]}
-    return Counter(json.dumps([stable(row), sessions.get(row["session_id"])], sort_keys=True)
+    by_short_id = {key.rsplit("-", 1)[-1]: value for key, value in sessions.items()}
+    return Counter(json.dumps([fields(row), sessions.get(row["session_id"]),
+                               by_short_id[row["ftp_data_session_id"]]
+                               if "ftp_data_session_id" in row else None], sort_keys=True)
                    for row in rows)
 
 
@@ -182,7 +204,56 @@ def check_secure(capture, rows):
         assert not diff, diff
 
 
-def replay(binary, captures, root, port):
+def check_app(capture, rows):
+    record_type = APP_EXPECTED[capture.parent.name]
+    baseline = (ROOT / "tests/pcap/expected/protocols" / capture.parent.name /
+                f"{capture.stem}.{record_type}.jsonl")
+    expected = list(map(json.loads, baseline.read_text(encoding="utf-8").splitlines()))
+    observed = sorted((r for r in rows if r["record_type"] == record_type),
+                      key=lambda r: r["out_seq"])
+    assert len(observed) == len(expected), (observed, expected)
+    sessions = {r["session_id"] for r in rows if r["record_type"] == "session" and r["is_final"]}
+    short_ids = {key.rsplit("-", 1)[-1] for key in sessions}
+    for got, want in zip(observed, expected):
+        projected = {k: "***" if k in APP_MASKED else v
+                     for k, v in want.items() if k not in TIMING | RUN_IDS | {"ftp_data_session_id"}}
+        diff = {k: (got.get(k), v) for k, v in projected.items() if got.get(k) != v}
+        assert not diff, diff
+        assert got["session_id"] in sessions, got
+        if "ftp_data_session_id" in want:
+            assert got["ftp_data_session_id"] in short_ids - {got["session_id"].rsplit("-", 1)[-1]}, got
+
+
+def check_basic(capture, rows):
+    protocol = capture.parent.name
+    kind = BASIC_EXPECTED[protocol]
+    suffix = "dns" if kind == "dns" else "basic"
+    baseline = ROOT / "tests/pcap/expected/protocols" / protocol / f"{capture.stem}.{suffix}.jsonl"
+    expected = list(map(json.loads, baseline.read_text(encoding="utf-8").splitlines()))
+    observed = sorted((r for r in rows if r["record_type"] == kind), key=lambda r: r["out_seq"])
+    assert len(observed) == len(expected), (observed, expected)
+    for got, want in zip(observed, expected):
+        diff = {k: (got.get(k), v) for k, v in want.items()
+                if k not in TIMING | RUN_IDS and got.get(k) != v}
+        assert not diff, diff
+
+
+def check_t13_alerts(sample, rows):
+    alerts = [row for row in rows if row["record_type"] == "alert"]
+    if sample["kind"] == "attack":
+        assert alerts, "no T13 alert"
+        assert {RULE_CATEGORIES.get(row["rule_id"]) for row in alerts} == {sample["category"]}, (
+            sample["category"], [row["rule_id"] for row in alerts])
+        final = {row["session_id"]: row for row in rows
+                 if row["record_type"] == "session" and row["is_final"]}
+        counts = Counter(row["session_id"] for row in alerts)
+        for session, count in counts.items():
+            assert session in final and final[session]["alert_count"] == count, (session, count)
+    elif sample["kind"] == "protocol":
+        assert not alerts, [row["rule_id"] for row in alerts]
+
+
+def replay(binary, captures, root, port, manifest=None):
     all_rows, failures = [], 0
     for index, capture in enumerate(captures):
         rows_by_mode = {}
@@ -220,6 +291,8 @@ def replay(binary, captures, root, port):
                     assert xdr["clickhouse"] == len(rows), xdr
                 all_rows.extend(rows)
                 rows_by_mode[mode] = content(rows)
+                if manifest is not None and rules == RULES:
+                    check_t13_alerts(manifest[capture], rows)
                 if capture in TIME_CONTROLS:
                     assert not any(row["record_type"] == "alert" for row in rows), (
                         "capture timestamps place packets outside the detection window")
@@ -230,19 +303,15 @@ def replay(binary, captures, root, port):
                                   if row["record_type"] == "session" and row["is_final"]}
                     trigger = by_session[alerts[0]["session_id"]]
                     assert trigger["src_port"] == 40005 and trigger["alert_count"] == 1
-                elif capture == DHCP:
-                    expected = list(map(json.loads, DHCP_EXPECTED.read_text().splitlines()))
-                    observed = sorted((r for r in rows if r["record_type"] == "dhcp"),
-                                      key=lambda r: r["txn_seq"])
-                    assert len(observed) == len(expected)
-                    for got, want in zip(observed, expected):
-                        assert all(got.get(k) == v for k, v in want.items() if k not in TIMING), (
-                            got, want)
+                elif capture.parent.name in BASIC_EXPECTED:
+                    check_basic(capture, rows)
                 elif capture.parent.name in MAIL_PROTOCOLS:
                     check_mail(capture, rows)
                 elif capture.parent.name in SECURE_EXPECTED:
                     check_secure(capture, rows)
                     assert summary["tls"]["pool_full"] == 0, summary["tls"]
+                elif capture.parent.name in APP_EXPECTED:
+                    check_app(capture, rows)
                 elif capture.parent.name in {"http-1x", "http-2"}:
                     check_http(capture, rows)
                     assert summary["http"]["pool_full"] == 0, summary["http"]
@@ -254,8 +323,13 @@ def replay(binary, captures, root, port):
                 if buffer_rule:
                     alerts = [r for r in rows if r["record_type"] == "alert"]
                     assert [r["rule_id"] for r in alerts] == [buffer_rule[2]], alerts
-                    sessions = {r["session_id"] for r in rows
-                                if r["record_type"] in {"dns", "tls", "quic"}}
+                    if capture.parent.name == "ftp":
+                        ids = {r["ftp_data_session_id"] for r in rows if "ftp_data_session_id" in r}
+                        sessions = {r["session_id"] for r in rows if r["record_type"] == "session"
+                                    and r["session_id"].rsplit("-", 1)[-1] in ids}
+                    else:
+                        sessions = {r["session_id"] for r in rows
+                                    if r["record_type"] in {"dns", "tls", "quic"}}
                     assert {r["session_id"] for r in alerts} == sessions, alerts
             except (AssertionError, RuntimeError) as error:
                 failures += 1
@@ -299,7 +373,8 @@ def main():
             docker("exec", "-i", container, "clickhouse-client", "--multiquery",
                    input=SCHEMA.read_text(encoding="utf-8"), check=True)
         with TemporaryDirectory(prefix="probe-t70-") as directory:
-            rows, failures = replay(args.binary.resolve(), captures, Path(directory), port)
+            manifest = dict(zip(captures, samples)) if args.manifest else None
+            rows, failures = replay(args.binary.resolve(), captures, Path(directory), port, manifest)
             if not args.manifest:
                 assert Counter(row["record_type"] for row in rows) == {
                     "session": 4, "dns": 2, "alert": 4, "http": 2}
@@ -325,6 +400,10 @@ def main():
                                                        Path(directory) / "secure", port)
                 rows.extend(secure_rows)
                 failures += secure_failures
+                app_rows, app_failures = replay(args.binary.resolve(), APP_SMOKE,
+                                                Path(directory) / "application", port)
+                rows.extend(app_rows)
+                failures += app_failures
         if port:
             count = read_clickhouse(container, rows)
             print(f"ClickHouse: {count} rows match every generated DDL column")

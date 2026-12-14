@@ -363,6 +363,22 @@ static void test_timeout(void **state)
     cleanup(&f);
 }
 
+static void test_shutdown_timeout_timestamp(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct dp_flow flow;
+    struct ftp_session *s = control(f.root, &flow);
+    assert_int_equal(TEXT(s, "EPSV\r\nRETR empty\r\n", 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "229 ()))40001))\r\n150 Opening\r\n", 1U, 2U), PROTO_PARSE_OK);
+    ftp_expect_tick(f.child, UINT64_MAX, 4U);
+    assert_int_equal(f.last.state, FTP_TIMEOUT);
+    assert_int_equal(f.last.tsc, 30002U);
+    ftp_session_free(s, FTP_TIMEOUT, 31000U);
+    cleanup(&f);
+}
+
 static void test_tftp_same_port(void **state)
 {
     (void)state;
@@ -519,6 +535,7 @@ int main(void)
         cmocka_unit_test(test_pasv_without_parentheses),
         cmocka_unit_test(test_stou_server_filename),
         cmocka_unit_test(test_timeout),
+        cmocka_unit_test(test_shutdown_timeout_timestamp),
         cmocka_unit_test(test_tftp_same_port),
         cmocka_unit_test(test_tftp_reused_request_port),
     };

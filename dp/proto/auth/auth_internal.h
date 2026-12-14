@@ -46,7 +46,7 @@ struct auth_session {
     struct dp_flow *flow;
     uint64_t now, order;
     enum auth_proto proto;
-    bool stopped, tcp;
+    bool stopped, tcp, attached;
     uint8_t src[16], dst[16], addr_len;
     uint16_t src_port, dst_port;
     uint8_t radius_challenge_next, radius_challenge_count;

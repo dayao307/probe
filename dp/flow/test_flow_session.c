@@ -439,9 +439,10 @@ struct close_capture {
     unsigned int calls;
 };
 
-static void close_flow(void *arg, struct dp_flow *flow)
+static void close_flow(void *arg, struct dp_flow *flow, enum flow_end_reason reason)
 {
     struct close_capture *c = arg;
+    assert_int_equal(reason, FLOW_END_SHUTDOWN);
     c->calls++;
     flow->cl2.app_id = 5U;
 }
