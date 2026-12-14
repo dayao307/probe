@@ -18,7 +18,7 @@ from time import perf_counter
 import uuid
 import zlib
 
-from run import MODE_CPUS, ROOT, read_pcap, read_pcap_frames, run_probe
+from run import MODE_CPUS, ROOT, read_pcap, read_pcap_frames, run_probe, write_pcap
 
 sys.path.insert(0, str(ROOT / "dp/output"))
 from test_clickhouse import IMAGE, docker, reserved_port, wait_for_server
@@ -349,6 +349,35 @@ def write_ioc_fixture(work, fields):
         + "\n" for i in range(1, len(records) + 1)), encoding="utf-8")
 
 
+def check_long_url_ioc(binary, work):
+    work.mkdir()
+    host = "split.example.test"
+    path = "/" + "a" * 2100
+    request = f"GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode()
+    frames = read_pcap(HTTP_SMOKE[0])[:4]
+    header = frames.pop()[:54]
+    sequence = struct.unpack_from("!I", header, 38)[0]
+    for offset in range(0, len(request), 1200):
+        payload = request[offset:offset + 1200]
+        frame = bytearray(header)
+        struct.pack_into("!H", frame, 16, 40 + len(payload))
+        struct.pack_into("!I", frame, 38, sequence + offset)
+        frames.append(frame + payload)
+    capture = work / "long-url.pcap"
+    write_pcap(capture, frames)
+    write_ioc_fixture(work, [(4, f"http://{host}{path}")])
+    dest = work / "xdr"
+    summary = run_probe(binary, [capture], work, 0, extra=[
+        f"output.xdr_dir = {dest}", f"detect.ioc_dir = {work}"])
+    rows = file_rows(dest, summary["xdr"])
+    alerts = [r for r in rows if r["record_type"] == "alert"]
+    assert len(alerts) == 1, alerts
+    alert = alerts[0]
+    assert (alert["rule_id"], alert["ioc_source"], alert["confidence"], alert["category"]) == (
+        1, "T43 fixture", 81, "test"), alert
+    assert "ioc" not in alert, alert
+
+
 def check_ioc(rows, fields):
     alerts = sorted((r for r in rows if r["record_type"] == "alert" and
                      r.get("ioc_source") == "T43 fixture"), key=lambda r: r["rule_id"])
@@ -565,6 +594,7 @@ def main():
             if not args.manifest and not args.sanitizer_subset:
                 check_rule_free_tls(args.binary.resolve(), Path(directory) / "rule-free")
                 check_spool_restart(args.binary.resolve(), captures[0], Path(directory) / "spool")
+                check_long_url_ioc(args.binary.resolve(), Path(directory) / "long-url")
                 assert Counter(row["record_type"] for row in rows) == {
                     "session": 2 * len(MODES), "dns": len(MODES), "alert": 2 * len(MODES),
                     "http": len(MODES)}

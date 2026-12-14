@@ -157,7 +157,7 @@ size_t service_intel_alert(const struct service_intel *intel, const struct pkt_m
     const struct intel_metadata match = {.id = id};
     const struct intel_metadata *md =
         bsearch(&match, intel->metadata, intel->count, sizeof(*md), compare_id);
-    if (md == NULL || length > 2048U || capacity < DP_EVENT_HEADER_SIZE) {
+    if (md == NULL || capacity < DP_EVENT_HEADER_SIZE) {
         return 0U;
     }
     const uint32_t sid = rte_cpu_to_le_32(id), txn = rte_cpu_to_le_32(seq);
@@ -167,10 +167,12 @@ size_t service_intel_alert(const struct service_intel *intel, const struct pkt_m
         {DP_XDR_ALERT_FIELD_TXN_SEQ, sizeof(txn), (const uint8_t *)&txn},
         {DP_XDR_ALERT_FIELD_RULE_ID, sizeof(sid), (const uint8_t *)&sid},
         {DP_XDR_ALERT_FIELD_RULE_NAME, (uint16_t)strlen(sites[site]), (const uint8_t *)sites[site]},
-        {DP_XDR_ALERT_FIELD_IOC, (uint16_t)length, indicator},
         {DP_XDR_ALERT_FIELD_CONFIDENCE, 1U, &md->confidence},
     };
-    size_t n = 6U;
+    size_t n = 5U;
+    if (length <= 2048U) {
+        fields[n++] = (struct dp_event_tlv){DP_XDR_ALERT_FIELD_IOC, (uint16_t)length, indicator};
+    }
     if (md->source_len != 0U) {
         fields[n++] = (struct dp_event_tlv){DP_XDR_ALERT_FIELD_IOC_SOURCE, md->source_len,
                                             (const uint8_t *)md->source};
