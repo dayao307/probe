@@ -35,6 +35,7 @@ struct dp_rtc_worker {
     struct dp_stage_ctx ctx;
     struct dp_stage_ctx *stage_ctx;
     const struct dp_stage *stages;
+    uint16_t stage_ctx_stride;
     uint16_t stage_count;
     uint16_t burst;
     uint16_t port_count;
@@ -107,8 +108,8 @@ static inline void dp_rtc_process_burst(struct dp_rtc_worker *worker, struct rte
         meta->port_id = port_id;
         meta->queue_id = queue_id;
     }
-    status = dp_stage_run_rtc_trusted(&worker->ctx, worker->stage_ctx, stages, stage_count, packets,
-                                      count, &result);
+    status = dp_stage_run_rtc_trusted(worker->stage_ctx, worker->stage_ctx_stride, stages,
+                                      stage_count, packets, count, &result);
     worker->bursts++;
     dp_stats_add(&worker->stats, DP_STAT_PACKETS, count);
     if (status != DP_STAGE_OK) {

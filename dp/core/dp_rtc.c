@@ -107,7 +107,8 @@ int dp_rtc_worker_init_stages(struct dp_rtc_worker *worker, const struct dp_stag
     worker->ctx.lcore_id = lcore_id;
     worker->ctx.numa_id = numa_id;
     worker->ctx.user_data = &worker->count;
-    worker->stage_ctx = stage_ctx;
+    worker->stage_ctx = stage_ctx == NULL ? &worker->ctx : stage_ctx;
+    worker->stage_ctx_stride = stage_ctx != NULL;
     worker->stages = stages;
     worker->stage_count = stage_count;
     worker->burst = burst;
@@ -121,7 +122,7 @@ int dp_rtc_worker_init_stages(struct dp_rtc_worker *worker, const struct dp_stag
     atomic_init(&worker->finished, false);
     dp_stats_init(&worker->stats);
     for (i = 0U; i < stage_count; i++) {
-        struct dp_stage_ctx *ctx = stage_ctx == NULL ? &worker->ctx : &stage_ctx[i];
+        struct dp_stage_ctx *ctx = &worker->stage_ctx[i * worker->stage_ctx_stride];
         ctx->lcore_id = lcore_id;
         ctx->numa_id = numa_id;
         if (stages[i].timer != NULL) {
@@ -147,6 +148,7 @@ uint32_t dp_rtc_poll_once(struct dp_rtc_worker *worker)
 {
     struct rte_mbuf *packets[DP_MAX_BURST];
     uint32_t received = 0U;
+    uint64_t now = 0U;
     uint16_t i;
 
     for (i = 0U; i < worker->port_count; i++) {
@@ -155,15 +157,18 @@ uint32_t dp_rtc_poll_once(struct dp_rtc_worker *worker)
 
         if (count > 0U) {
             /* 软件时间戳：每 burst 读取一次 CPU 计数器（DP-IN-05）。 */
-            dp_rtc_process_burst(worker, packets, count, port_id, rte_rdtsc());
+            now = rte_rdtsc();
+            dp_rtc_process_burst(worker, packets, count, port_id, now);
             received += count;
         }
     }
     if (worker->timer_period_tsc != 0U) {
-        const uint64_t now = rte_rdtsc();
+        if (received == 0U) {
+            now = rte_rdtsc();
+        }
         if (now - worker->last_timer_tsc >= worker->timer_period_tsc) {
-            dp_stage_tick(&worker->ctx, worker->stage_ctx, worker->stages, worker->stage_count,
-                          now);
+            dp_stage_tick(&worker->ctx, worker->stage_ctx_stride != 0U ? worker->stage_ctx : NULL,
+                          worker->stages, worker->stage_count, now);
             worker->last_timer_tsc = now;
         }
     }

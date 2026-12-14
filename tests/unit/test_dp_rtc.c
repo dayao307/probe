@@ -296,6 +296,53 @@ static uint16_t mock_rx_burst(void *queue, struct rte_mbuf **packets, uint16_t c
     return count;
 }
 
+static uint16_t record_burst_time(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                  uint16_t count, uint8_t *next)
+{
+    uint64_t *times = ctx->user_data;
+    (void)next;
+    times[0] = pkt_meta_from_mbuf(packets[0])->timestamp_tsc;
+    return count;
+}
+
+static void record_timer_time(struct dp_stage_ctx *ctx, uint64_t now)
+{
+    uint64_t *times = ctx->user_data;
+    times[1] = now;
+}
+
+static void test_rtc_busy_timer_uses_burst_time(void **state)
+{
+    const uint16_t port = 3U;
+    uint64_t times[2] = {0U};
+    struct stage_calls calls = {0};
+    struct dp_stage_ctx ctx[] = {{.user_data = times}, {.user_data = &calls}};
+    const struct dp_stage stages[] = {
+        {.name = "time", .process = record_burst_time, .timer = record_timer_time},
+        {.name = "finish", .process = stage_finish},
+    };
+    uint32_t used = 32U;
+    void *queues[] = {&used};
+    RTE_ATOMIC(void *) callbacks[1] = {NULL};
+    struct rte_eth_fp_ops saved = rte_eth_fp_ops[port];
+    uint32_t received;
+
+    (void)state;
+    assert_int_equal(dp_rtc_worker_init_stages(&g_worker, stages, ctx, 2U, DP_MAX_BURST, &port, 1U,
+                                               0U, 0U, 0U, &g_stop, 0U),
+                     0);
+    rte_eth_fp_ops[port].rxq.data = queues;
+    rte_eth_fp_ops[port].rxq.clbk = callbacks;
+    rte_eth_fp_ops[port].rx_pkt_burst = mock_rx_burst;
+    received = dp_rtc_poll_once(&g_worker);
+    rte_eth_fp_ops[port] = saved;
+
+    assert_int_equal(received, 32U);
+    assert_int_equal(calls.packets, 32U);
+    assert_true(times[0] > 0U);
+    assert_int_equal(times[1], times[0]);
+}
+
 static void test_rtc_samples_before_burst(void **state)
 {
     const struct dp_port_info port = {.port_id = 3U, .plan.rx_desc = 512U};
@@ -333,6 +380,7 @@ int main(void)
         cmocka_unit_test(test_rtc_drop_and_error_paths),
         cmocka_unit_test(test_rtc_worker_init_rejects),
         cmocka_unit_test(test_rtc_stage_contexts),
+        cmocka_unit_test(test_rtc_busy_timer_uses_burst_time),
         cmocka_unit_test(test_rtc_samples_before_burst),
     };
 
