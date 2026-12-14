@@ -81,7 +81,7 @@ detect.ioc_dir = /etc/probe/ioc
 - HTTP/1.x 与 HTTP/2 共用每会话核 32 个预分配解析槽；前 8 KiB 用于区分 HTTP/1.x、拆分的 HTTP/2 前导和明文 h2c 升级。关闭前冲刷仍有缺口的 HTTP 重组流。检测使用同一个入口包最多四份事务视图，每个缓冲区最多 8 KiB，同一规则对同一包只计一次。
 - TLS 与 QUIC Initial 共用每会话核 32 个预分配解析槽。TLS 使用重组字节流，QUIC 使用完整 UDP 载荷。检测接入 DNS 查询名、TLS SNI/JA3/证书主题和 QUIC SNI。Worker 将证书 DER 复制到有界预分配槽；输出线程执行 OpenSSL 自签名校验并把结果写入两种目的地共用的话单。槽满时计数并省略该字段。
 - 远程访问、数据库、认证、FTP/TFTP 和 SMB 使用常用服务端口或关联表接入生产路径，协议字段映射到专用检测缓冲区。FTP/TFTP 与 SMB 文件事件进入有界还原队列；HTTP 响应体、FTP/TFTP 数据、SMB 数据与 MIME 附件数据接入 `file.data`。FTP 主动模式数据连接首次未认领时按入口票号有限重试，不改变双会话核分流；超时降级计数。
-- 按已批准的 [T43 数据面接线申请](../../docs/interface-change/T43-IOC数据面接线.md)，配置 `detect.ioc_dir` 后启动时加载该目录的 `ioc.pioc` 与 `ioc.meta.jsonl`。两种调度共用新建会话 IP、DNS、HTTP、TLS 和还原文件哈希的匹配路径；告警使用既有 `ioc`、`ioc_source`、`confidence` 与 `category` 字段。冻结 schema 不含家族和标签列。
+- 按已批准的 [T43 数据面接线申请](../../docs/interface-change/T43-IOC数据面接线.md)，配置 `detect.ioc_dir` 后启动时加载该目录的 `ioc.pioc` 与 `ioc.meta.jsonl`。RTC、pipeline2、pipeline3 共用新建会话 IP、DNS、HTTP、TLS 和还原文件哈希的匹配路径；告警使用既有 `ioc`、`ioc_source`、`confidence` 与 `category` 字段。冻结 schema 不含家族和标签列。
 - 多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
 
 #### 设计决策
@@ -253,13 +253,18 @@ L4 对新建会话按比例采样。不降低告警输出优先级。阶段接�
 - 计数阶段是占位业务阶段，后续由 T21 起的会话/解析阶段替换或串接。
 - 真实 hns3 双口 RSS/RETA 只在 T02 记录的能力上做了规划单测，需在鲲鹏网卡上做一次上线验证。
 
-## 进度
+## T20 进度（历史）
 
 - 已完成：配置、EAL/NUMA 实例、lcore 角色、端口配置、net_pcap、RTC 调度与快速路径（第 1 部分）；pipeline2/3、级间 ring、水位与 ring 满策略、软件对称哈希、在途计数、QSBR 延迟回收、三模式一致性回归、pipeline 微基准（第 2 部分）。
 - 已完成（第 3 部分）：RCU 配置热切换（固定槽 + QSBR 宽限期，失败回滚）、管理线程与 Unix Socket 协议、统计汇总与 mmap seqlock 快照、管理/Worker 心跳与卡死检测。
 - 已完成（第 4 部分）：过载检测、分级降级状态机与可观测状态，`probe-cli status`、`stats`、`config load`。
 - 未完成：业务阶段接入过载等级、实网卡线速验证。
 - 下一步：T21 第 1 部分（`dp/decode`），见 `docs/AI开发提示词.md` 的 T21 小节。
+
+## T70 进度
+
+- 已完成：按已评审通过的 [T70 生产链路装配申请](../../docs/interface-change/T70-生产链路装配.md)接通生产业务链路和双目的地话单输出。x86 通过三种调度的原生全清单回放、ClickHouse 逐列比对和本地门禁。
+- 待完成：鲲鹏 79 的最终门禁汇总与第 2 分片合入；结果统一记录于 [T70 验收汇总](../../docs/reports/T70-端到端集成.md#第-2-分片验收汇总)。合入后进入 T72。
 
 ## 新增依赖
 
