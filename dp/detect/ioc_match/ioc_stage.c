@@ -15,6 +15,9 @@ static void check_key(struct ioc_worker *worker, const struct ioc_table *table,
         if (worker->hit != NULL) {
             worker->hit(worker->user, meta, site, key->kind, id);
         }
+        if (worker->hit_key != NULL) {
+            worker->hit_key(worker->user, meta, site, key, id);
+        }
     }
 }
 
@@ -35,6 +38,44 @@ static void match_endpoints(struct ioc_worker *worker, const struct ioc_table *t
     }
 }
 
+static void match_inputs(struct ioc_worker *worker, const struct ioc_table *table,
+                         const struct pkt_meta *meta, const struct ioc_inputs *inputs)
+{
+    if (inputs->new_flow && meta != NULL) {
+        match_endpoints(worker, table, meta);
+    }
+    const uint32_t valid = RTE_MIN(inputs->count, IOC_BURST_KEYS_MAX);
+    worker->dropped_keys += inputs->count - valid;
+    for (uint32_t j = 0U; j < valid; ++j) {
+        const struct ioc_key *key = &inputs->keys[j];
+        if (key->kind == IOC_IPV4 || key->kind == IOC_IPV6 || key->kind == IOC_DOMAIN_SUFFIX) {
+            worker->invalid_keys++;
+        } else {
+            check_key(worker, table, meta, IOC_HIT_FIELD, key);
+        }
+    }
+}
+
+static const struct ioc_table *acquire(struct ioc_worker *worker, struct dp_rcu_reader *reader)
+{
+    dp_rcu_reader_init(reader);
+    return worker->manager == NULL ? worker->table
+                                   : ioc_manager_acquire(worker->manager, reader, worker->rcu_slot);
+}
+
+void ioc_worker_match(struct ioc_worker *worker, const struct pkt_meta *meta,
+                      const struct ioc_inputs *inputs)
+{
+    struct dp_rcu_reader reader;
+    const struct ioc_table *table = acquire(worker, &reader);
+    if (ioc_is_sealed(table)) {
+        match_inputs(worker, table, meta, inputs);
+    }
+    if (reader.active) {
+        ioc_manager_release(worker->manager, &reader);
+    }
+}
+
 static uint16_t ioc_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                             uint8_t *next)
 {
@@ -42,18 +83,8 @@ static uint16_t ioc_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
         return 0U;
     }
     struct ioc_worker *worker = ctx->user_data;
-    struct dp_rcu_reader reader;
-    bool rcu_held = false;
-    const struct ioc_table *table = NULL;
-
-    if (worker != NULL && worker->manager != NULL) {
-        dp_rcu_reader_init(&reader);
-        table = ioc_manager_acquire(worker->manager, &reader, worker->rcu_slot);
-        rcu_held = reader.active;
-    } else if (worker != NULL) {
-        table = worker->table;
-    }
-
+    struct dp_rcu_reader reader = {0};
+    const struct ioc_table *table = worker == NULL ? NULL : acquire(worker, &reader);
     const bool active = worker != NULL && worker->inputs != NULL && ioc_is_sealed(table);
     for (uint16_t i = 0U; i < count; i++) {
         next[i] = DP_NEXT_CONTINUE;
@@ -63,22 +94,10 @@ static uint16_t ioc_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
         const struct pkt_meta *meta = pkt_meta_from_mbuf_const(packets[i]);
         struct ioc_inputs inputs = {0};
         worker->inputs(worker->user, meta, &inputs);
-        if (inputs.new_flow) {
-            match_endpoints(worker, table, meta);
-        }
-        const uint32_t valid = RTE_MIN(inputs.count, IOC_BURST_KEYS_MAX);
-        worker->dropped_keys += inputs.count - valid;
-        for (uint32_t j = 0U; j < valid; j++) {
-            const struct ioc_key *key = &inputs.keys[j];
-            if (key->kind == IOC_IPV4 || key->kind == IOC_IPV6 || key->kind == IOC_DOMAIN_SUFFIX) {
-                worker->invalid_keys++;
-            } else {
-                check_key(worker, table, meta, IOC_HIT_FIELD, key);
-            }
-        }
+        match_inputs(worker, table, meta, &inputs);
     }
 
-    if (rcu_held) {
+    if (reader.active) {
         ioc_manager_release(worker->manager, &reader);
     }
     return count;

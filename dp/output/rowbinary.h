@@ -8,6 +8,8 @@
 
 /* 将已经通过 JSON 校验的事件编码为一行。 / Encode one event already validated by the JSON path. */
 size_t output_rowbinary(const uint8_t *data, size_t length, uint8_t *row, unsigned *table);
+size_t output_rowbinary_prepared(const char *data, size_t length, uint16_t type, uint8_t *row,
+                                 unsigned *table);
 const char *output_rowbinary_table(unsigned table);
 
 #endif

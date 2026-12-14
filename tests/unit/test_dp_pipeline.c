@@ -15,6 +15,7 @@
 #include <rte_mbuf.h>
 #include <rte_pause.h>
 
+#include "dp_ordered.h"
 #include "dp_pipeline.h"
 #include "flow.h"
 #include "pkt_meta.h"
@@ -254,6 +255,16 @@ static void test_pipeline2_dispatch(void **state)
     assert_int_equal(rte_mempool_avail_count(g_pool), TEST_POOL_SIZE);
 }
 
+static uint32_t rx_ring_dropped;
+
+static void count_rx_ring_drops(struct rte_mbuf **packets, uint16_t count)
+{
+    for (uint16_t i = 0U; i < count; i++) {
+        assert_non_null(packets[i]);
+    }
+    rx_ring_dropped += count;
+}
+
 /* DROP 策略：ring 满不阻塞，丢弃计 ring_full，高水位事件与 pressure 可见。 */
 static void test_ring_full_drop(void **state)
 {
@@ -271,6 +282,8 @@ static void test_ring_full_drop(void **state)
     params.tier_cores[1] = 1U;
     params.stages[1] = &g_count_only;
     params.stage_count[1] = 1U;
+    params.rx_ring_drop = count_rx_ring_drops;
+    rx_ring_dropped = 0U;
     assert_int_equal(dp_pipeline_init(&g_pipeline, &params, error, sizeof(error)), 0);
     for (b = 0; b < 5; b++) {
         make_burst(packets, DP_MAX_BURST, &seq, TEST_FLOWS);
@@ -281,6 +294,7 @@ static void test_ring_full_drop(void **state)
     dp_pipeline_totals(&g_pipeline, &totals);
     assert_int_equal(totals.ring_enqueued, 64U);
     assert_int_equal(totals.ring_full, 96U);
+    assert_int_equal(rx_ring_dropped, totals.ring_full);
     assert_int_equal(totals.drops, 96U);
     assert_int_equal(totals.ring_high_events, 1U);
     assert_int_equal(totals.ring_max_used, 64U);
@@ -414,8 +428,64 @@ static void test_pipeline3_inflight(void **state)
     assert_int_equal(totals.packets, 2U * DP_MAX_BURST - 8U);
     assert_int_equal(totals.ring_enqueued, 4U * DP_MAX_BURST - 8U);
     assert_int_equal(totals.reclaim_done, 1U);
+    make_burst(packets, 3U, &seq, 4U);
+    dp_pipe_ingest(dp_pipeline_core(&g_pipeline, 0U, 0U), packets, 3U, 0U, 1U);
+    poll_tier(1U);
+    assert_int_equal(dp_flow_inflight_count(&g_flows[3]), 1U);
+    assert_int_equal(dp_flow_retire(&session->reclaim, &g_flows[3], retired, NULL),
+                     DP_FLOW_RETIRE_BUSY);
+    assert_int_equal(dp_flow_retire(&session->reclaim, &g_flows[1], retired, NULL),
+                     DP_FLOW_RETIRE_DEFERRED);
+    dp_pipeline_drain(&g_pipeline);
+    for (i = 0U; i < TEST_FLOWS; i++) {
+        assert_int_equal(dp_flow_inflight_count(&g_flows[i]), 0U);
+    }
+    assert_non_null(session->reclaim.entries);
+    assert_int_equal(g_retired, 2U);
     dp_pipeline_free(&g_pipeline);
     assert_int_equal(rte_mempool_avail_count(g_pool), TEST_POOL_SIZE);
+}
+
+static void tick_count(struct dp_stage_ctx *ctx, uint64_t now)
+{
+    struct dp_count_state *counter = ctx->user_data;
+    assert_true(now > 0U);
+    counter->truncated++;
+}
+
+static void test_pipeline_stage_contexts(void **state)
+{
+    (void)state;
+    struct dp_pipeline_params params;
+    struct dp_count_state counters[2] = {0};
+    struct dp_stage_ctx ctx[] = {{.user_data = &counters[0]}, {.user_data = &counters[1]}};
+    struct dp_stage_ctx *contexts[] = {NULL, ctx};
+    const struct dp_stage stages[] = {
+        {.name = "first", .process = dp_count_stage_process, .timer = tick_count},
+        {.name = "second", .process = dp_count_stage_process, .timer = tick_count},
+    };
+    char error[DP_PIPE_ERR_MAX];
+    struct rte_mbuf *packets[2];
+    uint32_t seq = 0U;
+    base_params(&params, DP_SCHED_PIPELINE2);
+    params.tier_cores[0] = 1U;
+    params.tier_cores[1] = 1U;
+    params.stages[1] = stages;
+    params.stage_count[1] = 2U;
+    params.stage_ctx = contexts;
+    assert_int_equal(dp_pipeline_init(&g_pipeline, &params, error, sizeof(error)), 0);
+    struct dp_pipe_core *worker = dp_pipeline_core(&g_pipeline, 1U, 0U);
+    assert_int_equal(dp_pipe_core_poll_timed(worker), 0U);
+    make_burst(packets, 2U, &seq, 4U);
+    dp_pipe_ingest(dp_pipeline_core(&g_pipeline, 0U, 0U), packets, 2U, 0U, 1U);
+    worker->last_timer_tsc = 0U;
+    assert_int_equal(dp_pipe_core_poll_timed(worker), 2U);
+    for (unsigned i = 0U; i < 2U; i++) {
+        assert_int_equal(counters[i].packets, 2U);
+        assert_int_equal(counters[i].truncated, 2U);
+    }
+    assert_int_equal(worker->count.packets, 0U);
+    dp_pipeline_free(&g_pipeline);
 }
 
 /*
@@ -601,13 +671,59 @@ static void test_pipeline3_qsbr_stress(void **state)
     assert_int_equal(rte_mempool_avail_count(g_pool), TEST_POOL_SIZE);
 }
 
+static void test_ordered_commit(void **state)
+{
+    struct dp_ordered order;
+    _Atomic uint64_t cells[2];
+    uint64_t first = 0U, second = 0U, third = 0U, fourth = 0U, ticket = 0U;
+    uint16_t token = 0U;
+    (void)state;
+
+    assert_false(dp_ordered_init(&order, cells, 3U));
+    assert_true(dp_ordered_init(&order, cells, RTE_DIM(cells)));
+    assert_int_equal(dp_ordered_take(&order, 1U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_true(dp_ordered_reserve(&order, &first));
+    assert_true(dp_ordered_reserve(&order, &second));
+    assert_false(dp_ordered_reserve(&order, &ticket));
+    assert_int_equal(atomic_load(&order.rejected), 1U);
+    assert_false(dp_ordered_publish(&order, second + 1U, 3U));
+    assert_true(dp_ordered_publish(&order, second, 2U));
+    assert_false(dp_ordered_publish(&order, second, 3U));
+    assert_int_equal(dp_ordered_take(&order, 2U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_true(dp_ordered_publish(&order, first, 1U));
+    assert_int_equal(dp_ordered_take(&order, 3U, 5U, &ticket, &token), DP_ORDERED_READY);
+    assert_int_equal(ticket, first);
+    assert_int_equal(token, 1U);
+    assert_true(dp_ordered_reserve(&order, &third));
+    assert_int_equal(dp_ordered_take(&order, 3U, 5U, &ticket, &token), DP_ORDERED_READY);
+    assert_int_equal(ticket, second);
+    assert_int_equal(token, 2U);
+    assert_true(dp_ordered_reserve(&order, &fourth));
+    assert_true(dp_ordered_publish(&order, fourth, 4U));
+    assert_int_equal(dp_ordered_take(&order, 4U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_int_equal(dp_ordered_take(&order, 8U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_int_equal(dp_ordered_take(&order, 9U, 5U, &ticket, &token), DP_ORDERED_EXPIRED);
+    assert_int_equal(ticket, third);
+    assert_int_equal(atomic_load(&order.expired), 1U);
+    assert_false(dp_ordered_publish(&order, third, 3U));
+    assert_int_equal(dp_ordered_take(&order, 9U, 5U, &ticket, &token), DP_ORDERED_READY);
+    assert_int_equal(ticket, fourth);
+    assert_int_equal(token, 4U);
+    assert_int_equal(dp_ordered_take(&order, 9U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_init_rejects),          cmocka_unit_test(test_pipeline2_dispatch),
-        cmocka_unit_test(test_ring_full_drop),        cmocka_unit_test(test_ring_full_wait_timeout),
-        cmocka_unit_test(test_pressure_tail_samples), cmocka_unit_test(test_pipeline3_inflight),
+        cmocka_unit_test(test_init_rejects),
+        cmocka_unit_test(test_pipeline2_dispatch),
+        cmocka_unit_test(test_ring_full_drop),
+        cmocka_unit_test(test_ring_full_wait_timeout),
+        cmocka_unit_test(test_pressure_tail_samples),
+        cmocka_unit_test(test_pipeline3_inflight),
         cmocka_unit_test(test_pipeline3_qsbr_stress),
+        cmocka_unit_test(test_pipeline_stage_contexts),
+        cmocka_unit_test(test_ordered_commit),
     };
 
     return cmocka_run_group_tests(tests, setup, teardown);

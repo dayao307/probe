@@ -1,7 +1,7 @@
-# dp/core — 数据面核心（T20 第 1~4 部分）
+# dp/core — 数据面核心（T20、T70）
 
 本目录同时包含 T11 的公共接口最小实现（`config.c`、`flow.c`、`stats.c` 等）与 T20 新增的
-数据面骨架。本 README 只描述 T20 部分。
+数据面骨架，以及 T70 的生产业务链路。
 
 ## 设计说明
 
@@ -16,6 +16,7 @@
 | `dp_reclaim.{h,c}` | QSBR 延迟回收 FIFO 与 `dp_flow_retire`（在途计数归零 → CLOSED → 宽限期后回调） |
 | `dp_stage.c` | `dp_stage_run_rtc`：按 `dp_stage` 数组依次调用，批量 ≤ 32（T11 接口，T20 加快速路径） |
 | `main/probe_dp.c` | `probe-dp` 主程序：配置 → EAL → mbuf 池 → 端口 → Worker → 退出汇总 JSON |
+| `main/dp_service.{h,c}` | T70：装配业务阶段与每核状态，衔接统一话单准备、ClickHouse、话单文件和停机冲刷 |
 
 ### 启动流程
 
@@ -36,6 +37,8 @@
 - 停止标志与 `finished` 标志用 C11 acquire/release，不依赖 x86 强内存序。
 - 离线（PCAP）模式：所有口连续空闲超过 `run.offline_idle_ms` 即视为读完退出；在线模式常驻直到信号。
 - 阶段返回错误时整批计入 `DP_STAT_DROPS` 与 `stage_errors`，Worker 不中断。
+- `dp_rtc_worker_init_stages` 接收调用方持有的每阶段上下文；初始化、处理和定时器均使用同一阶段上下文。
+  轮询在有包和空闲时均按约 1 ms 调度定时器。未设置定时器的核不额外读取 TSC。
 
 ### 计数阶段与摘要
 
@@ -50,10 +53,43 @@
 - **水位与反压**：生产者用入队返回的剩余空间计算占用；≥ `ring_size × ring_high_watermark` 记一次高水位事件，回落到高水位一半以下解除（滞回），`dp_pipeline_pressure()` 供管理线程检测过载。ring 满：`drop` 立即丢弃并计 `DP_STAT_RING_FULL`；`wait` 在 `ring_wait_us` 内自旋重试，超时仍丢弃，绝不无限阻塞上游。`auto`（默认）= net_pcap 离线回放用 `wait`（保证与 RTC 输出一致），PCI 在线口用 `drop`。
 - **在途计数**：带 `pkt_meta.flow` 的报文入下一级前 `dp_flow_inflight_acquire`，下一级处理完（转发或释放）后 `dp_flow_inflight_release`；下一跳先加计数、本跳后释放，报文在 pipeline 中始终持有至少一次计数。acquire 失败（会话已关闭）的报文丢弃并计 `flow_closed`。
 - **QSBR 延迟回收**：全部 pipeline 核注册到同一 `rte_rcu_qsbr`，每轮轮询后报告静默点，退出前 offline。级 1（会话归属核）各带一个 1024 项 `dp_reclaim_queue`：`dp_flow_retire` 先确保队列有空位，再 CAS inflight 0 → CLOSED，成功后取 QSBR 令牌入队；轮询间隙非阻塞执行已过宽限期的回调（每轮至多 8 个）。不经 `pkt_meta.flow`、只通过共享会话表读会话的检测核由宽限期保护。
-- **阶段**：每级独立阶段数组（可为空，会话级暂空待 T22）；跨核只支持 CONTINUE/DROP，`DP_NEXT_STAGE` 跳转计 `stage_errors` 并丢包。
-- **退出**：RX 级按停止标志或离线空闲退出；下游级在上游全部 `finished`（release/acquire）后再轮询一遍确认 ring 为空才退出，保证离线回放不丢尾包。`dp_pipeline_free` 清空残留 ring（释放 mbuf 与在途计数）并执行剩余回收。
+- **阶段**：每级独立阶段数组（可为空）；跨核只支持 CONTINUE/DROP，`DP_NEXT_STAGE` 跳转计 `stage_errors` 并丢包。
+- **上下文与时钟**：`dp_pipeline_params.stage_ctx` 按级和核顺序配置每核的阶段上下文；为兼容既有调用方，未配置的核使用默认上下文。生产轮询按约 1 ms 调度定时器，测试注入用的 `dp_pipe_core_poll_once` 不引入实时时钟。
+- **退出**：RX 级按停止标志或离线空闲退出；下游级在上游全部 `finished`（release/acquire）后再轮询一遍确认 ring 为空才退出，保证离线回放不丢尾包。核退出后可先调用 `dp_pipeline_drain` 清空残留 ring、释放在途计数并执行剩余回收，保留队列与 QSBR 供调用方冲刷阶段，之后再调用 `dp_pipeline_free` 销毁调度资源。
 - **mbuf 核算**：启动时要求 `port.mbufs ≥ ring 总槽位 + RX 描述符 + 各核缓存与批量`，否则拒绝启动，避免 ring 填满后 mbuf 池耗尽导致静默丢包。按最大帧多段 mbuf（9600 B MTU 约 5 段）计算的预算不足时只打印 warning 不拒绝（否则默认 pipeline3 配置无法启动）；持续 Jumbo 流量填满 ring 时的 mbuf 耗尽体现在端口 `rx_nombuf`。
 - **汇总 JSON**：pipeline 模式额外输出 `pipeline` 对象：`tiers`、`rings`、`ring_size`、`high_watermark`、`policy`、`rx_packets`、`enqueued`、`ring_full`、`high_events`、`max_used`、`wait_spins`、`flow_closed`、`reclaim_deferred`、`reclaim_done`、`dispatch`（末级每核包数）。
+
+### T70 业务链路（DP-IN、DP-META、DP-IDS）
+
+通过启动配置显式启用；不设置 `output.xdr_dir` 时保留原有收包计数路径。
+
+```ini
+output.xdr_dir = /data/probe/xdr
+output.clickhouse_host = 127.0.0.1
+output.clickhouse_port = 8123
+output.spool_dir = /data/probe/spool
+detect.rules = /etc/probe/detect.rules
+detect.ioc_dir = /etc/probe/ioc
+```
+
+- 文件目录绝对路径必填；ClickHouse 主机、端口和实例独占溢出目录必须一起设置；规则文件可省略，不配置规则则不扫描。
+- RTC 在同一个核上执行解码、流表、nDPI、TCP 重组、DNS、SMTP/POP3/IMAP、基础协议、报文载荷检测与计数。pipeline2 在 RX 核解码，在 Worker 核执行有状态业务和计数；pipeline3 在 RX 核解码，在会话核执行有状态业务，最后一级只消费并计数。这样不新增跨核关闭协议：会话关闭提交后、写最终话单前，由归属核关闭 TCP 重组、协议事务、nDPI 与检测状态。停机时先等调度核退出并排空在途引用，再依次冲刷会话、输出队列和文件。
+- `python3 tests/netpcap/xdr.py build/native/dp/probe-dp --manifest tests/pcap/MANIFEST.yaml --clickhouse` 用同一个生产二进制逐个回放 T13 的 210 个样本，比较 RTC、pipeline2、pipeline3 的话单和告警，并分别核对话单完整性、`.ok` 与 ClickHouse 各列。
+- 原生 Meson `netpcap-xdr` 跑全清单并校验话单；ClickHouse 逐列校验使用上述原生验收命令。ASan/UBSan 的同名用例只跑 16 个代表性样本，仍覆盖三种调度；整组限时 360 秒，并逐次输出子进程和断言耗时。Meson 串行运行话单回放，避免与 `offline-replay` 争用 CPU。
+- 各会话核预分配 1024 会话和 256 个事件槽；输出准备器为所有目的地统一生成 `boot_id/out_seq`，ClickHouse 溢出重放沿用原有批次，不重新发号。退出 JSON 中的 `xdr.ended` 独立汇总流表关闭计数；与 `xdr.final`、`xdr.written`、`xdr.out_seq` 和 ClickHouse 交付计数核对。
+- SMTP/POP3/IMAP 常用端口用于确定服务端方向，包括从服务端问候开始的抓包；邮件与认证话单沿用统一脱敏策略。邮件附件还原由管理核消费，不写入文件仓库；每实例预分配 8 个槽、每槽 4 MiB，事件队列上限 1024。
+- HTTP/1.x 与 HTTP/2 共用每会话核 32 个预分配解析槽；前 8 KiB 用于区分 HTTP/1.x、拆分的 HTTP/2 前导和明文 h2c 升级。关闭前冲刷仍有缺口的 HTTP 重组流。检测使用同一个入口包最多四份事务视图，每个缓冲区最多 8 KiB，同一规则对同一包只计一次。
+- TLS 与 QUIC Initial 共用每会话核 32 个预分配解析槽。TLS 使用重组字节流，QUIC 使用完整 UDP 载荷。检测接入 DNS 查询名、TLS SNI/JA3/证书主题和 QUIC SNI。Worker 将证书 DER 复制到有界预分配槽；输出线程执行 OpenSSL 自签名校验并把结果写入两种目的地共用的话单。槽满时计数并省略该字段。
+- 远程访问、数据库、认证、FTP/TFTP 和 SMB 使用常用服务端口或关联表接入生产路径，协议字段映射到专用检测缓冲区。FTP/TFTP 与 SMB 文件事件进入有界还原队列；HTTP 响应体、FTP/TFTP 数据、SMB 数据与 MIME 附件数据接入 `file.data`。FTP 主动模式数据连接首次未认领时按入口票号有限重试，不改变双会话核分流；超时降级计数。
+- 按已批准的 [T43 数据面接线申请](../../docs/interface-change/T43-IOC数据面接线.md)，配置 `detect.ioc_dir` 后启动时加载该目录的 `ioc.pioc` 与 `ioc.meta.jsonl`。RTC、pipeline2、pipeline3 共用新建会话 IP、DNS、HTTP、TLS 和还原文件哈希的匹配路径；告警使用既有 `ioc`、`ioc_source`、`confidence` 与 `category` 字段。冻结 schema 不含家族和标签列。
+- 多 RX 核上的 ARP/DHCP 域分流、隧道内层 RTC 分流、生产容量和线速性能未验证。T13 验收复现与剩余工作见 [T70 报告](../../docs/reports/T70-端到端集成.md)。
+
+#### 设计决策
+
+- 保留 pipeline3 双会话核与对称五元组分发。RTC 多 Worker 和 pipeline 在解码前按收包顺序申请实例内序号；多个入口核的相对顺序由原子申请确定。序号用 mbuf 动态字段传递，不改变公共元数据布局。检测阈值以规则与 IP 跟踪键计数，DHCP 以入口端口、VLAN 和客户端 MAC 关联广播请求/应答。
+- 每 NUMA 实例预分配 4096 个排序槽、每会话核 256 个提交载荷槽。管理核轮询队头并独占共享哈希表，通过 acquire/release 向会话归属核交回结果；检测匹配、告警计数和话单编码仍在归属核。告警绑定达到阈值的包及其会话；提交期间持有会话引用，DHCP 还持有报文引用。停机在冲刷最终会话话单前完成交接和释放。
+- 解码丢弃显式提交空槽，缺失队头等待 50 ms 后跳过。满队、超时、迟到发布、会话核载荷不足和满表降级时不更新对应共享状态，不阻塞 Worker 或在热路径分配内存。退出汇总的 `ordered` 提供降级计数；实例容量与线速性能尚未验证。
+- 时间窗检测在 `net_pcap` 回放中使用 PMD 提供的抓包时间（微秒转纳秒）；时间缺失或越界视为未知，不用回放到达时间代替。在线口仍用收包 TSC，调度与停机计时不变。
 
 ### RCU 配置切换（第 3 部分）
 
@@ -217,13 +253,18 @@ L4 对新建会话按比例采样。不降低告警输出优先级。阶段接�
 - 计数阶段是占位业务阶段，后续由 T21 起的会话/解析阶段替换或串接。
 - 真实 hns3 双口 RSS/RETA 只在 T02 记录的能力上做了规划单测，需在鲲鹏网卡上做一次上线验证。
 
-## 进度
+## T20 进度（历史）
 
 - 已完成：配置、EAL/NUMA 实例、lcore 角色、端口配置、net_pcap、RTC 调度与快速路径（第 1 部分）；pipeline2/3、级间 ring、水位与 ring 满策略、软件对称哈希、在途计数、QSBR 延迟回收、三模式一致性回归、pipeline 微基准（第 2 部分）。
 - 已完成（第 3 部分）：RCU 配置热切换（固定槽 + QSBR 宽限期，失败回滚）、管理线程与 Unix Socket 协议、统计汇总与 mmap seqlock 快照、管理/Worker 心跳与卡死检测。
 - 已完成（第 4 部分）：过载检测、分级降级状态机与可观测状态，`probe-cli status`、`stats`、`config load`。
 - 未完成：业务阶段接入过载等级、实网卡线速验证。
 - 下一步：T21 第 1 部分（`dp/decode`），见 `docs/AI开发提示词.md` 的 T21 小节。
+
+## T70 进度
+
+- 已完成：按已评审通过的 [T70 生产链路装配申请](../../docs/interface-change/T70-生产链路装配.md)接通生产业务链路和双目的地话单输出。x86 通过三种调度的原生全清单回放、ClickHouse 逐列比对和本地门禁。
+- 鲲鹏 79 原生门禁已通过，双架构结果见 [T70 验收汇总](../../docs/reports/T70-端到端集成.md#第-2-分片验收汇总)。第 2 分片满足合入门禁，合入后进入 T72。
 
 ## 新增依赖
 

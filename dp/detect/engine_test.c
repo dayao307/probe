@@ -488,6 +488,44 @@ static void thresholds(void **state)
     }
 }
 
+static void shared_threshold_commits(void **state)
+{
+    (void)state;
+    struct rule *src = parse("alert tcp any any -> any any ("
+                             "threshold:type both,track by_src,count 2,seconds 1; sid:61;)");
+    struct rule *dst = parse("alert tcp any any -> any any ("
+                             "threshold:type both,track by_dst,count 2,seconds 1; sid:62;)");
+    const struct rule *refs[] = {src, dst};
+    struct engine_db *db = engine_compile(refs, RTE_DIM(refs), NULL);
+    struct engine_threshold_table *table = engine_threshold_create(0, false);
+    struct engine_threshold_table *other = engine_threshold_create(0, false);
+    struct engine_stats stats = {0};
+    struct engine_context context = {.flags = ENGINE_TIME_KNOWN};
+    struct pkt_meta meta = tcp;
+    const uint32_t src_rule = 0U, dst_rule = 1U;
+    meta.key.ip_version = 6;
+
+    assert_non_null(db);
+    assert_non_null(table);
+    assert_non_null(other);
+    meta.key.address.ipv6.src[15] = 1U;
+    meta.key.address.ipv6.dst[15] = 2U;
+    assert_false(engine_threshold_commit(table, db, src_rule, &meta, &context, &stats));
+    meta.key.address.ipv6.dst[15] = 3U;
+    assert_false(engine_threshold_commit(other, db, src_rule, &meta, &context, &stats));
+    assert_true(engine_threshold_commit(table, db, src_rule, &meta, &context, &stats));
+    assert_false(engine_threshold_commit(table, db, dst_rule, &meta, &context, &stats));
+    meta.key.address.ipv6.src[15] = 4U;
+    assert_true(engine_threshold_commit(table, db, dst_rule, &meta, &context, &stats));
+    assert_int_equal(stats.threshold_limits, 0U);
+
+    engine_threshold_destroy(other);
+    engine_threshold_destroy(table);
+    engine_db_destroy(db);
+    rule_free(dst);
+    rule_free(src);
+}
+
 static void tcp_flags_and_window(void **state)
 {
     (void)state;
@@ -588,6 +626,7 @@ int main(void)
         cmocka_unit_test(fragment_ports),
         cmocka_unit_test(flowbit_lifecycle),
         cmocka_unit_test(thresholds),
+        cmocka_unit_test(shared_threshold_commits),
         cmocka_unit_test(tcp_flags_and_window),
         cmocka_unit_test(rule_profile),
     };

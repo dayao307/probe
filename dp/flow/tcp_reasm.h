@@ -123,6 +123,8 @@ enum tcp_reasm_result tcp_reasm_push_ts(struct tcp_reasm_worker *worker, struct 
                                         uint32_t offset, uint32_t length, uint64_t now_tsc);
 uint32_t tcp_reasm_timer(struct tcp_reasm_worker *worker, uint64_t now_tsc, uint32_t budget);
 bool tcp_reasm_release(struct tcp_reasm_worker *worker, struct dp_flow *flow);
+/* 在关闭时报告剩余缺口并交付缓存中的流数据。 */
+bool tcp_reasm_flush(struct tcp_reasm_worker *worker, struct dp_flow *flow);
 
 bool tcp_reasm_detect_buf(struct detect_buf *buf, uint16_t buffer_id, const uint8_t *data,
                           uint32_t len);

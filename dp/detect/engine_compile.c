@@ -4,6 +4,9 @@
 
 #include <stdlib.h>
 
+_Static_assert(ENGINE_BUFFER_COUNT <= MPM_GROUP_MAX_BUFFERS && ENGINE_BUFFER_COUNT <= 64U,
+               "detection buffers exceed bitset or MPM capacity");
+
 #define ENGINE_MAX_LITERAL_BYTES (32U * 1024U * 1024U)
 #define ENGINE_MAX_FALLBACK 1024U
 
@@ -151,7 +154,7 @@ static bool compile_program(struct engine_db *db, struct engine_program *p, cons
                 return false;
             }
             t->buffer = (uint8_t)buffer;
-            p->buffers |= UINT32_C(1) << buffer;
+            p->buffers |= UINT64_C(1) << buffer;
         } else if (is_position(opt->kind) || opt->kind == RULE_KW_NOCASE) {
             if (opt->target >= i || r->options[opt->target].kind != RULE_KW_CONTENT) {
                 error->reason = "invalid content modifier target";

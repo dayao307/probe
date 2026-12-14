@@ -36,7 +36,12 @@ def crc32c(data, crc=0xFFFFFFFF):
 
 
 def read_pcap(path):
-    """返回 [(caplen, data)]；仅支持经典 PCAP（tests/pcap 全部为此格式）。"""
+    """返回经典 PCAP 中的数据包。"""
+    return [packet for _, packet in read_pcap_frames(path)]
+
+
+def read_pcap_frames(path):
+    """返回经典 PCAP 中的 (纳秒时间戳, 数据包)。"""
     raw = path.read_bytes()
     if len(raw) < 24:
         raise ValueError(f"{path}: 文件头过短")
@@ -47,14 +52,16 @@ def read_pcap(path):
         endian = ">"
     else:
         raise ValueError(f"{path}: 非经典 PCAP")
+    fraction_ns = 1 if magic in (b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d") else 1000
     packets = []
     offset = 24
     while offset + 16 <= len(raw):
-        _, _, caplen, _ = struct.unpack(endian + "IIII", raw[offset : offset + 16])
+        seconds, fraction, caplen, _ = struct.unpack_from(endian + "IIII", raw, offset)
         offset += 16
         if offset + caplen > len(raw):
             break
-        packets.append(raw[offset : offset + caplen])
+        packets.append((seconds * 1_000_000_000 + fraction * fraction_ns,
+                        raw[offset : offset + caplen]))
         offset += caplen
     return packets
 
@@ -130,7 +137,7 @@ def flow_frames(count=6000, flows=257):
     return frames
 
 
-def run_probe(binary, pcaps, workdir, instance, mode="rtc"):
+def run_probe(binary, pcaps, workdir, instance, mode="rtc", extra=()):
     conf = workdir / f"probe-{instance}-{mode}.conf"
     lines = [
         f"instance.id = {instance}",
@@ -145,6 +152,7 @@ def run_probe(binary, pcaps, workdir, instance, mode="rtc"):
         "run.duration_s = 60",
     ]
     lines += [f"port.{i}.pcap = {p}" for i, p in enumerate(pcaps)]
+    lines += extra
     conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     env = dict(os.environ)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=0")

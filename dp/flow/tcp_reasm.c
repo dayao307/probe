@@ -623,7 +623,7 @@ static bool deliver_slice(struct tcp_reasm_worker *w, struct dp_flow *flow,
 
 static bool gap_check_dir(struct tcp_reasm_worker *w, struct dp_flow *flow,
                           struct tcp_reasm_state *s, uint8_t dir, struct tcp_reasm_dir *d,
-                          uint64_t now_tsc, uint32_t *skipped_out)
+                          uint64_t now_tsc, uint32_t *skipped_out, bool flush)
 {
     for (unsigned i = 0; i < TCP_REASM_MAX_SEGS_PER_DIR && d->head != NULL; ++i) {
         const bool timed_out = w->config.gap_timeout_tsc != 0U && now_tsc != 0U &&
@@ -632,7 +632,7 @@ static bool gap_check_dir(struct tcp_reasm_worker *w, struct dp_flow *flow,
         const uint32_t ooo_span = (d->tail->seq + d->tail->length) - d->next_seq;
         const bool window_exceeded =
             w->config.gap_window_bytes != 0U && ooo_span > w->config.gap_window_bytes;
-        if (!timed_out && !window_exceeded) {
+        if (!flush && !timed_out && !window_exceeded) {
             break;
         }
         const uint32_t gap_seq = d->next_seq;
@@ -655,6 +655,28 @@ static bool gap_check_dir(struct tcp_reasm_worker *w, struct dp_flow *flow,
         }
     }
     return false;
+}
+
+bool tcp_reasm_flush(struct tcp_reasm_worker *w, struct dp_flow *flow)
+{
+    if (w == NULL || flow == NULL) {
+        return false;
+    }
+    struct tcp_reasm_state *s = flow->cl1.reassembly_handle;
+    if (s == NULL || flow->cl1.reassembly_handle == &bypass_handle ||
+        flow->cl1.reassembly_handle == &depth_done_handle) {
+        return true;
+    }
+    if (s->owner != w) {
+        return false;
+    }
+    for (uint8_t dir = 0U; dir < 2U; dir++) {
+        if (gap_check_dir(w, flow, s, dir, &s->dirs[dir], 0U, NULL, true)) {
+            release_to_depth_done(w, flow, s);
+            break;
+        }
+    }
+    return true;
 }
 
 static enum tcp_reasm_fail merge_segment(struct tcp_reasm_worker *w, struct dp_flow *flow,
@@ -806,7 +828,7 @@ enum tcp_reasm_result tcp_reasm_push_ts(struct tcp_reasm_worker *w, struct dp_fl
         if (s != NULL) {
             struct tcp_reasm_dir *d = &s->dirs[dir];
             if (!d->bypass && d->head != NULL) {
-                if (gap_check_dir(w, flow, s, dir, d, now_tsc, NULL)) {
+                if (gap_check_dir(w, flow, s, dir, d, now_tsc, NULL, false)) {
                     release_to_depth_done(w, flow, s);
                     return TCP_REASM_OK;
                 }
@@ -850,7 +872,7 @@ enum tcp_reasm_result tcp_reasm_push_ts(struct tcp_reasm_worker *w, struct dp_fl
         if (trim >= length) {
             retransmit(w, flow, dir);
             if (d->head != NULL) {
-                if (gap_check_dir(w, flow, s, dir, d, now_tsc, NULL)) {
+                if (gap_check_dir(w, flow, s, dir, d, now_tsc, NULL, false)) {
                     release_to_depth_done(w, flow, s);
                     return TCP_REASM_OK;
                 }
@@ -871,7 +893,7 @@ enum tcp_reasm_result tcp_reasm_push_ts(struct tcp_reasm_worker *w, struct dp_fl
         ++w->stats.in_order_fast;
         if (deliver_slice(w, flow, s, dir, d, &in, trim, length - trim) ||
             drain(w, flow, s, dir, d) ||
-            (d->head != NULL && gap_check_dir(w, flow, s, dir, d, now_tsc, NULL))) {
+            (d->head != NULL && gap_check_dir(w, flow, s, dir, d, now_tsc, NULL, false))) {
             release_to_depth_done(w, flow, s);
             return TCP_REASM_OK;
         }
@@ -899,7 +921,7 @@ enum tcp_reasm_result tcp_reasm_push_ts(struct tcp_reasm_worker *w, struct dp_fl
         ++w->stats.ooo_queued;
     }
     if (done || drain(w, flow, s, dir, d) ||
-        (d->head != NULL && gap_check_dir(w, flow, s, dir, d, now_tsc, NULL))) {
+        (d->head != NULL && gap_check_dir(w, flow, s, dir, d, now_tsc, NULL, false))) {
         release_to_depth_done(w, flow, s);
         return TCP_REASM_OK;
     }
@@ -931,7 +953,7 @@ uint32_t tcp_reasm_timer(struct tcp_reasm_worker *w, uint64_t now_tsc, uint32_t 
                 d->gap_ts_valid = true;
                 continue;
             }
-            if (gap_check_dir(w, s->flow, s, dir, d, now_tsc, &skipped)) {
+            if (gap_check_dir(w, s->flow, s, dir, d, now_tsc, &skipped, false)) {
                 release_to_depth_done(w, s->flow, s);
                 released = true;
                 break;

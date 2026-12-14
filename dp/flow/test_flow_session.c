@@ -434,6 +434,46 @@ static void sink_backpressure(void **state)
     assert_true(flow_worker_destroy(w));
 }
 
+struct close_capture {
+    struct capture sink;
+    unsigned int calls;
+};
+
+static void close_flow(void *arg, struct dp_flow *flow, enum flow_end_reason reason)
+{
+    struct close_capture *c = arg;
+    assert_int_equal(reason, FLOW_END_SHUTDOWN);
+    c->calls++;
+    flow->cl2.app_id = 5U;
+}
+
+static void close_before_final_record(void **state)
+{
+    struct close_capture c = {0};
+    struct flow_worker_params params = flow_test_params(8U);
+    params.tsc_hz = HZ;
+    params.interim_interval = FLOW_INTERIM_DISABLED;
+    params.close = close_flow;
+    params.close_arg = &c;
+    params.sink = (struct flow_record_sink){capture_ready, capture_emit, &c.sink};
+    (void)state;
+    struct flow_worker *w = flow_worker_create("flow-close", &params);
+    assert_non_null(w);
+    struct dp_flow *flow = tcp(w, 8U, SEC(1), false, 0x02U, 1U, 0U);
+    assert_non_null(flow);
+    assert_true(dp_flow_inflight_acquire(flow));
+    flow_worker_flush(w);
+    assert_int_equal(c.calls, 0U);
+    assert_int_equal(c.sink.count, 0U);
+    assert_true(dp_flow_inflight_release(flow));
+    flow_worker_flush(w);
+    flow_worker_flush(w);
+    assert_int_equal(c.calls, 1U);
+    assert_int_equal(c.sink.count, 1U);
+    assert_int_equal(c.sink.records[0].app_id, 5U);
+    assert_true(flow_worker_destroy(w));
+}
+
 static void session_ids_unique(void **state)
 {
     struct capture c;
@@ -650,6 +690,7 @@ int main(void)
         cmocka_unit_test(interim_records),
         cmocka_unit_test(first_udp_interim_deadline),
         cmocka_unit_test(sink_backpressure),
+        cmocka_unit_test(close_before_final_record),
         cmocka_unit_test(session_ids_unique),
         cmocka_unit_test(session_id_zero_is_skipped),
         cmocka_unit_test(encode_fields),

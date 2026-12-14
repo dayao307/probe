@@ -128,6 +128,7 @@ int dp_pipeline_init(struct dp_pipeline *pipeline, const struct dp_pipeline_para
     pipeline->full_policy = params->full_policy;
     pipeline->wait_tsc = params->wait_tsc;
     pipeline->stop = params->stop;
+    pipeline->rx_ring_drop = params->rx_ring_drop;
 
     qsbr_size = rte_rcu_qsbr_get_memsize(total);
     pipeline->qsbr =
@@ -159,6 +160,7 @@ int dp_pipeline_init(struct dp_pipeline *pipeline, const struct dp_pipeline_para
             core->ctx.lcore_id = params->lcore_ids != NULL ? params->lcore_ids[c] : c;
             core->ctx.numa_id = params->numa_id;
             core->ctx.user_data = &core->count;
+            core->stage_ctx = params->stage_ctx == NULL ? NULL : params->stage_ctx[c];
             core->pipeline = pipeline;
             core->stages = params->stages[t];
             core->stage_count = params->stage_count[t];
@@ -189,10 +191,17 @@ int dp_pipeline_init(struct dp_pipeline *pipeline, const struct dp_pipeline_para
                 return pipe_fail(error, capacity, "failed to register QSBR thread");
             }
             for (s = 0U; s < core->stage_count; s++) {
+                struct dp_stage_ctx *ctx =
+                    core->stage_ctx == NULL ? &core->ctx : &core->stage_ctx[s];
+                ctx->lcore_id = core->ctx.lcore_id;
+                ctx->numa_id = core->ctx.numa_id;
                 if (!dp_stage_valid(&core->stages[s]) ||
-                    (core->stages[s].init != NULL && core->stages[s].init(&core->ctx) != 0)) {
+                    (core->stages[s].init != NULL && core->stages[s].init(ctx) != 0)) {
                     dp_pipeline_free(pipeline);
                     return pipe_fail(error, capacity, "pipeline stage init failed");
+                }
+                if (core->stages[s].timer != NULL) {
+                    core->timer_period_tsc = rte_get_tsc_hz() / 1000U;
                 }
             }
         }
@@ -210,9 +219,8 @@ static void release_mbufs(struct rte_mbuf **packets, uint32_t count)
     }
 }
 
-void dp_pipeline_free(struct dp_pipeline *pipeline)
+void dp_pipeline_drain(struct dp_pipeline *pipeline)
 {
-    uint16_t i;
     uint8_t t;
 
     if (pipeline == NULL) {
@@ -227,29 +235,50 @@ void dp_pipeline_free(struct dp_pipeline *pipeline)
         for (r = 0U; r < pipeline->link_rings[t]; r++) {
             struct rte_ring *ring = pipeline->links[t][r].ring;
             struct rte_mbuf *packets[DP_MAX_BURST];
-            unsigned int got;
 
             if (ring == NULL) {
                 continue;
             }
-            while ((got = rte_ring_sc_dequeue_burst(ring, (void **)packets, DP_MAX_BURST, NULL)) >
-                   0U) {
+            for (uint32_t left = rte_ring_count(ring); left > 0U;) {
+                const unsigned int got = rte_ring_sc_dequeue_burst(
+                    ring, (void **)packets, RTE_MIN(left, DP_MAX_BURST), NULL);
+                if (got == 0U) {
+                    break;
+                }
                 release_mbufs(packets, got);
+                left -= got;
             }
-            rte_ring_free(ring);
         }
-        rte_free(pipeline->links[t]);
-        pipeline->links[t] = NULL;
-        pipeline->link_rings[t] = 0U;
     }
     if (pipeline->qsbr != NULL) {
-        for (i = 0U; i < pipeline->core_count; i++) {
+        for (uint16_t i = 0U; i < pipeline->core_count; i++) {
             struct dp_pipe_core *core = &pipeline->cores[i];
 
             if (core->has_reclaim && core->reclaim.entries != NULL) {
                 (void)dp_reclaim_drain(&core->reclaim);
             }
         }
+    }
+}
+
+void dp_pipeline_free(struct dp_pipeline *pipeline)
+{
+    if (pipeline == NULL) {
+        return;
+    }
+    dp_pipeline_drain(pipeline);
+    for (uint8_t t = 0U; t < DP_PIPE_MAX_LINKS; t++) {
+        if (pipeline->links[t] == NULL) {
+            continue;
+        }
+        for (uint32_t r = 0U; r < pipeline->link_rings[t]; r++) {
+            if (pipeline->links[t][r].ring != NULL) {
+                rte_ring_free(pipeline->links[t][r].ring);
+            }
+        }
+        rte_free(pipeline->links[t]);
+        pipeline->links[t] = NULL;
+        pipeline->link_rings[t] = 0U;
     }
     rte_free(pipeline->reclaim_storage);
     pipeline->reclaim_storage = NULL;
@@ -265,7 +294,8 @@ static inline uint16_t pipe_run_stages(struct dp_pipe_core *core, struct rte_mbu
     uint16_t s;
 
     for (s = 0U; s < core->stage_count && count > 0U; s++) {
-        uint16_t done = core->stages[s].process(&core->ctx, packets, count, next);
+        struct dp_stage_ctx *ctx = core->stage_ctx == NULL ? &core->ctx : &core->stage_ctx[s];
+        uint16_t done = core->stages[s].process(ctx, packets, count, next);
         uint16_t keep = 0U;
         uint16_t i;
 
@@ -356,6 +386,9 @@ static inline void pipe_send(struct dp_pipe_core *core, struct dp_pipe_ring *rin
         ring->full_drops += lost;
         dp_stats_add(&core->stats, DP_STAT_RING_FULL, lost);
         dp_stats_add(&core->stats, DP_STAT_DROPS, lost);
+        if (core->tier == 0U && pipeline->rx_ring_drop != NULL) {
+            pipeline->rx_ring_drop(packets + sent, lost);
+        }
         release_mbufs(packets + sent, lost);
     }
 }
@@ -503,6 +536,19 @@ uint32_t dp_pipe_core_poll_once(struct dp_pipe_core *core)
     return received;
 }
 
+uint32_t dp_pipe_core_poll_timed(struct dp_pipe_core *core)
+{
+    const uint32_t received = dp_pipe_core_poll_once(core);
+    if (core->timer_period_tsc != 0U) {
+        const uint64_t now = rte_rdtsc();
+        if (now - core->last_timer_tsc >= core->timer_period_tsc) {
+            dp_stage_tick(&core->ctx, core->stage_ctx, core->stages, core->stage_count, now);
+            core->last_timer_tsc = now;
+        }
+    }
+    return received;
+}
+
 static bool tier_finished(const struct dp_pipeline *pipeline, uint8_t tier)
 {
     uint16_t i;
@@ -535,7 +581,7 @@ int dp_pipe_core_main(void *arg)
         if (core->tier == 0U) {
             dp_port_rx_monitor_poll(&core->rx_monitor, core->port_count, core->queue_id);
         }
-        received = dp_pipe_core_poll_once(core);
+        received = dp_pipe_core_poll_timed(core);
 
         rte_rcu_qsbr_quiescent(pipeline->qsbr, core->qsbr_id);
         dp_cfgsw_reader_round(&core->rt);
@@ -554,7 +600,7 @@ int dp_pipe_core_main(void *arg)
             }
         } else if (received == 0U && tier_finished(pipeline, (uint8_t)(core->tier - 1U))) {
             /* 上游已全部退出：其最后一次入队先于 finished 发布，再轮询一遍确认 ring 已空。 */
-            if (dp_pipe_core_poll_once(core) == 0U) {
+            if (dp_pipe_core_poll_timed(core) == 0U) {
                 break;
             }
         }

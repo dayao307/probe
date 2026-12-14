@@ -26,6 +26,8 @@ struct output_clickhouse *output_clickhouse_open(const struct dp_output_config *
                                                  struct output_spool *spool);
 void output_clickhouse_add(struct output_clickhouse *sink, uint16_t type, const uint8_t *data,
                            size_t length);
+bool output_clickhouse_add_prepared(struct output_clickhouse *sink,
+                                    const struct dp_output_json *json);
 void output_clickhouse_poll(struct output_clickhouse *sink, bool stopping);
 void output_clickhouse_close(struct output_clickhouse *sink);
 

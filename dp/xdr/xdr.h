@@ -7,6 +7,8 @@
 #define DP_XDR_SAMPLE_SCALE 1000000U
 #define DP_XDR_BOOT_LENGTH 32U
 #define DP_XDR_EVENT_ALERT_ASSOCIATED UINT16_C(0x8000)
+#define DP_XDR_EVENT_REMOTE_SNAPSHOT UINT16_C(0x4000)
+#define DP_XDR_EVENT_FILE_IOC UINT16_C(0x1000)
 
 enum dp_xdr_kind {
     DP_XDR_SESSION,
@@ -128,7 +130,7 @@ struct dp_xdr;
 struct dp_xdr *dp_xdr_create(const struct dp_xdr_identity *identity,
                              const struct dp_xdr_policy *policy, struct dp_xdr_tables *tables,
                              uint16_t reader_slot, dp_xdr_write_fn write, void *arg);
-struct dp_output_plugin dp_xdr_plugin(struct dp_xdr *xdr);
+struct dp_output_prepare dp_xdr_prepare(struct dp_xdr *xdr);
 void dp_xdr_destroy(struct dp_xdr *xdr);
 
 /* 停止输出后读取快照；未归类错误不计入各协议。 / Read once output stops; unclassified errors

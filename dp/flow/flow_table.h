@@ -33,6 +33,12 @@ enum flow_tcp_record_state {
     FLOW_TCP_NONE,
 };
 
+enum flow_rule_tcp_state {
+    FLOW_RULE_TCP_UNKNOWN,
+    FLOW_RULE_TCP_PENDING,
+    FLOW_RULE_TCP_ESTABLISHED,
+};
+
 /* 逐包输入：wire_len 为报文长度；tcp_valid 时其余 TCP 头字段有效（主机序）。
  * Per-packet input: wire length plus host-order TCP header fields when tcp_valid is set. */
 struct flow_packet {
@@ -115,6 +121,10 @@ struct flow_worker_params {
     uint8_t lcore_index;       /* session_id lcore 序号 / lcore index */
     uint64_t boot_tsc;         /* 进程启动 TSC / process start TSC */
     struct flow_record_sink sink;
+    /* 会话关闭提交后、生成最终话单前调用。业务状态与流表须由同一核拥有。
+     * Runs after close commits, before the final record; caller must co-locate stage owners. */
+    void (*close)(void *arg, struct dp_flow *flow, enum flow_end_reason reason);
+    void *close_arg;
     int socket_id;
     struct dp_reclaim_queue *reclaim;
 };
@@ -152,6 +162,11 @@ void flow_worker_flush(struct flow_worker *worker);
 /* 仍有活跃或待回收会话时返回 false，不释放。 / Refuses to free active or retired flows. */
 bool flow_worker_destroy(struct flow_worker *worker);
 const struct flow_worker_stats *flow_worker_stats(const struct flow_worker *worker);
+/* 只在归属核读取该 Worker 仍持有的会话。 */
+bool flow_worker_origin_key(const struct flow_worker *worker, const struct dp_flow *flow,
+                            struct pkt_flow_key *key);
+/* 调用方持有该 Worker 的会话引用。 */
+uint32_t flow_worker_index(const struct flow_worker *worker, const struct dp_flow *flow);
 
 /* 输入为已解码五元组（网络字节序），输出在原位。 / Consume decoded tuples
  * (network byte order); write results in place. */
@@ -161,6 +176,9 @@ void flow_worker_process(struct flow_worker *worker, struct pkt_meta *const *met
 void flow_worker_process_ex(struct flow_worker *worker, struct pkt_meta *const *metas,
                             const struct flow_packet *packets, uint16_t count);
 void flow_worker_tick(struct flow_worker *worker, uint64_t now_tsc, uint32_t budget);
+uint16_t flow_stage_process_state(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                  uint16_t count, uint8_t *next, uint64_t *created,
+                                  uint8_t *tcp_states);
 
 /* 规范键的方向为源端点是否排在后面；会话方向以观察到的首包为准。
  * Canonical direction means source sorts last; session direction uses the first packet. */

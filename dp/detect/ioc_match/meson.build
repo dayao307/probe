@@ -3,10 +3,12 @@ ioc_lib = static_library('probe-dp-ioc', ioc_sources,
   include_directories: [dp_include_dirs, http_includes],
   dependencies: dpdk_dep, c_args: ['-D_DEFAULT_SOURCE'], install: false)
 
+ioc_dep = declare_dependency(
+  include_directories: include_directories('.'),
+  link_with: [ioc_lib, dp_interfaces_lib],
+  dependencies: http_dep)
+
 if not cross_configure_only
-  ioc_dep = declare_dependency(
-    link_with: [ioc_lib, dp_interfaces_lib],
-    dependencies: http_dep)
   ioc_threads_dep = dependency('threads')
   ioc_unit = executable('test-ioc', 'ioc_test.c',
     dependencies: [ioc_dep, cmocka_dep, ioc_threads_dep], c_args: ['-D_GNU_SOURCE'])

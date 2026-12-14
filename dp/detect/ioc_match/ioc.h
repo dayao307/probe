@@ -155,12 +155,17 @@ struct ioc_worker {
     void (*inputs)(void *user, const struct pkt_meta *meta, struct ioc_inputs *out);
     void (*hit)(void *user, const struct pkt_meta *meta, enum ioc_hit_site site, enum ioc_kind kind,
                 uint32_t id);
+    void (*hit_key)(void *user, const struct pkt_meta *meta, enum ioc_hit_site site,
+                    const struct ioc_key *key, uint32_t id);
     void *user;
     uint64_t hits;
     uint64_t invalid_keys;
     uint64_t dropped_keys;
     uint16_t rcu_slot;
 } __rte_cache_aligned;
+
+void ioc_worker_match(struct ioc_worker *worker, const struct pkt_meta *meta,
+                      const struct ioc_inputs *inputs);
 
 extern const struct dp_stage ioc_stage;
 

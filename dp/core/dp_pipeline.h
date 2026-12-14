@@ -100,6 +100,7 @@ struct dp_pipe_core {
     /* 必须为首成员：阶段通过 dp_pipe_core_from_ctx 取回所属核。
      * Must be the first member: stages recover the core via dp_pipe_core_from_ctx. */
     struct dp_stage_ctx ctx;
+    struct dp_stage_ctx *stage_ctx;
     struct dp_pipeline *pipeline;
     const struct dp_stage *stages;
     uint16_t stage_count;
@@ -114,6 +115,8 @@ struct dp_pipe_core {
     uint16_t queue_id;
     uint16_t port_ids[DP_CONF_MAX_PORTS];
     uint64_t idle_exit_tsc;
+    uint64_t timer_period_tsc;
+    uint64_t last_timer_tsc;
     uint64_t bursts;
     uint64_t stage_errors;
     uint64_t flow_closed;
@@ -134,6 +137,9 @@ struct dp_pipeline_params {
     uint16_t tier_cores[DP_PIPE_MAX_TIERS];
     const struct dp_stage *stages[DP_PIPE_MAX_TIERS];
     uint16_t stage_count[DP_PIPE_MAX_TIERS];
+    /* 按级排序，每核一组可选上下文，调用方保留到退出。 / Optional per-core stage
+     * context arrays in tier order; caller owns them until exit. */
+    struct dp_stage_ctx *const *stage_ctx;
     /* 按级顺序排列的 lcore 号（共 Σtier_cores 个）；NULL 时用核序号。
      * lcore ids in tier order (sum of tier_cores entries); NULL uses the core index. */
     const uint16_t *lcore_ids;
@@ -151,6 +157,7 @@ struct dp_pipeline_params {
     uint16_t numa_id;
     int socket_id;
     const _Atomic bool *stop;
+    void (*rx_ring_drop)(struct rte_mbuf **packets, uint16_t count);
 };
 
 /* pipeline 实例（静态存放）/ Pipeline instance (statically allocated). */
@@ -162,6 +169,7 @@ struct dp_pipeline {
     enum dp_pipe_full_policy full_policy;
     uint64_t wait_tsc;
     const _Atomic bool *stop;
+    void (*rx_ring_drop)(struct rte_mbuf **packets, uint16_t count);
     struct rte_rcu_qsbr *qsbr;
     /* links[t] 连接第 t 级与第 t+1 级，下标为 生产核序号 × 消费级核数 + 消费核序号。
      * links[t] joins tier t and t+1, indexed producer * consumer_count + consumer. */
@@ -206,7 +214,7 @@ static inline uint16_t dp_pipe_pick(uint8_t next_tier, uint32_t hash, uint16_t c
     return (uint16_t)(((uint64_t)hash * cores) >> 32);
 }
 
-/* 由阶段上下文取回所属核 / Recover the owning core from a stage context. */
+/* 仅接受核的默认上下文 / Recover the owning core from its default context only. */
 static inline struct dp_pipe_core *dp_pipe_core_from_ctx(struct dp_stage_ctx *ctx)
 {
     return (struct dp_pipe_core *)(void *)ctx;
@@ -227,6 +235,9 @@ uint64_t dp_pipeline_ring_slots(const struct dp_pipeline_params *params);
 /* 创建 ring/QSBR/回收队列并初始化各核与阶段 / Create rings, QSBR, reclaim queues and init cores. */
 int dp_pipeline_init(struct dp_pipeline *pipeline, const struct dp_pipeline_params *params,
                      char *error, uint32_t capacity);
+/* 核退出后释放在途引用并执行回收，保留队列供阶段冲刷。 / After core exit, drop inflight
+ * references and reclaim while keeping queues available for the stage flush. */
+void dp_pipeline_drain(struct dp_pipeline *pipeline);
 /*
  * 核全部退出后调用：清空残留 ring（释放 mbuf 与在途计数）、执行剩余回收、释放资源。
  * Call after all cores exit: drain rings (free mbufs, drop inflight refs), run pending
@@ -244,6 +255,9 @@ void dp_pipe_ingest(struct dp_pipe_core *core, struct rte_mbuf **packets, uint16
  * Poll inputs once (ports for RX, upstream rings otherwise); returns packets processed.
  */
 uint32_t dp_pipe_core_poll_once(struct dp_pipe_core *core);
+/* 生产轮询额外按 TSC 调用定时器；离线注入可独立控制时钟。
+ * Production polling also runs TSC-based timers; injection can control its own clock. */
+uint32_t dp_pipe_core_poll_timed(struct dp_pipe_core *core);
 /* rte_eal_remote_launch 入口 / Launch entry; arg is struct dp_pipe_core *. */
 int dp_pipe_core_main(void *arg);
 /* 全部核已退出 / True when every core has exited. */

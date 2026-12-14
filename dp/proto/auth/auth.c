@@ -53,11 +53,11 @@ void auth_worker_destroy(struct auth_worker *w)
 const struct auth_stats *auth_worker_stats(const struct auth_worker *w) { return &w->stats; }
 size_t auth_session_size(void) { return sizeof(struct auth_session); }
 
-static struct auth_session *session_init(struct auth_worker *w, enum auth_proto type,
-                                         struct dp_flow *f, const struct pkt_meta *m)
+static struct auth_session *session_open(struct auth_worker *w, enum auth_proto type,
+                                         struct dp_flow *f, const struct pkt_meta *m, bool attached)
 {
     if (w == NULL || (unsigned)type >= AUTH_COUNT || f == NULL || m == NULL || m->direction > 1U ||
-        f->cl2.parser_state != NULL) {
+        (attached && f->cl2.parser_state != NULL)) {
         return NULL;
     }
     const bool tcp = m->key.l4_proto == 6U;
@@ -82,6 +82,7 @@ static struct auth_session *session_init(struct auth_worker *w, enum auth_proto 
     s->flow = f;
     s->proto = type;
     s->tcp = tcp;
+    s->attached = attached;
     s->now = m->timestamp_tsc;
     const struct pkt_flow_key *k = &m->key;
     const bool forward = m->direction == 0U;
@@ -97,9 +98,23 @@ static struct auth_session *session_init(struct auth_worker *w, enum auth_proto 
     }
     s->src_port = rte_be_to_cpu_16(forward ? k->src_port : k->dst_port);
     s->dst_port = rte_be_to_cpu_16(forward ? k->dst_port : k->src_port);
-    f->cl2.parser_state = s;
-    f->cl2.app_id = auth_registry[type].parser->app_proto_id;
+    if (attached) {
+        f->cl2.parser_state = s;
+        f->cl2.app_id = auth_registry[type].parser->app_proto_id;
+    }
     return s;
+}
+
+static struct auth_session *session_init(struct auth_worker *w, enum auth_proto type,
+                                         struct dp_flow *f, const struct pkt_meta *m)
+{
+    return session_open(w, type, f, m, true);
+}
+
+struct auth_session *auth_ntlm_open(struct auth_worker *w, struct dp_flow *f,
+                                    const struct pkt_meta *m)
+{
+    return session_open(w, AUTH_NTLM, f, m, false);
 }
 
 static const uint8_t *field(const struct auth_txn *t, enum auth_field which)
@@ -388,7 +403,9 @@ static void session_free(struct auth_session *s, enum auth_state state, uint64_t
 {
     if (s != NULL) {
         flush(s, state == AUTH_COMPLETE ? AUTH_INCOMPLETE : state, now);
-        s->flow->cl2.parser_state = NULL;
+        if (s->attached) {
+            s->flow->cl2.parser_state = NULL;
+        }
         rte_mempool_put(s->worker->pool, s);
     }
 }

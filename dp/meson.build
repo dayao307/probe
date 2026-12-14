@@ -69,17 +69,6 @@ dp_interfaces_lib = static_library(
   install: false,
 )
 
-# T20：数据面主程序（EAL/NUMA 实例、端口接入、lcore 角色、RTC 调度）。
-probe_dp = executable(
-  'probe-dp',
-  'core/main/probe_dp.c',
-  include_directories: dp_include_dirs,
-  link_with: dp_interfaces_lib,
-  dependencies: interface_dependencies,
-  c_args: interface_c_args,
-  install: false,
-)
-
 subdir('decode')
 subdir('filter')
 subdir('output')
@@ -106,3 +95,30 @@ subdir('app')
 subdir('proto/tls')
 subdir('detect')
 subdir('file')
+
+probe_dp = executable(
+  'probe-dp',
+  ['core/main/probe_dp.c', 'core/main/dp_service.c', 'core/main/dp_ioc.c'],
+  include_directories: [dp_include_dirs, flow_inc, include_directories('detect')],
+  link_with: [dp_interfaces_lib, flow_lib, app_ndpi_library],
+  dependencies: interface_dependencies + [decode_dep, xdr_dep, tcp_reasm_dep, dns_dep, mail_dep,
+                                           basic_dep, engine_dep, file_dep, http2_dep, ndpi_dep,
+                                           tls_dep, remote_dep, db_dep, auth_dep, ftp_dep, smb_dep,
+                                           yyjson_dep, ioc_dep],
+  c_args: interface_c_args,
+  install: false,
+)
+
+if not cross_configure_only
+  xdr_replay_args = [files('../tests/netpcap/xdr.py'), probe_dp]
+  if get_option('b_sanitize') == 'none'
+    test('netpcap-xdr', output_python,
+      args: xdr_replay_args + ['--manifest', meson.project_source_root() / 'tests/pcap/MANIFEST.yaml'],
+      is_parallel: false, timeout: 900)
+    test('netpcap-xdr-smoke', output_python,
+      args: xdr_replay_args, is_parallel: false, timeout: 120)
+  else
+    test('netpcap-xdr', output_python,
+      args: xdr_replay_args + ['--sanitizer-subset'], is_parallel: false, timeout: 360)
+  endif
+endif

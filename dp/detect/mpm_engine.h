@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 /* 模块容量上限 / Bounded module limits */
-#define MPM_GROUP_MAX_BUFFERS 32U
+#define MPM_GROUP_MAX_BUFFERS 64U
 #define MPM_GROUP_MAX_PATTERNS 65536U
 #define MPM_GROUP_MAX_PATTERN_LEN 4096U
 #define MPM_GROUP_MAX_SCAN_BYTES (1024U * 1024U)

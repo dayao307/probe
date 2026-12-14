@@ -73,6 +73,8 @@ struct auth_worker *auth_worker_create(const struct auth_config *);
 void auth_worker_destroy(struct auth_worker *);
 const struct auth_stats *auth_worker_stats(const struct auth_worker *);
 size_t auth_session_size(void);
+struct auth_session *auth_ntlm_open(struct auth_worker *, struct dp_flow *,
+                                    const struct pkt_meta *);
 enum proto_parse_status auth_feed(struct auth_session *, struct pkt_meta *, uint8_t,
                                   const uint8_t *, uint32_t);
 size_t auth_record_event(const struct auth_record *, uint64_t, uint16_t, uint8_t *, size_t);

@@ -3,6 +3,8 @@
 
 /* author : devin_ai */
 
+#include <stdatomic.h>
+
 #include "engine.h"
 #include "engine_pcre.h"
 #include "mpm_engine.h"
@@ -40,13 +42,19 @@ struct engine_threshold_key {
 struct engine_threshold_entry {
     struct engine_threshold_key key;
     uint64_t start_ns, duration_ns;
-    uint32_t rule_id, count;
+    uint32_t rule_id;
+    _Atomic uint32_t count;
+};
+
+struct engine_threshold_table {
+    bool hugepages;
+    struct engine_threshold_entry buckets[ENGINE_THRESHOLD_BUCKETS][ENGINE_THRESHOLD_WAYS];
 };
 
 struct engine_state {
     struct engine_flow_bits *free_bits;
     struct engine_flow_bits *flow_bits;
-    struct engine_threshold_entry (*threshold)[ENGINE_THRESHOLD_WAYS];
+    struct engine_threshold_table *threshold;
 };
 
 enum engine_pos {
@@ -72,7 +80,8 @@ struct engine_program {
     const struct rule_option *threshold;
     struct engine_bit_op *bit_ops;
     struct rule_span msg, classtype;
-    uint32_t buffers, flow_flags;
+    uint64_t buffers;
+    uint32_t flow_flags;
     uint16_t protocol;
     uint8_t count, bit_count, tcp_flags;
     bool noalert, has_tcp_flags;
@@ -96,7 +105,7 @@ bool engine_bits_test(const struct engine_program *p, const struct dp_flow *flow
 bool engine_bits_apply(struct engine_state *state, const struct engine_program *p,
                        struct dp_flow *flow);
 void engine_bits_release(struct engine_state *state, struct dp_flow *flow);
-bool engine_threshold_allow(struct engine_state *state, const struct engine_program *p,
+bool engine_threshold_allow(struct engine_threshold_table *table, const struct engine_program *p,
                             uint32_t rule_id, const struct pkt_meta *meta,
                             const struct engine_context *context, struct engine_stats *stats);
 

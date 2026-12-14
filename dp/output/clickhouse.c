@@ -174,14 +174,11 @@ struct output_clickhouse *output_clickhouse_open(const struct dp_output_config *
     return sink;
 }
 
-void output_clickhouse_add(struct output_clickhouse *sink, uint16_t type, const uint8_t *data,
-                           size_t length)
+static bool append_row(struct output_clickhouse *sink, uint16_t type, unsigned table, size_t size)
 {
-    unsigned table;
-    const size_t size = output_rowbinary(data, length, sink->row, &table);
     if (size == 0U) {
         sink->stats->clickhouse_errors++;
-        return;
+        return false;
     }
     struct clickhouse_batch *batch = &sink->batches[table];
     if (batch->count != 0U && size > sink->batch_limit - batch->length) {
@@ -196,7 +193,7 @@ void output_clickhouse_add(struct output_clickhouse *sink, uint16_t type, const 
         uint8_t *buffer = realloc(batch->data, capacity);
         if (buffer == NULL) {
             sink->stats->clickhouse_errors++;
-            return;
+            return false;
         }
         batch->data = buffer;
         batch->capacity = capacity;
@@ -210,6 +207,24 @@ void output_clickhouse_add(struct output_clickhouse *sink, uint16_t type, const 
     if (++batch->count == CLICKHOUSE_ROWS_MAX || size > sink->batch_limit) {
         flush(sink, table);
     }
+    return true;
+}
+
+void output_clickhouse_add(struct output_clickhouse *sink, uint16_t type, const uint8_t *data,
+                           size_t length)
+{
+    unsigned table = 0U;
+    size_t size = output_rowbinary(data, length, sink->row, &table);
+    (void)append_row(sink, type, table, size);
+}
+
+bool output_clickhouse_add_prepared(struct output_clickhouse *sink,
+                                    const struct dp_output_json *json)
+{
+    unsigned table = 0U;
+    size_t size =
+        output_rowbinary_prepared(json->data, json->length, json->type, sink->row, &table);
+    return append_row(sink, json->type, table, size);
 }
 
 void output_clickhouse_poll(struct output_clickhouse *sink, bool stopping)

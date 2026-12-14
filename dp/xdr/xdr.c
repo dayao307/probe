@@ -69,6 +69,8 @@ struct record_state {
     uint32_t txn_seq;
     uint32_t interim_seq;
     bool final;
+    bool remote_snapshot;
+    bool file_ioc;
     bool associated;
     const char *counter_mode;
     const char *user[2], *asset[2], *geo[2], *category;
@@ -230,6 +232,9 @@ static bool read_record(struct record_state *record, uint16_t flags)
     record->associated = record->kind == DP_XDR_ALERT ||
                          (flags & DP_XDR_EVENT_ALERT_ASSOCIATED) != 0U ||
                          yyjson_get_uint(yyjson_obj_get(root, "alert_count")) > 0U;
+    record->remote_snapshot =
+        record->kind == DP_XDR_REMOTE && (flags & DP_XDR_EVENT_REMOTE_SNAPSHOT) != 0U;
+    record->file_ioc = record->kind == DP_XDR_ALERT && (flags & DP_XDR_EVENT_FILE_IOC) != 0U;
     if (record->kind == DP_XDR_SESSION) {
         yyjson_val *is_final = yyjson_obj_get(root, "is_final");
         uint64_t interim = yyjson_get_uint(yyjson_obj_get(root, "interim_seq"));
@@ -343,6 +348,10 @@ static bool add_identity(yyjson_mut_doc *doc, yyjson_mut_val *root, const struct
     const char *type = kinds[record->kind].name;
     if (record->kind == DP_XDR_SESSION && !record->final) {
         n = snprintf(id, sizeof(id), "%s-%s-0-%" PRIu32, session, type, record->interim_seq);
+    } else if (record->remote_snapshot) {
+        n = snprintf(id, sizeof(id), "%s-%s-%" PRIu32 "-snapshot", session, type, record->txn_seq);
+    } else if (record->file_ioc) {
+        n = snprintf(id, sizeof(id), "%s-%s-%" PRIu32 "-file", session, type, record->txn_seq);
     } else {
         n = snprintf(id, sizeof(id), "%s-%s-%" PRIu32, session, type, record->txn_seq);
     }
@@ -496,7 +505,8 @@ static bool add_fields(yyjson_mut_doc *doc, yyjson_mut_val *root, const struct d
 }
 
 static bool process_record(struct dp_xdr *xdr, const struct dp_output_json *input,
-                           struct record_state *record, uint16_t flags)
+                           struct record_state *record, uint16_t flags,
+                           dp_output_emit_prepared_fn emit, void *emit_context)
 {
     struct dp_xdr_stats *stats = &xdr->stats[record->kind];
     stats->generated++;
@@ -538,7 +548,13 @@ static bool process_record(struct dp_xdr *xdr, const struct dp_output_json *inpu
             ok = false;
         } else {
             xdr->sequence++;
-            ok = xdr->write(xdr->arg, record->kind, json, length);
+            if (emit != NULL) {
+                struct dp_output_json prepared = *input;
+                prepared.data = json;
+                prepared.length = length;
+                ok = emit(emit_context, &prepared);
+            }
+            ok = xdr->write(xdr->arg, record->kind, json, length) && ok;
             if (ok) {
                 stats->output++;
                 xdr->finals += record->final;
@@ -554,7 +570,8 @@ static bool process_record(struct dp_xdr *xdr, const struct dp_output_json *inpu
     return ok;
 }
 
-bool xdr_process(struct dp_xdr *xdr, const struct dp_output_json *input, uint16_t flags)
+static bool prepare_record(struct dp_xdr *xdr, const struct dp_output_json *input, uint16_t flags,
+                           dp_output_emit_prepared_fn emit, void *emit_context)
 {
     yyjson_doc *doc = NULL;
     if (input->data != NULL && input->length > 0U && input->length <= JSON_LIMIT) {
@@ -565,7 +582,7 @@ bool xdr_process(struct dp_xdr *xdr, const struct dp_output_json *input, uint16_
     bool ok = false;
     if (kind < DP_XDR_KIND_COUNT && yyjson_obj_size(record.root) <= DP_EVENT_MAX_TLVS + 3U) {
         record.kind = kind;
-        ok = process_record(xdr, input, &record, flags);
+        ok = process_record(xdr, input, &record, flags, emit, emit_context);
     } else {
         xdr->invalid++;
     }
@@ -573,7 +590,13 @@ bool xdr_process(struct dp_xdr *xdr, const struct dp_output_json *input, uint16_
     return ok;
 }
 
-static bool plugin_write(void *ctx, const struct dp_output_event_view *event)
+bool xdr_process(struct dp_xdr *xdr, const struct dp_output_json *input, uint16_t flags)
+{
+    return prepare_record(xdr, input, flags, NULL, NULL);
+}
+
+static bool prepare_event(void *ctx, const struct dp_output_event_view *event,
+                          dp_output_emit_prepared_fn emit, void *emit_context)
 {
     struct dp_event_header header;
     if (dp_event_header_decode(event->event, event->length, &header) != DP_EVENT_OK) {
@@ -581,15 +604,15 @@ static bool plugin_write(void *ctx, const struct dp_output_event_view *event)
         xdr->invalid++;
         return false;
     }
-    return xdr_process(ctx, event->json, header.flags);
+    return prepare_record(ctx, event->json, header.flags, emit, emit_context);
 }
 
-struct dp_output_plugin dp_xdr_plugin(struct dp_xdr *xdr)
+struct dp_output_prepare dp_xdr_prepare(struct dp_xdr *xdr)
 {
-    return (struct dp_output_plugin){
+    return (struct dp_output_prepare){
         .mask = xdr == NULL ? 0U : DP_OUTPUT_ALL_TYPES & ~DP_OUTPUT_TYPE_MASK(DP_EVENT_STAT),
         .context = xdr,
-        .write = plugin_write,
+        .process = prepare_event,
     };
 }
 

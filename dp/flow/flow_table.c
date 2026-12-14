@@ -111,6 +111,8 @@ struct flow_worker {
     struct flow_snap *snaps;
     struct dp_reclaim_queue *reclaim;
     struct flow_record_sink sink;
+    void (*close)(void *arg, struct dp_flow *flow, enum flow_end_reason reason);
+    void *close_arg;
     struct dp_session_id_generator ids;
     uint64_t boot_tsc;
     uint64_t us_mult;
@@ -247,6 +249,8 @@ struct flow_worker *flow_worker_create(const char *name, const struct flow_worke
     w->capacity = params->capacity;
     w->reclaim = params->reclaim;
     w->sink = params->sink;
+    w->close = params->close;
+    w->close_arg = params->close_arg;
     w->ids.instance_id = params->instance_id;
     w->ids.lcore_id = params->lcore_index;
     w->boot_tsc = params->boot_tsc;
@@ -449,6 +453,24 @@ static void client_key(const struct pkt_flow_key *canonical, uint8_t origin,
     }
 }
 
+bool flow_worker_origin_key(const struct flow_worker *w, const struct dp_flow *flow,
+                            struct pkt_flow_key *key)
+{
+    void *canonical = NULL;
+    if (w == NULL || flow == NULL || key == NULL ||
+        rte_hash_get_key_with_position(w->table, (int32_t)flow->cl0.hash_position, &canonical) !=
+            0) {
+        return false;
+    }
+    client_key(canonical, w->nodes[flow - w->flows].origin, key);
+    return true;
+}
+
+uint32_t flow_worker_index(const struct flow_worker *w, const struct dp_flow *flow)
+{
+    return (uint32_t)(flow - w->flows);
+}
+
 static void build_record(struct flow_worker *w, uint32_t id, const struct pkt_flow_key *key,
                          uint8_t reason, struct flow_session_record *r)
 {
@@ -543,7 +565,8 @@ static void emit_interim(struct flow_worker *w, uint32_t id)
     }
 }
 
-static uint8_t end_reason(const struct flow_worker *w, uint32_t id, enum close_reason reason)
+static enum flow_end_reason end_reason(const struct flow_worker *w, uint32_t id,
+                                       enum close_reason reason)
 {
     if (reason == CLOSE_EVICTED) {
         return FLOW_END_FLOW_FULL;
@@ -566,7 +589,7 @@ static bool flow_release(struct flow_worker *w, uint32_t id, enum close_reason r
     void *key = NULL;
     bool defer = w->reclaim != NULL && reason != CLOSE_FLUSHED;
     bool ready;
-    uint8_t why;
+    enum flow_end_reason why;
 
     if (w->nodes[id].pinned ||
         rte_hash_get_key_with_position(w->table, (int32_t)flow->cl0.hash_position, &key) != 0) {
@@ -590,6 +613,11 @@ static bool flow_release(struct flow_worker *w, uint32_t id, enum close_reason r
         return false;
     }
     why = end_reason(w, id, reason);
+    if (w->close != NULL) {
+        const enum flow_end_reason transport =
+            w->nodes[id].tcp_state == TS_CLOSED ? end_reason(w, id, CLOSE_EXPIRED) : why;
+        w->close(w->close_arg, flow, transport);
+    }
     build_record(w, id, key, why, &record);
     if (ready && sink_emit(w, &record)) {
         w->stats.final_records++;
@@ -1039,8 +1067,9 @@ void flow_worker_process(struct flow_worker *w, struct pkt_meta *const *metas,
     flow_worker_process_ex(w, metas, packets, count);
 }
 
-void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas,
-                            const struct flow_packet *packets, uint16_t count)
+static void process_packets(struct flow_worker *w, struct pkt_meta *const *metas,
+                            const struct flow_packet *packets, uint16_t count, uint64_t *created,
+                            uint8_t *tcp_states)
 {
     struct pkt_flow_key keys[DP_MAX_BURST];
     const void *lookup[DP_MAX_BURST];
@@ -1127,9 +1156,20 @@ void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas
         if (flow == NULL) {
             flow = flow_create(w, metas[pos], &packets[pos], &keys[i], hashes[i], dirs[i],
                                &aging_budget);
+            if (flow != NULL && created != NULL) {
+                *created |= UINT64_C(1) << pos;
+            }
         }
         if (flow != NULL) {
             flow_touch(w, flow, metas[pos], &packets[pos], dirs[i]);
+            if (tcp_states != NULL && packets[pos].tcp_valid != 0U) {
+                const struct flow_node *node = &w->nodes[flow - w->flows];
+                if ((node->tcp_bits & TB_HANDSHAKE) != 0U) {
+                    tcp_states[pos] = FLOW_RULE_TCP_ESTABLISHED;
+                } else if (node->tcp_state == TS_SYN_SENT || node->tcp_state == TS_SYN_RCVD) {
+                    tcp_states[pos] = FLOW_RULE_TCP_PENDING;
+                }
+            }
         }
     }
     for (uint16_t i = 0U; i < n; i++) {
@@ -1145,13 +1185,20 @@ void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas
     }
 }
 
+void flow_worker_process_ex(struct flow_worker *w, struct pkt_meta *const *metas,
+                            const struct flow_packet *packets, uint16_t count)
+{
+    process_packets(w, metas, packets, count, NULL, NULL);
+}
+
 static int flow_stage_init(struct dp_stage_ctx *ctx)
 {
     return ctx != NULL && ctx->user_data != NULL ? 0 : -1;
 }
 
-static uint16_t flow_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
-                                   uint16_t count, uint8_t *next)
+uint16_t flow_stage_process_state(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                  uint16_t count, uint8_t *next, uint64_t *created,
+                                  uint8_t *tcp_states)
 {
     struct pkt_meta *metas[DP_MAX_BURST];
     struct flow_packet infos[DP_MAX_BURST] = {0};
@@ -1169,8 +1216,20 @@ static uint16_t flow_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **p
             next[i] = DP_NEXT_CONTINUE;
         }
     }
-    flow_worker_process_ex(ctx->user_data, metas, infos, count);
+    if (created != NULL) {
+        *created = 0U;
+    }
+    if (tcp_states != NULL) {
+        memset(tcp_states, FLOW_RULE_TCP_UNKNOWN, count);
+    }
+    process_packets(ctx->user_data, metas, infos, count, created, tcp_states);
     return count;
+}
+
+static uint16_t flow_stage_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets,
+                                   uint16_t count, uint8_t *next)
+{
+    return flow_stage_process_state(ctx, packets, count, next, NULL, NULL);
 }
 
 static void flow_stage_timer(struct dp_stage_ctx *ctx, uint64_t now_tsc)
