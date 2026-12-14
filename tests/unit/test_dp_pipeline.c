@@ -15,6 +15,7 @@
 #include <rte_mbuf.h>
 #include <rte_pause.h>
 
+#include "dp_ordered.h"
 #include "dp_pipeline.h"
 #include "flow.h"
 #include "pkt_meta.h"
@@ -657,6 +658,47 @@ static void test_pipeline3_qsbr_stress(void **state)
     assert_int_equal(rte_mempool_avail_count(g_pool), TEST_POOL_SIZE);
 }
 
+static void test_ordered_commit(void **state)
+{
+    struct dp_ordered order;
+    _Atomic uint64_t cells[2];
+    uint64_t first, second, third, fourth, ticket;
+    uint16_t token;
+    (void)state;
+
+    assert_false(dp_ordered_init(&order, cells, 3U));
+    assert_true(dp_ordered_init(&order, cells, RTE_DIM(cells)));
+    assert_int_equal(dp_ordered_take(&order, 1U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_true(dp_ordered_reserve(&order, &first));
+    assert_true(dp_ordered_reserve(&order, &second));
+    assert_false(dp_ordered_reserve(&order, &ticket));
+    assert_int_equal(atomic_load(&order.rejected), 1U);
+    assert_false(dp_ordered_publish(&order, second + 1U, 3U));
+    assert_true(dp_ordered_publish(&order, second, 2U));
+    assert_false(dp_ordered_publish(&order, second, 3U));
+    assert_int_equal(dp_ordered_take(&order, 2U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_true(dp_ordered_publish(&order, first, 1U));
+    assert_int_equal(dp_ordered_take(&order, 3U, 5U, &ticket, &token), DP_ORDERED_READY);
+    assert_int_equal(ticket, first);
+    assert_int_equal(token, 1U);
+    assert_true(dp_ordered_reserve(&order, &third));
+    assert_int_equal(dp_ordered_take(&order, 3U, 5U, &ticket, &token), DP_ORDERED_READY);
+    assert_int_equal(ticket, second);
+    assert_int_equal(token, 2U);
+    assert_true(dp_ordered_reserve(&order, &fourth));
+    assert_true(dp_ordered_publish(&order, fourth, 4U));
+    assert_int_equal(dp_ordered_take(&order, 4U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_int_equal(dp_ordered_take(&order, 8U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+    assert_int_equal(dp_ordered_take(&order, 9U, 5U, &ticket, &token), DP_ORDERED_EXPIRED);
+    assert_int_equal(ticket, third);
+    assert_int_equal(atomic_load(&order.expired), 1U);
+    assert_false(dp_ordered_publish(&order, third, 3U));
+    assert_int_equal(dp_ordered_take(&order, 9U, 5U, &ticket, &token), DP_ORDERED_READY);
+    assert_int_equal(ticket, fourth);
+    assert_int_equal(token, 4U);
+    assert_int_equal(dp_ordered_take(&order, 9U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -668,6 +710,7 @@ int main(void)
         cmocka_unit_test(test_pipeline3_inflight),
         cmocka_unit_test(test_pipeline3_qsbr_stress),
         cmocka_unit_test(test_pipeline_stage_contexts),
+        cmocka_unit_test(test_ordered_commit),
     };
 
     return cmocka_run_group_tests(tests, setup, teardown);
