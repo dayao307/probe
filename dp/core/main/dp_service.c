@@ -1019,7 +1019,15 @@ static void complete_pending(struct service_worker *w, unsigned budget)
             break;
         }
         if (p->has_dhcp) {
-            basic_emit(w, &p->dhcp);
+            struct dp_flow *flow = p->meta.flow;
+            if (flow == NULL || flow->cl2.txn_seq != UINT32_MAX) {
+                if (flow != NULL) {
+                    p->dhcp.txn_seq = ++flow->cl2.txn_seq;
+                }
+                basic_emit(w, &p->dhcp);
+            } else {
+                w->errors++;
+            }
         }
         for (uint16_t j = 0U; j < p->count; j++) {
             struct service_alert source = {w, &p->context};

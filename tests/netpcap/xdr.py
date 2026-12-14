@@ -330,6 +330,28 @@ def check_basic(capture, rows):
         assert not diff, diff
 
 
+def check_dhcp_shared_flow(binary, work):
+    work.mkdir()
+    frames = read_pcap(DHCP)
+    for index in (2, 3):
+        frame = bytearray(frames[index])
+        frame[75] = 3
+        frames[index] = frame
+    capture = work / "two-clients.pcap"
+    write_pcap(capture, frames)
+    for mode in MODES:
+        mode_dir = work / mode
+        mode_dir.mkdir()
+        dest = mode_dir / "xdr"
+        summary = run_probe(binary, [capture], mode_dir, 0, mode, [f"output.xdr_dir = {dest}"])
+        rows = file_rows(dest, summary["xdr"])
+        replies = sorted((r for r in rows if r["record_type"] == "dhcp"),
+                         key=lambda r: r["txn_seq"])
+        assert [(r["txn_seq"], r["dhcp_client_mac"]) for r in replies] == [
+            (1, "02:00:00:00:00:02"), (2, "02:00:00:00:00:03")], replies
+        assert len({r["session_id"] for r in replies}) == 1, replies
+
+
 def write_ioc_fixture(work, fields):
     if fields:
         records = [(kind, 0, value.encode()) for kind, value in fields]
@@ -595,6 +617,7 @@ def main():
                 check_rule_free_tls(args.binary.resolve(), Path(directory) / "rule-free")
                 check_spool_restart(args.binary.resolve(), captures[0], Path(directory) / "spool")
                 check_long_url_ioc(args.binary.resolve(), Path(directory) / "long-url")
+                check_dhcp_shared_flow(args.binary.resolve(), Path(directory) / "shared-dhcp")
                 assert Counter(row["record_type"] for row in rows) == {
                     "session": 2 * len(MODES), "dns": len(MODES), "alert": 2 * len(MODES),
                     "http": len(MODES)}
