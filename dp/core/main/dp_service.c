@@ -2003,12 +2003,13 @@ static uint16_t session_process(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
 {
     uint64_t created;
     uint8_t tcp_states[DP_MAX_BURST];
+    const int state_offset = tcp_state_offset;
     const uint16_t done = flow_stage_process_state(ctx, packets, count, next, &created,
-                                                   tcp_state_offset < 0 ? NULL : tcp_states);
+                                                   state_offset < 0 ? NULL : tcp_states);
     for (uint16_t i = 0U; i < done; ++i) {
         if (next[i] == DP_NEXT_CONTINUE) {
-            if (tcp_state_offset >= 0) {
-                *RTE_MBUF_DYNFIELD(packets[i], tcp_state_offset, uint8_t *) = tcp_states[i];
+            if (state_offset >= 0) {
+                *RTE_MBUF_DYNFIELD(packets[i], state_offset, uint8_t *) = tcp_states[i];
             }
             packets[i]->ol_flags &= ~new_flow_flag;
             if ((created & (UINT64_C(1) << i)) != 0U) {
