@@ -239,6 +239,16 @@ static inline uint64_t *entry_ticket(struct rte_mbuf *packet)
     return RTE_MBUF_DYNFIELD(packet, ordered_offset, uint64_t *);
 }
 
+void dp_service_rx_ring_drop(struct rte_mbuf **packets, uint16_t count)
+{
+    for (uint16_t i = 0U; i < count; i++) {
+        const uint64_t ticket = *entry_ticket(packets[i]);
+        if (ticket != UINT64_MAX) {
+            (void)dp_ordered_publish(&ordered, ticket, SERVICE_EMPTY_TOKEN);
+        }
+    }
+}
+
 static uint16_t ingress_process(struct dp_stage_ctx *ctx, struct rte_mbuf **packets, uint16_t count,
                                 uint8_t *next)
 {

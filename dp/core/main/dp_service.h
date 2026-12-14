@@ -17,6 +17,7 @@ struct dp_service_totals {
 bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *plan,
                       const char *device_id);
 void dp_service_poll(uint64_t now);
+void dp_service_rx_ring_drop(struct rte_mbuf **packets, uint16_t count);
 const struct dp_stage *dp_service_stages(uint8_t role, uint16_t *count);
 struct dp_stage_ctx *dp_service_contexts(uint16_t index, uint8_t role, struct dp_count_state *count,
                                          struct dp_reclaim_queue *reclaim);

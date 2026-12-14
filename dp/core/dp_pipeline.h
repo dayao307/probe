@@ -157,6 +157,7 @@ struct dp_pipeline_params {
     uint16_t numa_id;
     int socket_id;
     const _Atomic bool *stop;
+    void (*rx_ring_drop)(struct rte_mbuf **packets, uint16_t count);
 };
 
 /* pipeline 实例（静态存放）/ Pipeline instance (statically allocated). */
@@ -168,6 +169,7 @@ struct dp_pipeline {
     enum dp_pipe_full_policy full_policy;
     uint64_t wait_tsc;
     const _Atomic bool *stop;
+    void (*rx_ring_drop)(struct rte_mbuf **packets, uint16_t count);
     struct rte_rcu_qsbr *qsbr;
     /* links[t] 连接第 t 级与第 t+1 级，下标为 生产核序号 × 消费级核数 + 消费核序号。
      * links[t] joins tier t and t+1, indexed producer * consumer_count + consumer. */

@@ -477,6 +477,7 @@ static int start_pipeline(const uint16_t *port_ids, uint64_t idle_exit_tsc)
     }
     if (has_service()) {
         params.stages[0] = dp_service_stages(DP_LCORE_ROLE_RX, &params.stage_count[0]);
+        params.rx_ring_drop = dp_service_rx_ring_drop;
         if (params.mode == DP_SCHED_PIPELINE2) {
             params.stages[1] = dp_service_stages(DP_LCORE_ROLE_WORKER, &params.stage_count[1]);
         } else {

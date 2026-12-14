@@ -128,6 +128,7 @@ int dp_pipeline_init(struct dp_pipeline *pipeline, const struct dp_pipeline_para
     pipeline->full_policy = params->full_policy;
     pipeline->wait_tsc = params->wait_tsc;
     pipeline->stop = params->stop;
+    pipeline->rx_ring_drop = params->rx_ring_drop;
 
     qsbr_size = rte_rcu_qsbr_get_memsize(total);
     pipeline->qsbr =
@@ -385,6 +386,9 @@ static inline void pipe_send(struct dp_pipe_core *core, struct dp_pipe_ring *rin
         ring->full_drops += lost;
         dp_stats_add(&core->stats, DP_STAT_RING_FULL, lost);
         dp_stats_add(&core->stats, DP_STAT_DROPS, lost);
+        if (core->tier == 0U && pipeline->rx_ring_drop != NULL) {
+            pipeline->rx_ring_drop(packets + sent, lost);
+        }
         release_mbufs(packets + sent, lost);
     }
 }

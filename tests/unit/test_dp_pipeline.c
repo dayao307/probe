@@ -255,6 +255,16 @@ static void test_pipeline2_dispatch(void **state)
     assert_int_equal(rte_mempool_avail_count(g_pool), TEST_POOL_SIZE);
 }
 
+static uint32_t rx_ring_dropped;
+
+static void count_rx_ring_drops(struct rte_mbuf **packets, uint16_t count)
+{
+    for (uint16_t i = 0U; i < count; i++) {
+        assert_non_null(packets[i]);
+    }
+    rx_ring_dropped += count;
+}
+
 /* DROP 策略：ring 满不阻塞，丢弃计 ring_full，高水位事件与 pressure 可见。 */
 static void test_ring_full_drop(void **state)
 {
@@ -272,6 +282,8 @@ static void test_ring_full_drop(void **state)
     params.tier_cores[1] = 1U;
     params.stages[1] = &g_count_only;
     params.stage_count[1] = 1U;
+    params.rx_ring_drop = count_rx_ring_drops;
+    rx_ring_dropped = 0U;
     assert_int_equal(dp_pipeline_init(&g_pipeline, &params, error, sizeof(error)), 0);
     for (b = 0; b < 5; b++) {
         make_burst(packets, DP_MAX_BURST, &seq, TEST_FLOWS);
@@ -282,6 +294,7 @@ static void test_ring_full_drop(void **state)
     dp_pipeline_totals(&g_pipeline, &totals);
     assert_int_equal(totals.ring_enqueued, 64U);
     assert_int_equal(totals.ring_full, 96U);
+    assert_int_equal(rx_ring_dropped, totals.ring_full);
     assert_int_equal(totals.drops, 96U);
     assert_int_equal(totals.ring_high_events, 1U);
     assert_int_equal(totals.ring_max_used, 64U);
