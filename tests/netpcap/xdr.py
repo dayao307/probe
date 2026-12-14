@@ -244,6 +244,17 @@ def check_secure(capture, rows):
         assert not diff, diff
 
 
+def check_rule_free_tls(binary, work):
+    capture = ROOT / "tests/pcap/protocols/tls-ssl/t33-certificate.pcap"
+    timestamps = {ts for ts, _ in read_pcap_frames(capture)}
+    work.mkdir()
+    dest = work / "xdr"
+    summary = run_probe(binary, [capture], work, 0, extra=[f"output.xdr_dir = {dest}"])
+    rows = file_rows(dest, summary["xdr"])
+    check_secure(capture, rows)
+    assert all(r["ts"] in timestamps for r in rows if r["record_type"] == "tls"), rows
+
+
 def check_app(capture, rows):
     record_type = APP_EXPECTED[capture.parent.name]
     baseline = (ROOT / "tests/pcap/expected/protocols" / capture.parent.name /
@@ -511,6 +522,7 @@ def main():
                                     manifest, ioc_fields=args.sanitizer_subset,
                                     report_timing=args.sanitizer_subset)
             if not args.manifest and not args.sanitizer_subset:
+                check_rule_free_tls(args.binary.resolve(), Path(directory) / "rule-free")
                 assert Counter(row["record_type"] for row in rows) == {
                     "session": 2 * len(MODES), "dns": len(MODES), "alert": 2 * len(MODES),
                     "http": len(MODES)}

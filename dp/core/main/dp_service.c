@@ -2145,7 +2145,7 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
     struct dp_xdr_identity id;
     struct timespec now;
     size_t count = 0U;
-    if (conf->ports[0].kind == DP_PORT_PCAP && conf->detect_rules[0] != '\0' &&
+    if (conf->ports[0].kind == DP_PORT_PCAP &&
         rte_mbuf_dyn_rx_timestamp_register(&pcap_timestamp_offset, &pcap_timestamp_flag) != 0) {
         return false;
     }
