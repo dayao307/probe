@@ -167,7 +167,8 @@ static void test_flow_capacity(void **state)
     assert_int_equal(dp_conf_validate(&conf, &err), 0);
     assert_int_equal(conf.flow_capacity, 16384U);
     assert_int_not_equal(parse(&conf, "port.0.pcap=a\ndataplane.flow_capacity=0\n", &err), 0);
-    assert_int_not_equal(parse(&conf, "port.0.pcap=a\ndataplane.flow_capacity=20000001\n", &err), 0);
+    assert_int_not_equal(parse(&conf, "port.0.pcap=a\ndataplane.flow_capacity=20000001\n", &err),
+                         0);
 }
 
 static void test_lcore_list_capacity(void **state)

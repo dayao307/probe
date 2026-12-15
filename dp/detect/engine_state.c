@@ -196,8 +196,8 @@ static bool header_term(const struct rule_term *term, const struct pkt_flow_key 
     }
 }
 
-static bool expression_list_match(const struct rule_expression *expr, const struct pkt_flow_key *key,
-                                  bool src, bool fragment)
+static bool expression_list_match(const struct rule_expression *expr,
+                                  const struct pkt_flow_key *key, bool src, bool fragment)
 {
     struct {
         uint8_t end;

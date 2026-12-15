@@ -279,8 +279,8 @@ static uint64_t print_summary(const char *prefix, bool reta_equal)
                ",\"written\":%" PRIu64 ",\"clickhouse\":%" PRIu64 "}",
                g_service.ended, g_service.final, g_service.out_seq, g_service.written,
                g_service.clickhouse);
-        printf(",\"flow\":{\"created\":%" PRIu64 ",\"evicted\":%" PRIu64
-               ",\"expired\":%" PRIu64 ",\"active\":%" PRIu64 "}",
+        printf(",\"flow\":{\"created\":%" PRIu64 ",\"evicted\":%" PRIu64 ",\"expired\":%" PRIu64
+               ",\"active\":%" PRIu64 "}",
                g_service.flow_created, g_service.flow_evicted, g_service.flow_expired,
                g_service.flow_active);
         printf(",\"ordered\":{\"rejected\":%" PRIu64 ",\"expired\":%" PRIu64

@@ -196,8 +196,8 @@ struct ftp_session *ftp_session_init(struct ftp_worker *w, struct dp_flow *flow,
     }
     struct ftp_session *s;
     if (is_data) {
-        if (!ftp_claim(w, &meta->key, data, len, flow->cl0.session_id, meta->timestamp_tsc,
-                       NULL, &dir, &s)) {
+        if (!ftp_claim(w, &meta->key, data, len, flow->cl0.session_id, meta->timestamp_tsc, NULL,
+                       &dir, &s)) {
             return NULL;
         }
         (void)ftp_peers(&meta->key, dir, &peers);

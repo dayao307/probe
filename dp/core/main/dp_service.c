@@ -2046,7 +2046,7 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore,
     }
     w->flow_capacity = flow_capacity;
     w->flow_slots = rte_zmalloc_socket("probe-flow-slots", sizeof(*w->flow_slots) * flow_capacity,
-                                      RTE_CACHE_LINE_SIZE, socket);
+                                       RTE_CACHE_LINE_SIZE, socket);
     if (w->flow_slots == NULL) {
         return false;
     }
@@ -2160,9 +2160,8 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore,
     }
     if (rule_db != NULL) {
         w->detect = (struct engine_stage_ctx){
-            .worker =
-                engine_worker_create_deferred(rule_db, socket, true, SERVICE_STATE_FLOWS,
-                                              collect_match),
+            .worker = engine_worker_create_deferred(rule_db, socket, true, SERVICE_STATE_FLOWS,
+                                                    collect_match),
             .buffers = detect_buffers,
             .buffers_next = detect_buffers_next,
             .context = detect_context,

@@ -170,9 +170,8 @@ bool ftp_claim(struct ftp_worker *w, const struct pkt_flow_key *key, const uint8
                         state = &(*session)->u.data;
                     }
                     s->transfer.record.data_session_id = id;
-                    *state = (struct ftp_data){.next_block = 1U,
-                                               .transfer = s->transfer,
-                                               .lease = {i, old & ~SLOT_MASK}};
+                    *state = (struct ftp_data){
+                        .next_block = 1U, .transfer = s->transfer, .lease = {i, old & ~SLOT_MASK}};
                     s->claimed = true;
                     s->deadline = deadline(tsc, w->cfg.expect_ttl);
                     *direction = dir;
