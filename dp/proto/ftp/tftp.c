@@ -138,10 +138,9 @@ enum proto_parse_status tftp_claim_data(struct ftp_session *s, const uint8_t *by
         memcpy(key.address.ipv6.src, s->peers.server, 16U);
         memcpy(key.address.ipv6.dst, s->peers.client, 16U);
     }
-    struct ftp_data d = {.next_block = 1U};
+    struct ftp_data d;
     uint8_t dir = 1U;
-    d.lease = ftp_claim(s->worker, &key, bytes, n, id, tsc, &d.transfer, &dir);
-    if (d.lease.generation == 0U) {
+    if (!ftp_claim(s->worker, &key, bytes, n, id, tsc, &d, &dir, NULL)) {
         return PROTO_PARSE_REJECT;
     }
     s->kind = TFTP_DATA;

@@ -92,6 +92,49 @@ static struct ftp_session *control(struct ftp_worker *w, struct dp_flow *flow)
     return s;
 }
 
+static void test_data_claim_allocates_only_on_match(void **state)
+{
+    (void)state;
+    struct fixture f = {0};
+    setup(&f);
+    struct dp_flow root, child, occupied[4];
+    struct ftp_session *held[4];
+    struct ftp_session *s = control(f.root, &root);
+    assert_int_equal(TEXT(s, "PORT 192,0,2,2,156,65\r\n", 0U, 1U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "200 Yes\r\n", 1U, 2U), PROTO_PARSE_OK);
+    assert_int_equal(TEXT(s, "STOR example\r\n", 0U, 3U), PROTO_PARSE_OK);
+    for (unsigned i = 0; i < 4U; ++i) {
+        held[i] = control(f.child, &occupied[i]);
+    }
+    struct pkt_meta meta;
+    static const uint8_t payload[8] = {0};
+    dp_flow_init(&child, 0U, 2U);
+    ftp_test_key(&meta, 17U, 0U, 12345U, 9000U);
+    meta.flow = &child;
+    meta.timestamp_tsc = 4U;
+    assert_null(ftp_attach_packet(f.child, &meta, payload, sizeof(payload)));
+    assert_null(child.cl2.parser_state);
+    assert_int_equal(ftp_worker_stats(f.child)->session_full, 0U);
+
+    ftp_test_key(&meta, 6U, 1U, 40001U, 20U);
+    meta.flow = &child;
+    meta.timestamp_tsc = 5U;
+    assert_null(ftp_attach_packet(f.child, &meta, NULL, 0U));
+    assert_int_equal(ftp_worker_stats(f.child)->session_full, 1U);
+    ftp_session_free(held[0], FTP_INCOMPLETE, 6U);
+    meta.timestamp_tsc = 7U;
+    struct ftp_session *d = ftp_attach_packet(f.child, &meta, NULL, 0U);
+    assert_non_null(d);
+    assert_int_equal(f.parent, 1U);
+
+    ftp_session_free(d, FTP_COMPLETE, 8U);
+    for (unsigned i = 1U; i < 4U; ++i) {
+        ftp_session_free(held[i], FTP_INCOMPLETE, 8U);
+    }
+    ftp_session_free(s, FTP_INCOMPLETE, 9U);
+    cleanup(&f);
+}
+
 static void test_cross_worker_and_limits(void **state)
 {
     (void)state;
@@ -526,6 +569,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_port),
         cmocka_unit_test(test_tftp_request),
+        cmocka_unit_test(test_data_claim_allocates_only_on_match),
         cmocka_unit_test(test_cross_worker_and_limits),
         cmocka_unit_test(test_failed_transfer_file),
         cmocka_unit_test(test_contended_control_completion),

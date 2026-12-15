@@ -145,8 +145,8 @@ bool ftp_peers(const struct pkt_flow_key *, uint8_t, struct ftp_route *);
 bool ftp_peers_equal(const struct ftp_route *, const struct ftp_route *);
 struct ftp_lease ftp_publish(struct ftp_worker *, const struct ftp_route *,
                              const struct ftp_transfer *, uint64_t);
-struct ftp_lease ftp_claim(struct ftp_worker *, const struct pkt_flow_key *, const uint8_t *,
-                           uint32_t, uint64_t, uint64_t, struct ftp_transfer *, uint8_t *);
+bool ftp_claim(struct ftp_worker *, const struct pkt_flow_key *, const uint8_t *, uint32_t,
+               uint64_t, uint64_t, struct ftp_data *, uint8_t *, struct ftp_session **);
 void ftp_control_done(struct ftp_session *, struct ftp_lease, enum ftp_state, uint16_t, uint64_t);
 bool ftp_lease_live(struct ftp_worker *, struct ftp_lease, uint64_t);
 void ftp_data_done(struct ftp_session *, enum ftp_state, uint32_t, uint64_t);
