@@ -45,7 +45,11 @@ static struct rte_mbuf *make_ipv4_pkt(uint32_t src_ip_host, uint32_t dst_ip_host
     uint16_t l4_len = (proto == IPPROTO_TCP) ? 20U : 8U;
     uint16_t total_len = (uint16_t)(l2_len + l3_len + l4_len + 4U);
     uint8_t *buf = (uint8_t *)rte_pktmbuf_append(m, total_len);
-    assert_non_null(buf);
+    if (buf == NULL) {
+        rte_pktmbuf_free(m);
+        assert_non_null(buf);
+        return NULL;
+    }
     memset(buf, 0, total_len);
 
     if (dst_mac != NULL) {
@@ -114,7 +118,11 @@ static struct rte_mbuf *make_ipv6_pkt(const uint8_t src_ip[16], const uint8_t ds
     uint16_t l4_len = (proto == IPPROTO_TCP) ? 20U : 8U;
     uint16_t total_len = (uint16_t)(l2_len + l3_len + l4_len + 4U);
     uint8_t *buf = (uint8_t *)rte_pktmbuf_append(m, total_len);
-    assert_non_null(buf);
+    if (buf == NULL) {
+        rte_pktmbuf_free(m);
+        assert_non_null(buf);
+        return NULL;
+    }
     memset(buf, 0, total_len);
 
     buf[0] = 0x02U;
