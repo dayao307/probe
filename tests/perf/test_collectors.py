@@ -1,12 +1,31 @@
 import csv
 import io
+from pathlib import Path
+import tempfile
 import unittest
 
-from run_probe import CORE, NIC_COUNTS, PORT, TOTAL, differences, write_sample
+from run_probe import (CORE, NIC_COUNTS, PORT, TOTAL, differences, probe_command,
+                       read_shutdown_flow, write_sample)
 from run_testpmd import samples, write_xstats
 
 
 class Collectors(unittest.TestCase):
+    def test_probe_config_overrides_and_shutdown_flow(self):
+        command = probe_command(Path("probe-dp"), Path("probe.cfg"), Path("t13.rules"),
+                                Path("run"), Path("ctl.sock"),
+                                ["dataplane.flow_capacity=4096", "dataplane.flow_capacity=16384"])
+        self.assertEqual(command[:7], [
+            "probe-dp", "-c", "probe.cfg", "-s", "dataplane.flow_capacity=4096",
+            "-s", "dataplane.flow_capacity=16384"])
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "probe.log"
+            log.write_text('EAL: start\n{"flow":{"created":8,"evicted":2,"expired":1,"active":5}}\n'
+                           'EAL: cleanup\n', encoding="utf-8")
+            self.assertEqual(read_shutdown_flow(log),
+                             {"created": 8, "evicted": 2, "expired": 1, "active": 5})
+            log.write_text('{"packets": 8}\n', encoding="utf-8")
+            self.assertIsNone(read_shutdown_flow(log))
+
     def test_testpmd_stats(self):
         lines = [
             "NIC statistics for port 1 ############",

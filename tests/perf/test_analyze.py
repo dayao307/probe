@@ -38,6 +38,9 @@ class Analysis(unittest.TestCase):
                             64 * 900_000 * min(t, 12), min(t, 12), 2 * min(t, 12), 3 * min(t, 12))
                            for t in range(14) for i, _ in enumerate(ports)])
                 if probe:
+                    (run / "flow.json").write_text(
+                        '{"created": 100, "evicted": 30, "expired": 20, "active": 50}',
+                        encoding="utf-8")
                     write_csv(run / "totals.csv", "monotonic_ns ring_full drops processing_drops",
                               [((t + 100) * NS, 2 * t, 5 * t, 3 * t) for t in range(13)])
                     write_csv(run / "cores.csv", "monotonic_ns lcore role busy_percent delta_packets",
@@ -75,6 +78,10 @@ class Analysis(unittest.TestCase):
             drops = row("probe-r1", "probe_totals")
             self.assertEqual((drops["ring_full"], drops["drops"], drops["processing_drops"]),
                              ("12", "30", "18"))
+            flow = row("probe-r1", "flow_shutdown")
+            self.assertEqual([flow[k] for k in ("flow_created", "flow_evicted", "flow_expired",
+                                                 "flow_active")], ["100", "30", "20", "50"])
+            self.assertEqual(drops["flow_created"], "")
             busy = row("probe-r1", "role", role="rx")
             self.assertEqual((busy["busy_mean_percent"], busy["busy_max_percent"]),
                              ("30.0", "40.0"))

@@ -14,6 +14,7 @@
 #include "config.h"
 
 #define DP_CONF_MIN_BURST 4U
+#define DP_CONF_DEFAULT_FLOW_CAPACITY 1024U
 #define DP_CONF_MAX_LINE 512U
 #define DP_CONF_MAX_LINES 1024U
 #define DP_CONF_MAX_PORTS 2U
@@ -62,6 +63,7 @@ struct dp_conf {
     bool numa_strict;
     enum dp_sched_mode sched_mode;
     uint16_t burst;
+    uint32_t flow_capacity;
     uint16_t pipeline2_rx_lcores;
     uint16_t pipeline3_rx_lcores;
     uint16_t pipeline3_session_lcores;

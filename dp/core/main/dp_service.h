@@ -7,6 +7,7 @@
 /* 数据面业务装配及停机汇总 / Business-stage assembly and shutdown totals. */
 struct dp_service_totals {
     uint64_t ended, final, out_seq, written, clickhouse;
+    uint64_t flow_created, flow_evicted, flow_expired, flow_active;
     uint64_t ordered_rejected, ordered_expired, ordered_full, ordered_late;
     uint64_t threshold_limits, dhcp_full, dhcp_expired;
     uint64_t web_full, web_buffer_limits;

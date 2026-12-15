@@ -22,6 +22,21 @@ bash tests/perf/run_trex.sh results/rtc-imix-tx IMIX 25gbpsl1 30
 
 上述速率是命令示例，不是实测。先低速确认端口映射和计数，再按固定步长提高负载、用稳定窗口核验 64B、128B、IMIX、1518B 的单/双口吞吐。T71 对照固定 TRex 条件、规则文件 SHA256、数据面构建、核总数和 NUMA、采样窗；每轮只变一个变量。
 
+### 第 2 轮：三模式与流表容量
+
+在 79 的本轮检出目录构建 `build/native/dp/probe-dp`；确认 79 可用 `root@192.168.1.70` 的现有 SSH 认证和主机密钥连接 70，且两个测试收包口空闲。不要重启 70 的 TRex。
+
+```sh
+# 默认全部 9 个用例：先三模式，再用 RTC 做流表容量对照。
+bash tests/perf/t71_round2.sh results/r3
+
+# 或先跑三模式，分析后再为容量对照指定固定模式；每次使用新目录。
+bash tests/perf/t71_round2.sh results/r3-modes modes
+bash tests/perf/t71_round2.sh results/r3-capacity capacity rtc
+```
+
+三模式各测 IMIX 每口 50 Gbps L1 和 64B 每口 100% 请求速率；容量对照固定 IMIX 每口 50 Gbps L1，只比较每会话核默认 1024、4096、16384 条。每次采集 45 秒，发流 30 秒，均用 `t13.rules` 与 NUMA1 的 31 个处理核。`run_probe.py` 支持重复 `-s KEY=VALUE`（或 `--set`）；采集器管理的规则、话单目录、控制套接字和 EAL 前缀优先。
+
 ## 汇总
 
 把同轮次的接收目录 `<n>/` 和对应的 `<n>-tx/tx.csv` 放在同一个目录下：
@@ -36,6 +51,7 @@ RX 合计为各口之和；TX L1 使用 TRex 的 L1 速率按间隔时长加权�
 全程收发包差值按两端各自首尾计数差比较，含链路中途丢失；另列全程
 `imissed` 和 `TX − (RX + imissed)`。若 RX 最后一个间隔仍在收包，标记计数可能不完整。
 Probe 核与总计采用各 RX 口稳态窗交集；逐核及按角色报告时长加权忙碌度均值和区间峰值；
+新版 Probe 另保存 `flow.json`：全程创建、淘汰、超时计数和清表前的活跃会话数，在汇总中单列，不当作稳态增量；旧版没有该文件时略过此项。
 另列逐核 `delta_packets` 区间分布、同角色各核稳态总包数分布（最小/中位/最大）。
 没有对应 TX、稳态样本不足或计数器回退时不生成新汇总。
 

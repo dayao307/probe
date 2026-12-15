@@ -104,12 +104,33 @@ def collect(args, child, socket):
             previous = current
 
 
+def probe_command(binary, template, rules, out, socket, overrides):
+    cmd = [str(binary), "-c", str(template)]
+    for setting in overrides:
+        cmd.extend(("-s", setting))
+    return cmd + ["-s", f"detect.rules={rules}", "-s", f"output.xdr_dir={out / 'xdr'}",
+                  "-s", f"run.ctl_socket={socket}", "-s", f"eal.file_prefix=t71-{os.getpid()}"]
+
+
+def read_shutdown_flow(log):
+    summary = None
+    with log.open(encoding="utf-8", errors="replace") as file:
+        for line in file:
+            if line.startswith("{"):
+                summary = line
+    if summary is None:
+        raise ValueError("probe.log 缺少停机汇总")
+    return json.loads(summary).get("flow")
+
+
 def main():
     parser = argparse.ArgumentParser(description="采集鲲鹏 NUMA1 双口 probe-dp 实测原始统计")
     parser.add_argument("mode", choices=("rtc", "pipeline2", "pipeline3"))
     parser.add_argument("out", type=Path)
     parser.add_argument("--binary", type=Path, default=ROOT / "build/native/dp/probe-dp")
     parser.add_argument("--rules", type=Path, required=True, help="三模式共用的规则文件")
+    parser.add_argument("-s", "--set", action="append", default=[], metavar="KEY=VALUE",
+                        help="覆盖 probe-dp 启动配置，可重复；采集器自身参数优先")
     parser.add_argument("--seconds", type=int, default=45)
     parser.add_argument("--interval", type=int, default=1)
     parser.add_argument("--ready-timeout", type=int, default=120)
@@ -129,11 +150,10 @@ def main():
         f"{hashlib.sha256(rules.read_bytes()).hexdigest()}  {rules}\n", encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="t71-") as tmp:
         socket = Path(tmp) / "ctl.sock"
-        cmd = [str(binary), "-c", str(template), "-s", f"detect.rules={rules}", "-s",
-               f"output.xdr_dir={args.out / 'xdr'}", "-s", f"run.ctl_socket={socket}",
-               "-s", f"eal.file_prefix=t71-{os.getpid()}"]
+        cmd = probe_command(binary, template, rules, args.out, socket, args.set)
         (args.out / "command.json").write_text(json.dumps(cmd) + "\n", encoding="utf-8")
-        with (args.out / "probe.log").open("w") as log:
+        log_path = args.out / "probe.log"
+        with log_path.open("w") as log:
             child = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
                                      env={**os.environ, "PROBE_PERF_BUSY": "1"})
             try:
@@ -149,6 +169,9 @@ def main():
                     raise RuntimeError("probe-dp 超过停机时限，已终止；见 probe.log")
             if rc != 0:
                 raise SystemExit(f"probe-dp 退出码 {rc}；见 probe.log")
+        flow = read_shutdown_flow(log_path)
+        if flow is not None:
+            (args.out / "flow.json").write_text(json.dumps(flow) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

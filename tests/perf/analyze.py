@@ -13,6 +13,8 @@ NS = 10**9
 TRIM_NS = 3 * NS
 RX_COUNTS = ("ipackets", "ibytes", "imissed", "ierrors", "rx_nombuf")
 PROBE_COUNTS = ("ring_full", "drops", "processing_drops")
+FLOW_FIELDS = ("created", "evicted", "expired", "active")
+FLOW_COUNTS = tuple(f"flow_{key}" for key in FLOW_FIELDS)
 NIC_RX = "mac_rx_send_app_good_pkt_num"
 NIC_LOSS = ("nic_rx_packets_total", "nic_to_app_loss_packets", "nic_to_app_loss_percent")
 FIELDS = ("run", "receiver", "scope", "port", "bdf", "role",
@@ -23,7 +25,7 @@ FIELDS = ("run", "receiver", "scope", "port", "bdf", "role",
           "rx_capture_ends_active", *NIC_LOSS, "busy_mean_percent", "busy_max_percent",
           "delta_packets_min", "delta_packets_median", "delta_packets_max",
           "steady_packets", "core_packets_min", "core_packets_median", "core_packets_max",
-          *PROBE_COUNTS)
+          *PROBE_COUNTS, *FLOW_COUNTS)
 LOSS_NOTE = ("全程丢失 = TX 包数 − RX 包数，含链路中途丢失；另列 imissed 和扣除它的差值，"
              "负值保留。RX 最后一个采样间隔仍在收包时，全程计数可能不完整。")
 
@@ -250,6 +252,11 @@ def analyze_run(directory, tx_path):
                         start, end)
         result.append({**base, "scope": "probe_totals", **bounds(steady),
                        **increments(steady, PROBE_COUNTS)})
+        flow_path = directory / "flow.json"
+        if flow_path.is_file():
+            flow = json.loads(flow_path.read_text(encoding="utf-8"))
+            result.append({**base, "scope": "flow_shutdown",
+                           **{f"flow_{key}": flow[key] for key in FLOW_FIELDS}})
         result.extend({**base, **row} for row in busy_rows(directory, start, end))
     return result
 
@@ -282,6 +289,7 @@ def write_markdown(output, rows):
           "rx_capture_ends_active")),
         ("NIC 到应用差值", ("rx", "rx_total"), ("scope", "port", "rx_ipackets_total", *NIC_LOSS)),
         ("Probe 丢包计数增量", ("probe_totals",), PROBE_COUNTS),
+        ("流表停机汇总（全程计数，active 为清表前）", ("flow_shutdown",), FLOW_COUNTS),
         ("按角色统计忙碌度及各核稳态包数", ("role",),
          ("role", "busy_mean_percent", "busy_max_percent",
           "core_packets_min", "core_packets_median", "core_packets_max")),
