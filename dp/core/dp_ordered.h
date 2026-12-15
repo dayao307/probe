@@ -43,23 +43,36 @@ static inline bool dp_ordered_init(struct dp_ordered *order, _Atomic uint64_t *c
     return true;
 }
 
-static inline bool dp_ordered_reserve(struct dp_ordered *order, uint64_t *ticket)
+static inline uint32_t dp_ordered_reserve_batch(struct dp_ordered *order, uint32_t count,
+                                                uint64_t *first)
 {
     uint64_t head = atomic_load_explicit(&order->head, memory_order_acquire);
-    for (unsigned i = 0U; i < DP_ORDERED_RETRIES; i++) {
+    for (unsigned i = 0U; count != 0U && i < DP_ORDERED_RETRIES; i++) {
         const uint64_t tail = atomic_load_explicit(&order->tail, memory_order_acquire);
-        if (head >= tail &&
-            (head - tail >= order->capacity || head >= DP_ORDERED_MAX_TICKET - order->capacity)) {
+        if (head < tail) {
+            head = atomic_load_explicit(&order->head, memory_order_acquire);
+            continue;
+        }
+        if (head - tail >= order->capacity || head >= DP_ORDERED_MAX_TICKET - order->capacity) {
             break;
         }
-        if (atomic_compare_exchange_weak_explicit(&order->head, &head, head + 1U,
+        uint64_t available = order->capacity - (head - tail);
+        const uint64_t remaining = DP_ORDERED_MAX_TICKET - order->capacity - head;
+        available = available < remaining ? available : remaining;
+        const uint32_t reserved = available < count ? (uint32_t)available : count;
+        if (atomic_compare_exchange_weak_explicit(&order->head, &head, head + reserved,
                                                   memory_order_acq_rel, memory_order_acquire)) {
-            *ticket = head;
-            return true;
+            *first = head;
+            if (reserved < count) {
+                atomic_fetch_add_explicit(&order->rejected, count - reserved, memory_order_relaxed);
+            }
+            return reserved;
         }
     }
-    atomic_fetch_add_explicit(&order->rejected, 1U, memory_order_relaxed);
-    return false;
+    if (count != 0U) {
+        atomic_fetch_add_explicit(&order->rejected, count, memory_order_relaxed);
+    }
+    return 0U;
 }
 
 /* token 由生产者预分配，非零。发布成功后由消费者接管其载荷。 */

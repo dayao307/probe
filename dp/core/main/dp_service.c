@@ -257,18 +257,14 @@ static uint16_t ingress_process(struct dp_stage_ctx *ctx, struct rte_mbuf **pack
     if (count > DP_MAX_BURST) {
         return 0U;
     }
-    uint64_t tickets[DP_MAX_BURST];
-    for (uint16_t i = 0U; i < count; i++) {
-        if (!dp_ordered_reserve(&ordered, &tickets[i])) {
-            tickets[i] = UINT64_MAX;
-        }
-    }
+    uint64_t first = 0U;
+    const uint32_t reserved = dp_ordered_reserve_batch(&ordered, count, &first);
     const uint16_t done = dp_decode_stage.process(ctx, packets, count, next);
     for (uint16_t i = 0U; i < count; i++) {
         if (i < done && next[i] == DP_NEXT_CONTINUE) {
-            *entry_ticket(packets[i]) = tickets[i];
-        } else if (tickets[i] != UINT64_MAX) {
-            (void)dp_ordered_publish(&ordered, tickets[i], SERVICE_EMPTY_TOKEN);
+            *entry_ticket(packets[i]) = i < reserved ? first + i : UINT64_MAX;
+        } else if (i < reserved) {
+            (void)dp_ordered_publish(&ordered, first + i, SERVICE_EMPTY_TOKEN);
         }
     }
     return done;

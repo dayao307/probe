@@ -354,6 +354,8 @@ void dp_cfgsw_reader_attach(struct dp_cfgsw_reader *reader, const struct dp_cfgs
     reader->qsbr = qsbr;
     reader->qsbr_id = qsbr_id;
     reader->config = sw == NULL ? NULL : dp_cfgsw_current(sw);
+    reader->measure_busy = false;
+    atomic_init(&reader->busy_tsc, 0U);
     atomic_store_explicit(&reader->version_seen,
                           reader->config == NULL ? 0U : reader->config->version,
                           memory_order_relaxed);

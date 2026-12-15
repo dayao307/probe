@@ -261,6 +261,7 @@ static int fixture_setup(void **state)
     for (i = 0U; i < 2U; i++) {
         dp_stats_init(&g_fx->stats[i]);
         dp_cfgsw_reader_attach(&g_fx->rt[i], &g_fx->sw, NULL, 0U);
+        g_fx->rt[i].measure_busy = i == 0U;
         atomic_init(&g_fx->finished[i], false);
         if (dp_mgmt_add_core(&g_fx->mgmt, (uint16_t)(i + 1U), DP_LCORE_ROLE_RTC_WORKER,
                              &g_fx->stats[i], &g_fx->rt[i], &g_fx->finished[i], NULL) != 0) {
@@ -293,6 +294,8 @@ static void test_socket_commands(void **state)
     dp_stats_add(&g_fx->stats[0], DP_STAT_PACKETS, 5U);
     dp_stats_add(&g_fx->stats[1], DP_STAT_PACKETS, 7U);
     dp_stats_add(&g_fx->stats[1], DP_STAT_DROPS, 2U);
+    dp_cfgsw_record_busy(&g_fx->rt[0], 11U);
+    dp_cfgsw_record_busy(&g_fx->rt[0], 31U);
 
     request(fd, "ping\nversion\n", 13U, buf, sizeof(buf), 2U);
     assert_non_null(strstr(buf, "\"pong\":true"));
@@ -303,6 +306,9 @@ static void test_socket_commands(void **state)
     assert_non_null(strstr(buf, "\"processing_drops\":2"));
     assert_non_null(strstr(buf, "\"overload_level\":0,\"overload_signals\":0"));
     assert_non_null(strstr(buf, "\"role\":\"rtc_worker\""));
+    assert_non_null(strstr(buf, "\"tsc_hz\":"));
+    assert_non_null(strstr(buf, "\"busy_tsc\":42"));
+    assert_null(strstr(strstr(buf, "\"busy_tsc\":42") + 1, "\"busy_tsc\":"));
 
     n = snprintf(load, sizeof(load), "config load %zu\n%s", strlen("runtime.flags = 9\n"),
                  "runtime.flags = 9\n");
