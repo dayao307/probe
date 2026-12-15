@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from analyze import NS, analyze
+from analyze import NS, active_window, analyze
 
 
 def write_csv(path, header, rows):
@@ -24,21 +24,25 @@ class Analysis(unittest.TestCase):
                 tx = root / (name + "-tx")
                 run.mkdir()
                 tx.mkdir()
-                write_csv(tx / "tx.csv", "epoch_ns trex_port tx_bdf rx_bdf opackets tx_bps_l1",
-                          [(t * NS, 4 - p, f"7d:00.{p}", f"bd:00.{p}", t * NS // 1000,
+                write_csv(tx / "tx.csv",
+                          "epoch_ns elapsed_ns trex_port tx_bdf rx_bdf opackets tx_bps_l1",
+                          [((t + 18) * NS, t * NS, 4 - p, f"7d:00.{p}", f"bd:00.{p}",
+                            t * NS // 1000,
                             1e9 if 4 <= t <= 9 else 9e9)
                            for t in range(13) for p in ports])
                 probe = name.startswith("probe")
                 write_csv(run / ("ports.csv" if probe else "rx.csv"),
-                          f"epoch_ns {'port_index' if probe else 'port'}"
+                          f"{'monotonic_ns port_index' if probe else 'epoch_ns port'}"
                           " ipackets ibytes imissed ierrors rx_nombuf",
-                          [(t * NS + NS // 2, i, 900_000 * t, 64 * 900_000 * t, t, t * 2, t * 3)
-                           for t in range(13) for i, _ in enumerate(ports)])
+                          [((t + 100) * NS, i, 900_000 * min(t, 12),
+                            64 * 900_000 * min(t, 12), min(t, 12), 2 * min(t, 12), 3 * min(t, 12))
+                           for t in range(14) for i, _ in enumerate(ports)])
                 if probe:
-                    write_csv(run / "totals.csv", "epoch_ns ring_full drops processing_drops",
-                              [(t * NS, 2 * t, 5 * t, 3 * t) for t in range(13)])
-                    write_csv(run / "cores.csv", "epoch_ns lcore role busy_percent",
-                              [(t * NS, core, role, busy if 4 <= t <= 9 else 99)
+                    write_csv(run / "totals.csv", "monotonic_ns ring_full drops processing_drops",
+                              [((t + 100) * NS, 2 * t, 5 * t, 3 * t) for t in range(13)])
+                    write_csv(run / "cores.csv", "monotonic_ns lcore role busy_percent delta_packets",
+                              [((t + 100) * NS, core, role, busy if 4 <= t <= 9 else 99,
+                                (core - 65) * t)
                                for t in range(13)
                                for core, role, busy in ((65, "rx", 20), (66, "rx", 40),
                                                         (67, "session", 75))])
@@ -57,21 +61,29 @@ class Analysis(unittest.TestCase):
             tx = row("probe-r1", "tx", port="4")
             self.assertEqual((tx["tx_mpps"], tx["tx_l1_gbps"]), ("1.0", "1.0"))
             rx = row("testpmd-r1", "rx", port="0")
-            self.assertEqual((rx["bdf"], rx["start_epoch_ns"], rx["end_epoch_ns"]),
-                             ("bd:00.1", str(3_500_000_000), str(8_500_000_000)))
+            self.assertEqual((rx["bdf"], rx["steady_seconds"], rx["rx_capture_ends_active"]),
+                             ("bd:00.1", "6.0", "False"))
             self.assertEqual([rx[k] for k in ("imissed", "ierrors", "rx_nombuf", "loss_packets",
-                                             "loss_percent")], ["5", "10", "15", "500000", "10.0"])
+                                             "loss_percent", "imissed_total",
+                                             "loss_excluding_imissed_packets")],
+                             ["6", "12", "18", "1200000", "10.0", "12", "1199988"])
             self.assertIn("含链路中途丢失", rx["loss_note"])
             self.assertAlmostEqual(float(rx["rx_l2_gbps"]), .4608)
             total = row("probe-r1", "rx_total")
             self.assertEqual((total["rx_mpps"], total["imissed"], total["loss_packets"]),
-                             ("1.8", "10", "1000000"))
+                             ("1.8", "12", "2400000"))
             drops = row("probe-r1", "probe_totals")
             self.assertEqual((drops["ring_full"], drops["drops"], drops["processing_drops"]),
                              ("12", "30", "18"))
             busy = row("probe-r1", "role", role="rx")
             self.assertEqual((busy["busy_mean_percent"], busy["busy_max_percent"]),
                              ("30.0", "40.0"))
+            self.assertEqual([busy[k] for k in ("core_packets_min", "core_packets_median",
+                                               "core_packets_max")], ["0", "19.5", "39"])
+            core = row("probe-r1", "core", lcore="66")
+            self.assertEqual([core[k] for k in ("busy_mean_percent", "delta_packets_min",
+                                               "delta_packets_median", "delta_packets_max")],
+                             ["40.0", "4", "6.5", "9"])
             self.assertIn("含链路中途丢失", (root / "summary.md").read_text(encoding="utf-8"))
 
     def test_short_window_is_rejected(self):
@@ -81,10 +93,15 @@ class Analysis(unittest.TestCase):
             (root / "short-tx").mkdir()
             write_csv(root / "short" / "rx.csv", "epoch_ns port", [(0, 0)])
             write_csv(root / "short-tx" / "tx.csv",
-                      "epoch_ns trex_port rx_bdf opackets",
+                      "elapsed_ns trex_port rx_bdf opackets",
                       [(0, 0, "bd:00.0", 0), (6 * NS, 0, "bd:00.0", 1)])
             with self.assertRaisesRegex(ValueError, "short: .*至少两个样本"):
                 analyze(root)
+
+    def test_longest_contiguous_active_interval(self):
+        counts = [0, 9, 10, 10, *range(11, 22), 21, 23]
+        samples = [(t * NS, {"ipackets": count}) for t, count in enumerate(counts)]
+        self.assertEqual(active_window(samples, "ipackets"), (6 * NS, 11 * NS))
 
 
 if __name__ == "__main__":
