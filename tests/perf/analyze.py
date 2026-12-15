@@ -13,12 +13,14 @@ NS = 10**9
 TRIM_NS = 3 * NS
 RX_COUNTS = ("ipackets", "ibytes", "imissed", "ierrors", "rx_nombuf")
 PROBE_COUNTS = ("ring_full", "drops", "processing_drops")
+NIC_RX = "mac_rx_send_app_good_pkt_num"
+NIC_LOSS = ("nic_rx_packets_total", "nic_to_app_loss_packets", "nic_to_app_loss_percent")
 FIELDS = ("run", "receiver", "scope", "port", "bdf", "role",
           "lcore", "steady_seconds", "tx_mpps", "tx_l1_gbps",
           "rx_mpps", "rx_l2_gbps", "imissed", "ierrors", "rx_nombuf",
           "tx_opackets_total", "rx_ipackets_total", "imissed_total",
           "loss_packets", "loss_percent", "loss_excluding_imissed_packets", "loss_note",
-          "rx_capture_ends_active", "busy_mean_percent", "busy_max_percent",
+          "rx_capture_ends_active", *NIC_LOSS, "busy_mean_percent", "busy_max_percent",
           "delta_packets_min", "delta_packets_median", "delta_packets_max",
           "steady_packets", "core_packets_min", "core_packets_median", "core_packets_max",
           *PROBE_COUNTS)
@@ -116,6 +118,31 @@ def loss(tx_packets, rx_packets, imissed):
             "loss_note": LOSS_NOTE}
 
 
+def nic_packet_totals(directory, is_testpmd, rx):
+    if is_testpmd:
+        path = directory / "xstats.csv"
+        if not path.is_file():
+            return {}
+        counts = defaultdict(list)
+        with path.open(encoding="utf-8", newline="") as file:
+            for row in csv.DictReader(file):
+                if row["name"] == NIC_RX:
+                    counts[row["port"]].append((int(row["epoch_ns"]), {"value": row["value"]}))
+        return {port: increments(sorted(samples, key=lambda sample: sample[0]),
+                                 ("value",))["value"]
+                for port, samples in counts.items() if len(samples) >= 2}
+    return {port: increments(samples, (NIC_RX,))[NIC_RX]
+            for port, samples in rx.items()
+            if samples[0][1].get(NIC_RX) and samples[-1][1].get(NIC_RX) and
+            all(row.get(NIC_RX) for _, row in samples)}
+
+
+def nic_loss(nic_packets, rx_packets):
+    missing = nic_packets - rx_packets
+    return {"nic_rx_packets_total": nic_packets, "nic_to_app_loss_packets": missing,
+            "nic_to_app_loss_percent": 100 * missing / nic_packets if nic_packets > 0 else None}
+
+
 def busy_stats(samples):
     busy = [(value, duration) for value, duration, _ in samples if value is not None]
     return {"busy_mean_percent": sum(value * duration for value, duration in busy)
@@ -162,6 +189,7 @@ def analyze_run(directory, tx_path):
     rx = read_series(directory / ("rx.csv" if is_testpmd else "ports.csv"),
                      "port" if is_testpmd else "port_index",
                      "epoch_ns" if is_testpmd else "monotonic_ns")
+    nic_totals = nic_packet_totals(directory, is_testpmd, rx)
     by_target = {}
     result = []
     for port, samples in sorted(tx.items(), key=lambda item: int(item[0])):
@@ -202,6 +230,8 @@ def analyze_run(directory, tx_path):
                **{field: counts[field] for field in RX_COUNTS[2:]},
                **loss(by_target.get(address, 0), full["ipackets"], full["imissed"]),
                "rx_capture_ends_active": ends_active}
+        if port in nic_totals:
+            row.update(nic_loss(nic_totals[port], full["ipackets"]))
         rx_rows.append(row)
     total = {**base, "scope": "rx_total",
              **{field: sum(row[field] for row in rx_rows)
@@ -209,6 +239,8 @@ def analyze_run(directory, tx_path):
              **loss(sum(by_target.values()), sum(row["rx_ipackets_total"] for row in rx_rows),
                     sum(row["imissed_total"] for row in rx_rows)),
              "rx_capture_ends_active": any(row["rx_capture_ends_active"] for row in rx_rows)}
+    if rx.keys() <= nic_totals.keys():
+        total.update(nic_loss(sum(nic_totals[port] for port in rx), total["rx_ipackets_total"]))
     result.extend(rx_rows)
     result.append(total)
     if not is_testpmd:
@@ -238,6 +270,8 @@ def analyze(root):
 
 def write_markdown(output, rows):
     output.write("# T71 稳态汇总\n\n" + LOSS_NOTE + "\n\n")
+    output.write(f"NIC 到应用差值 = `{NIC_RX}` 增量 − `ipackets` 增量；"
+                 "无硬件计数时留空，不用 `imissed` 替代。\n\n")
     sections = (
         ("稳态 TX", ("tx",), ("port", "bdf", "tx_mpps", "tx_l1_gbps")),
         ("稳态 RX", ("rx", "rx_total"),
@@ -246,6 +280,7 @@ def write_markdown(output, rows):
          ("scope", "port", "tx_opackets_total", "rx_ipackets_total", "imissed_total",
           "loss_packets", "loss_percent", "loss_excluding_imissed_packets",
           "rx_capture_ends_active")),
+        ("NIC 到应用差值", ("rx", "rx_total"), ("scope", "port", "rx_ipackets_total", *NIC_LOSS)),
         ("Probe 丢包计数增量", ("probe_totals",), PROBE_COUNTS),
         ("按角色统计忙碌度及各核稳态包数", ("role",),
          ("role", "busy_mean_percent", "busy_max_percent",
@@ -256,6 +291,8 @@ def write_markdown(output, rows):
     )
     for title, scopes, metrics in sections:
         selected = [row for row in rows if row["scope"] in scopes]
+        if metrics[-1] == NIC_LOSS[-1]:
+            selected = [row for row in selected if NIC_LOSS[0] in row]
         if not selected:
             continue
         columns = ("run", "receiver", *metrics)

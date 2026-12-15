@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from analyze import NS, active_window, analyze
+from analyze import NIC_RX, NS, active_window, analyze, nic_packet_totals
 
 
 def write_csv(path, header, rows):
@@ -102,6 +102,27 @@ class Analysis(unittest.TestCase):
         counts = [0, 9, 10, 10, *range(11, 22), 21, 23]
         samples = [(t * NS, {"ipackets": count}) for t, count in enumerate(counts)]
         self.assertEqual(active_window(samples, "ipackets"), (6 * NS, 11 * NS))
+
+    def test_nic_losses_in_both_input_formats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "run"
+            tx = root / "run-tx"
+            run.mkdir()
+            tx.mkdir()
+            write_csv(tx / "tx.csv", "elapsed_ns trex_port tx_bdf rx_bdf opackets tx_bps_l1",
+                      [(t * NS, 0, "7d:00.0", "bd:00.0", 110 * t, 1) for t in range(11)])
+            write_csv(run / "rx.csv", "epoch_ns port ipackets ibytes imissed ierrors rx_nombuf",
+                      [(t * NS, 0, 80 * t, 6400 * t, 2 * t, 0, 0) for t in range(11)])
+            write_csv(run / "xstats.csv", "epoch_ns port name value",
+                      [(0, 0, NIC_RX, 25), (10 * NS, 0, NIC_RX, 1025)])
+            row = next(row for row in analyze(root) if row["scope"] == "rx_total")
+            self.assertEqual([row[k] for k in ("loss_packets", "imissed_total", "nic_rx_packets_total",
+                                               "nic_to_app_loss_packets", "nic_to_app_loss_percent")],
+                             [300, 20, 1000, 200, 20.0])
+            probe = {"0": [(0, {NIC_RX: "25"}), (10 * NS, {NIC_RX: "1025"})],
+                     "1": [(0, {}), (10 * NS, {})]}
+            self.assertEqual(nic_packet_totals(run, False, probe), {"0": 1000})
 
 
 if __name__ == "__main__":

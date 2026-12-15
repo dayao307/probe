@@ -16,6 +16,8 @@ PORT = ("ipackets", "ibytes", "imissed", "ierrors", "rx_nombuf")
 CORE = ("packets", "drops", "ring_full", "busy_tsc")
 TOTAL = ("packets", "drops", "ring_full", "processing_drops", "mempool_exhausted", "events")
 TIME = ("epoch_ns", "monotonic_ns", "interval_s")
+NIC_COUNTS = ("mac_rx_send_app_good_pkt_num", "mac_rx_good_pkt_num",
+              "mac_rx_send_app_bad_pkt_num")
 
 
 def differences(current, previous, keys):
@@ -47,7 +49,8 @@ def write_sample(writers, current, previous):
             if group == "ports":
                 writer.writerow((*base, row["link"], row["link_speed"],
                                  counts[0] / delta if delta else None,
-                                 counts[1] * 8 / delta if delta else None))
+                                 counts[1] * 8 / delta if delta else None,
+                                 *(row.get(key) for key in NIC_COUNTS)))
             else:
                 writer.writerow((*base, row["role"], hz,
                                  counts[-1] * 100 / (delta * hz) if delta else None))
@@ -81,7 +84,8 @@ def collect(args, child, socket):
         writers = {key: csv.writer(file) for key, file in
                    (("ports", ports), ("cores", cores), ("totals", totals))}
         for key, names, identifier, extra in (
-            ("ports", PORT, ("port_index",), ("link", "link_mbps", "rx_pps", "rx_bps_l2")),
+            ("ports", PORT, ("port_index",),
+             ("link", "link_mbps", "rx_pps", "rx_bps_l2", *NIC_COUNTS)),
             ("cores", CORE, ("lcore",), ("role", "tsc_hz", "busy_percent")),
             ("totals", TOTAL, (), ()),
         ):

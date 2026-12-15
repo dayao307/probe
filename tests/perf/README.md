@@ -10,7 +10,7 @@
 # 79：T02，单口；另一单口改用 bd:00.1，双口时去掉 --rx-bdf。
 python3 tests/perf/run_testpmd.py results/t02-64b-p0 --rx-bdf bd:00.0 --seconds 45
 
-# VM（或能访问 70 的控制端）：确认 testpmd 已收包轮询后，走对应单口。
+# VM（或能访问 70 的控制端）：等 testpmd 打印 READY，再走对应单口。
 bash tests/perf/run_trex.sh results/t02-64b-p0-tx 64B 10gbpsl1 30 --tx-bdf 7d:00.0
 
 # 79：T71；随后换 pipeline2、pipeline3、结果目录重跑。
@@ -38,6 +38,11 @@ RX 合计为各口之和；TX L1 使用 TRex 的 L1 速率按间隔时长加权�
 Probe 核与总计采用各 RX 口稳态窗交集；逐核及按角色报告时长加权忙碌度均值和区间峰值；
 另列逐核 `delta_packets` 区间分布、同角色各核稳态总包数分布（最小/中位/最大）。
 没有对应 TX、稳态样本不足或计数器回退时不生成新汇总。
+
+testpmd 显式启用 UDP RSS，转发起止各保存一次 `show port xstats all` 到 `xstats.csv`；
+队列计数可用于核查是否实际分流。Probe 性能采集把可用 hns3 扩展计数保存在
+`ports.csv` 和 `stats.jsonl`。汇总用 `mac_rx_send_app_good_pkt_num` 与 `ipackets`
+的全程增量之差表示 NIC 到应用的包数差值，不与 `imissed` 相加；旧数据或不支持该计数的端口留空。
 
 ## 设计决策
 

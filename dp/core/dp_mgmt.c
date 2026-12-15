@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include <rte_cycles.h>
+#include <rte_ethdev.h>
 
 #include "dp_lcore.h"
 #include "dp_pipeline.h"
@@ -502,14 +503,34 @@ static void handle_stats(struct dp_mgmt *mgmt, struct dp_mgmt_out *out)
     for (i = 0U; i < snap->port_count; i++) {
         const struct dp_mgmt_port_snap *port = &snap->ports[i];
         struct dp_port_link link;
+        const uint16_t port_id = mgmt->params.ports[i].port_id;
+        static const char *const xstats[] = {"mac_rx_send_app_good_pkt_num", "mac_rx_good_pkt_num",
+                                             "mac_rx_send_app_bad_pkt_num"};
 
         dp_mgmt_out_printf(out,
                            "%s{\"index\":%u,\"ipackets\":%" PRIu64 ",\"ibytes\":%" PRIu64
-                           ",\"imissed\":%" PRIu64 ",\"ierrors\":%" PRIu64 ",\"rx_nombuf\":%" PRIu64
-                           ",\"link\":",
+                           ",\"imissed\":%" PRIu64 ",\"ierrors\":%" PRIu64
+                           ",\"rx_nombuf\":%" PRIu64,
                            i == 0U ? "" : ",", i, port->ipackets, port->ibytes, port->imissed,
                            port->ierrors, port->rx_nombuf);
-        if (dp_port_read_link(mgmt->params.ports[i].port_id, &link) != 0) {
+        if (mgmt->core_count != 0U && mgmt->cores[0].rt->measure_busy) {
+            uint64_t ids[RTE_DIM(xstats)], values[RTE_DIM(xstats)];
+            unsigned count = 0U;
+            const char *names[RTE_DIM(xstats)];
+            for (unsigned x = 0U; x < RTE_DIM(xstats); x++) {
+                if (rte_eth_xstats_get_id_by_name(port_id, xstats[x], &ids[count]) == 0) {
+                    names[count++] = xstats[x];
+                }
+            }
+            if (count != 0U &&
+                rte_eth_xstats_get_by_id(port_id, ids, values, count) == (int)count) {
+                for (unsigned x = 0U; x < count; x++) {
+                    dp_mgmt_out_printf(out, ",\"%s\":%" PRIu64, names[x], values[x]);
+                }
+            }
+        }
+        dp_mgmt_out_printf(out, ",\"link\":");
+        if (dp_port_read_link(port_id, &link) != 0) {
             dp_mgmt_out_printf(out, "null,\"link_speed\":null}");
         } else {
             dp_mgmt_out_printf(out, "%s,\"link_speed\":", link.up ? "true" : "false");
