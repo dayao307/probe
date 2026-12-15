@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -130,11 +131,15 @@ def main():
     parser.add_argument("--binary", type=Path, default=ROOT / "build/native/dp/probe-dp")
     parser.add_argument("--rules", type=Path, required=True, help="三模式共用的规则文件")
     parser.add_argument("-s", "--set", action="append", default=[], metavar="KEY=VALUE",
-                        help="覆盖 probe-dp 启动配置，可重复；采集器自身参数优先")
+                        help="覆盖 probe-dp 启动配置，可重复；不得更改接收端口映射")
     parser.add_argument("--seconds", type=int, default=45)
     parser.add_argument("--interval", type=int, default=1)
     parser.add_argument("--ready-timeout", type=int, default=120)
     args = parser.parse_args()
+    for setting in args.set:
+        key = setting.partition("=")[0].strip()
+        if re.fullmatch(r"port\.[0-9]\.(pci|pcap)", key):
+            parser.error(f"-s/--set 不得更改接收端口映射：{key}")
     if (args.interval < 1 or args.seconds < 2 * args.interval or
             args.seconds % args.interval or args.ready_timeout < 1):
         parser.error("采集时长须为采样周期的整数倍且至少两个周期，就绪等待须为正")

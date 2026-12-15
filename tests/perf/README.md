@@ -35,7 +35,7 @@ bash tests/perf/t71_round2.sh results/r3-modes modes
 bash tests/perf/t71_round2.sh results/r3-capacity capacity rtc
 ```
 
-三模式各测 IMIX 每口 50 Gbps L1 和 64B 每口 100% 请求速率；容量对照固定 IMIX 每口 50 Gbps L1，只比较每会话核默认 1024、4096、16384 条。每次采集 45 秒，计划发流 30 秒，均用 `t13.rules` 与 NUMA1 的 31 个处理核。64B 满载若 TRex 等待超时，脚本显式停流；结果以 `tx.csv` 的本地活跃区间为准。`run_probe.py` 支持重复 `-s KEY=VALUE`（或 `--set`）；采集器管理的规则、话单目录、控制套接字和 EAL 前缀优先。
+三模式各测 IMIX 每口 50 Gbps L1 和 64B 每口 100% 请求速率；容量对照固定 IMIX 每口 50 Gbps L1，只比较每会话核默认 1024、4096、16384 条。每次采集 45 秒，计划发流 30 秒，均用 `t13.rules` 与 NUMA1 的 31 个处理核。64B 满载若 TRex 等待超时，脚本显式停流；结果以 `tx.csv` 的本地活跃区间为准。`run_probe.py` 支持重复 `-s KEY=VALUE`（或 `--set`）；采集器管理的规则、话单目录、控制套接字和 EAL 前缀优先。 为保证 RX 与 TX 按 PCI 地址正确配对，不允许覆盖 `port.<编号>.pci` 或 `port.<编号>.pcap`。
 
 **设计决策**：保留 RTC、31 Worker 与每核默认 1024。两项热点修复后，4096 消除了所测两种流量的淘汰，IMIX RX 比 1024 高约 5.2%，但 64B RX 低约 35%，因此不全局扩容。隔离两项修复时，用 `run_probe.py rtc <结果目录> --binary <对照二进制> --rules tests/detect/t13.rules --seconds 45 -s dataplane.flow_capacity=4096` 逐次切换版本，等到 `READY` 再用 `run_trex.sh` 发流；分别比较基线与仅 FTP 修复版、仅 FTP 修复版与两项修复版。容量对照则固定二进制，比较无覆盖的默认值和显式 4096。
 

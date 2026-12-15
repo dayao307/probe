@@ -1,6 +1,8 @@
 import csv
 import io
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -10,6 +12,20 @@ from run_testpmd import samples, write_xstats
 
 
 class Collectors(unittest.TestCase):
+    def test_probe_rejects_receive_port_overrides(self):
+        script = Path(__file__).with_name("run_probe.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            for setting in ("port.0.pci=bd:00.1", " \tport.1.pcap = input.pcap"):
+                with self.subTest(setting=setting):
+                    result = subprocess.run(
+                        [sys.executable, str(script), "rtc", str(out), "--rules", "unused.rules",
+                         "-s", "dataplane.flow_capacity=4096", "--set", setting],
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("不得更改接收端口映射", result.stderr)
+                    self.assertFalse(out.exists())
+
     def test_probe_config_overrides_and_shutdown_flow(self):
         command = probe_command(Path("probe-dp"), Path("probe.cfg"), Path("t13.rules"),
                                 Path("run"), Path("ctl.sock"),
