@@ -365,6 +365,8 @@ static int setup_mgmt(struct rte_rcu_qsbr *qsbr)
         return -1;
     }
     g_mgmt_ready = true;
+    const char *busy = getenv("PROBE_PERF_BUSY");
+    const bool measure_busy = busy != NULL && strcmp(busy, "1") == 0;
     for (i = 0U; i < g_plan.slot_count; i++) {
         const struct dp_lcore_slot *slot = &g_plan.slots[i];
         int rc;
@@ -373,6 +375,7 @@ static int setup_mgmt(struct rte_rcu_qsbr *qsbr)
             struct dp_pipe_core *core = &g_pipeline.cores[i];
 
             dp_cfgsw_reader_attach(&core->rt, &g_cfgsw, NULL, 0U);
+            core->rt.measure_busy = measure_busy;
             rc = dp_mgmt_add_core(&g_mgmt, slot->lcore_id, (uint8_t)slot->role, &core->stats,
                                   &core->rt, &core->finished,
                                   slot->role == DP_LCORE_ROLE_RX ? &core->rx_monitor : NULL);
@@ -380,6 +383,7 @@ static int setup_mgmt(struct rte_rcu_qsbr *qsbr)
             struct dp_rtc_worker *worker = &g_workers[i];
 
             dp_cfgsw_reader_attach(&worker->rt, &g_cfgsw, qsbr, i);
+            worker->rt.measure_busy = measure_busy;
             rc = dp_mgmt_add_core(&g_mgmt, slot->lcore_id, (uint8_t)slot->role, &worker->stats,
                                   &worker->rt, &worker->finished, &worker->rx_monitor);
         }

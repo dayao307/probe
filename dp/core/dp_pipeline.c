@@ -509,7 +509,11 @@ uint32_t dp_pipe_core_poll_once(struct dp_pipe_core *core)
             uint16_t count = rte_eth_rx_burst(port_id, core->queue_id, packets, core->burst);
 
             if (count > 0U) {
-                dp_pipe_ingest(core, packets, count, port_id, rte_rdtsc());
+                const uint64_t now = rte_rdtsc();
+                dp_pipe_ingest(core, packets, count, port_id, now);
+                if (core->rt.measure_busy) {
+                    dp_cfgsw_record_busy(&core->rt, rte_rdtsc() - now);
+                }
                 received += count;
             }
         }
@@ -525,7 +529,11 @@ uint32_t dp_pipe_core_poll_once(struct dp_pipe_core *core)
                                                                  core->burst, NULL);
 
             if (count > 0U) {
+                const uint64_t start = core->rt.measure_busy ? rte_rdtsc() : 0U;
                 pipe_process(core, packets, count);
+                if (core->rt.measure_busy) {
+                    dp_cfgsw_record_busy(&core->rt, rte_rdtsc() - start);
+                }
                 received += count;
             }
             p = (uint16_t)(p + 1U == producers ? 0U : p + 1U);

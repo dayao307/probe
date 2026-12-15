@@ -158,7 +158,16 @@ struct dp_cfgsw_reader {
     _Atomic uint32_t version_seen;
     /* 每轮轮询加一，管理线程据此判定核卡死 / Incremented per poll round for stall detection. */
     _Atomic uint64_t heartbeat;
+    bool measure_busy;
+    _Atomic uint64_t busy_tsc;
 };
+
+static inline void dp_cfgsw_record_busy(struct dp_cfgsw_reader *reader, uint64_t ticks)
+{
+    atomic_store_explicit(&reader->busy_tsc,
+                          atomic_load_explicit(&reader->busy_tsc, memory_order_relaxed) + ticks,
+                          memory_order_relaxed);
+}
 
 /* 接入配置切换（Worker 启动前调用）/ Attach a reader (before the core starts). */
 void dp_cfgsw_reader_attach(struct dp_cfgsw_reader *reader, const struct dp_cfgsw *sw,

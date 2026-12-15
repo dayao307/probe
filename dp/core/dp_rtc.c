@@ -159,6 +159,9 @@ uint32_t dp_rtc_poll_once(struct dp_rtc_worker *worker)
             /* 软件时间戳：每 burst 读取一次 CPU 计数器（DP-IN-05）。 */
             now = rte_rdtsc();
             dp_rtc_process_burst(worker, packets, count, port_id, now);
+            if (worker->rt.measure_busy) {
+                dp_cfgsw_record_busy(&worker->rt, rte_rdtsc() - now);
+            }
             received += count;
         }
     }
