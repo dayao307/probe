@@ -682,9 +682,9 @@ static void test_ordered_commit(void **state)
     assert_false(dp_ordered_init(&order, cells, 3U));
     assert_true(dp_ordered_init(&order, cells, RTE_DIM(cells)));
     assert_int_equal(dp_ordered_take(&order, 1U, 5U, &ticket, &token), DP_ORDERED_IDLE);
-    assert_true(dp_ordered_reserve(&order, &first));
-    assert_true(dp_ordered_reserve(&order, &second));
-    assert_false(dp_ordered_reserve(&order, &ticket));
+    assert_int_equal(dp_ordered_reserve_batch(&order, 1U, &first), 1U);
+    assert_int_equal(dp_ordered_reserve_batch(&order, 1U, &second), 1U);
+    assert_int_equal(dp_ordered_reserve_batch(&order, 1U, &ticket), 0U);
     assert_int_equal(atomic_load(&order.rejected), 1U);
     assert_false(dp_ordered_publish(&order, second + 1U, 3U));
     assert_true(dp_ordered_publish(&order, second, 2U));
@@ -694,11 +694,11 @@ static void test_ordered_commit(void **state)
     assert_int_equal(dp_ordered_take(&order, 3U, 5U, &ticket, &token), DP_ORDERED_READY);
     assert_int_equal(ticket, first);
     assert_int_equal(token, 1U);
-    assert_true(dp_ordered_reserve(&order, &third));
+    assert_int_equal(dp_ordered_reserve_batch(&order, 1U, &third), 1U);
     assert_int_equal(dp_ordered_take(&order, 3U, 5U, &ticket, &token), DP_ORDERED_READY);
     assert_int_equal(ticket, second);
     assert_int_equal(token, 2U);
-    assert_true(dp_ordered_reserve(&order, &fourth));
+    assert_int_equal(dp_ordered_reserve_batch(&order, 1U, &fourth), 1U);
     assert_true(dp_ordered_publish(&order, fourth, 4U));
     assert_int_equal(dp_ordered_take(&order, 4U, 5U, &ticket, &token), DP_ORDERED_IDLE);
     assert_int_equal(dp_ordered_take(&order, 8U, 5U, &ticket, &token), DP_ORDERED_IDLE);
@@ -710,6 +710,35 @@ static void test_ordered_commit(void **state)
     assert_int_equal(ticket, fourth);
     assert_int_equal(token, 4U);
     assert_int_equal(dp_ordered_take(&order, 9U, 5U, &ticket, &token), DP_ORDERED_IDLE);
+}
+
+static void test_ordered_reserve_batch(void **state)
+{
+    struct dp_ordered order;
+    _Atomic uint64_t cells[4];
+    uint64_t first = 0U, next = 0U, ticket = 0U;
+    uint16_t token = 0U;
+    (void)state;
+
+    assert_true(dp_ordered_init(&order, cells, RTE_DIM(cells)));
+    assert_int_equal(dp_ordered_reserve_batch(&order, 0U, &first), 0U);
+    assert_int_equal(dp_ordered_reserve_batch(&order, 3U, &first), 3U);
+    assert_int_equal(first, 0U);
+    assert_int_equal(dp_ordered_reserve_batch(&order, 3U, &next), 1U);
+    assert_int_equal(next, 3U);
+    assert_int_equal(dp_ordered_reserve_batch(&order, 2U, &next), 0U);
+    assert_int_equal(atomic_load(&order.rejected), 4U);
+    assert_false(dp_ordered_publish(&order, 4U, 1U));
+    for (uint64_t i = 4U; i != 0U; i--) {
+        assert_true(dp_ordered_publish(&order, i - 1U, (uint16_t)i));
+    }
+    for (uint64_t i = 0U; i < 4U; i++) {
+        assert_int_equal(dp_ordered_take(&order, 1U, 5U, &ticket, &token), DP_ORDERED_READY);
+        assert_int_equal(ticket, i);
+        assert_int_equal(token, i + 1U);
+    }
+    assert_int_equal(dp_ordered_reserve_batch(&order, 4U, &next), 4U);
+    assert_int_equal(next, 4U);
 }
 
 int main(void)
@@ -724,6 +753,7 @@ int main(void)
         cmocka_unit_test(test_pipeline3_qsbr_stress),
         cmocka_unit_test(test_pipeline_stage_contexts),
         cmocka_unit_test(test_ordered_commit),
+        cmocka_unit_test(test_ordered_reserve_batch),
     };
 
     return cmocka_run_group_tests(tests, setup, teardown);
