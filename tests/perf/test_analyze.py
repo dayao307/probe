@@ -1,0 +1,91 @@
+import csv
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from analyze import NS, analyze
+
+
+def write_csv(path, header, rows):
+    with path.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(header.split())
+        writer.writerows(rows)
+
+
+class Analysis(unittest.TestCase):
+    def test_probe_and_testpmd_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, ports in (("probe-r1", (0, 1)), ("testpmd-r1", (1,))):
+                run = root / name
+                tx = root / (name + "-tx")
+                run.mkdir()
+                tx.mkdir()
+                write_csv(tx / "tx.csv", "epoch_ns trex_port tx_bdf rx_bdf opackets tx_bps_l1",
+                          [(t * NS, 4 - p, f"7d:00.{p}", f"bd:00.{p}", t * NS // 1000,
+                            1e9 if 4 <= t <= 9 else 9e9)
+                           for t in range(13) for p in ports])
+                probe = name.startswith("probe")
+                write_csv(run / ("ports.csv" if probe else "rx.csv"),
+                          f"epoch_ns {'port_index' if probe else 'port'}"
+                          " ipackets ibytes imissed ierrors rx_nombuf",
+                          [(t * NS + NS // 2, i, 900_000 * t, 64 * 900_000 * t, t, t * 2, t * 3)
+                           for t in range(13) for i, _ in enumerate(ports)])
+                if probe:
+                    write_csv(run / "totals.csv", "epoch_ns ring_full drops processing_drops",
+                              [(t * NS, 2 * t, 5 * t, 3 * t) for t in range(13)])
+                    write_csv(run / "cores.csv", "epoch_ns lcore role busy_percent",
+                              [(t * NS, core, role, busy if 4 <= t <= 9 else 99)
+                               for t in range(13)
+                               for core, role, busy in ((65, "rx", 20), (66, "rx", 40),
+                                                        (67, "session", 75))])
+                else:
+                    (run / "command.json").write_text(
+                        '["dpdk-testpmd", "-a", "0000:bd:00.1"]', encoding="utf-8")
+            subprocess.run([sys.executable, str(Path(__file__).with_name("analyze.py")), str(root)],
+                           check=True)
+            with (root / "summary.csv").open(encoding="utf-8", newline="") as file:
+                rows = list(csv.DictReader(file))
+
+            def row(run, scope, **keys):
+                return next(r for r in rows if r["run"] == run and r["scope"] == scope
+                            and all(r[k] == v for k, v in keys.items()))
+
+            tx = row("probe-r1", "tx", port="4")
+            self.assertEqual((tx["tx_mpps"], tx["tx_l1_gbps"]), ("1.0", "1.0"))
+            rx = row("testpmd-r1", "rx", port="0")
+            self.assertEqual((rx["bdf"], rx["start_epoch_ns"], rx["end_epoch_ns"]),
+                             ("bd:00.1", str(3_500_000_000), str(8_500_000_000)))
+            self.assertEqual([rx[k] for k in ("imissed", "ierrors", "rx_nombuf", "loss_packets",
+                                             "loss_percent")], ["5", "10", "15", "500000", "10.0"])
+            self.assertIn("含链路中途丢失", rx["loss_note"])
+            self.assertAlmostEqual(float(rx["rx_l2_gbps"]), .4608)
+            total = row("probe-r1", "rx_total")
+            self.assertEqual((total["rx_mpps"], total["imissed"], total["loss_packets"]),
+                             ("1.8", "10", "1000000"))
+            drops = row("probe-r1", "probe_totals")
+            self.assertEqual((drops["ring_full"], drops["drops"], drops["processing_drops"]),
+                             ("12", "30", "18"))
+            busy = row("probe-r1", "role", role="rx")
+            self.assertEqual((busy["busy_mean_percent"], busy["busy_max_percent"]),
+                             ("30.0", "40.0"))
+            self.assertIn("含链路中途丢失", (root / "summary.md").read_text(encoding="utf-8"))
+
+    def test_short_window_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "short").mkdir()
+            (root / "short-tx").mkdir()
+            write_csv(root / "short" / "rx.csv", "epoch_ns port", [(0, 0)])
+            write_csv(root / "short-tx" / "tx.csv",
+                      "epoch_ns trex_port rx_bdf opackets",
+                      [(0, 0, "bd:00.0", 0), (6 * NS, 0, "bd:00.0", 1)])
+            with self.assertRaisesRegex(ValueError, "short: .*至少两个样本"):
+                analyze(root)
+
+
+if __name__ == "__main__":
+    unittest.main()
