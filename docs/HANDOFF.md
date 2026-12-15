@@ -5,9 +5,10 @@
 ## 当前交接：T71 第 1 分片
 
 - **完成**：`feature/T71-part1` 已完成 ARM r1/r1d：1518B 接近双口线速、三模式基线、逐核分布、最小规则对照和 perf 诊断。修复跨机时钟偏差导致的窗口错配和 release 编译告警；`a7c2879` 启用 testpmd UDP RSS 并采集 NIC 扩展计数，`d6e0719` 只改生产入口批量取票。详见 [T71 报告](reports/T71-性能调优报告.md) 和 VM 原始数据 `/home/ubuntu/t71-results/{r1,r1d}`。
-- **未完成**：79 正运行 `/home/probe-t71p1/results/ab.sh`；待复制到 VM 的 `/home/ubuntu/t71-results/r2` 并填报告，核对多队列、NIC 到应用的差值、稳态吞吐、拒票和 ARM 有序提交回归。未确定默认调度/核划分、未做 24 小时验收；按本轮用户指示暂不验证 x86 真机。第 1 分片进行中，PR 待评审（尚未创建）。
+- **r2 实测**：T02 双口 UDP RSS 复测完成，各口 31 个活跃 RX 队列；RTC 批量取票后 IMIX 50G / 64B 双口分别达 9.47 / 14.56 Mpps，IMIX 10G 零 `imissed`，但有序拒票仍多。ARM 原始数据 `/home/probe-t71p1/results/r2`，VM 归档 `/home/ubuntu/t71-results/r2`。
+- **未完成**：ARM 原生门禁在跑，新版 pipeline2/3 未复测，默认暂维持 RTC / 31 Worker；未做正式性能与 24 小时验收，x86 真机暂不验证。第 1 分片进行中，PR 待评审（尚未创建）。
 - **接口变更申请**：无；未改 `dp/include/` 或 schema。
-- **下一步**：完成 r2 和 ARM 回归并据此选择默认模式/核划分。下一分片 `feature/T71-part2` 先补流表 `created/evicted/expired` 计数，再做容量 A/B；之后单独验证 TFTP 首包预判、检测 L4 预筛、Worker 数、内存参数与规则分级。
+- **下一步**：`feature/T71-part2` 首先用新版复测 pipeline2/3，与 RTC 同条件对照后再定默认模式/核划分。随后补流表 `created/evicted/expired` 计数并做容量 A/B，再单独验证 TFTP 首包预判、检测 L4 预筛、Worker 数、内存参数与规则分级。
 
 ## 上一交接：T70 第 2 分片
 
