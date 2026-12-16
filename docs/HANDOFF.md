@@ -2,7 +2,15 @@
 
 本手册与 `docs/PROGRESS.md` 是会话之间唯一的衔接依据。任务按 `docs/任务拆解.md` 的“串行开发顺序（权威）”逐个推进；每个任务或分片完成后，先评审并合并 PR，再开下一个会话。
 
-## 当前交接：T71 第 1 分片
+## 当前交接：T71 第 2 分片
+
+- **完成**：`feature/T71-part2` 完成 79 新版三模式、流表容量和热点单变量复测；保留 RTC / 31 Worker / 默认每核 1024。4096 在修复后 IMIX 消除淘汰且 RX +5.2%，但 64B RX 约 −35%，不全局扩容。FTP 延迟分配有收益；单项检测匹配减少清零，吞吐未见可测变化。
+- **原始数据**：79 `/home/probe-t71p2/results/{r3-modes3,r3-capacity,r3-perf,r3-retest,r3-retest-cap}`。条件与指标见 [T71 第 2 轮报告](reports/T71-性能调优报告.md#第-2-轮三模式容量与热点)；64B 实际发端每口约 42 Mpps，未到线速；不要重启 70 TRex，不跨主机对齐时钟。
+- **未完成**：ARM 完整门禁结果待核对；x86 完整门禁及真机待环境，VM 仅为参考。未完成其他核划分及 §3.12 / 第 6 章的正式性能、24 小时稳定性验收。
+- **接口变更申请**：无；未改 `dp/include/` 或 schema。
+- **下一步**：本分片合入后从最新 `main` 开 `feature/T71-part3`。先查容量的缓存效应（`perf stat`，可用时补 `perf c2c`），再逐项优化 `detect_process` / `detect_context`、TFTP 首包预判、Worker 数、内存和规则分级；最后验证 24 小时稳定性。
+
+## 上一交接：T71 第 1 分片
 
 - **完成**：`feature/T71-part1` 已完成 ARM r1/r1d：1518B 接近双口线速、三模式基线、逐核分布、最小规则对照和 perf 诊断。修复跨机时钟偏差导致的窗口错配和 release 编译告警；`a7c2879` 启用 testpmd UDP RSS 并采集 NIC 扩展计数，`d6e0719` 只改生产入口批量取票。详见 [T71 报告](reports/T71-性能调优报告.md) 和 VM 原始数据 `/home/ubuntu/t71-results/{r1,r1d}`。
 - **r2 实测**：T02 双口 UDP RSS 复测完成，各口 31 个活跃 RX 队列；RTC 批量取票后 IMIX 50G / 64B 双口分别达 9.47 / 14.56 Mpps，IMIX 10G 零 `imissed`，但有序拒票仍多。ARM 原始数据 `/home/probe-t71p1/results/r2`，VM 归档 `/home/ubuntu/t71-results/r2`。
@@ -10,7 +18,7 @@
 - **接口变更申请**：无；未改 `dp/include/` 或 schema。
 - **下一步**：`feature/T71-part2` 首先用新版复测 pipeline2/3，与 RTC 同条件对照后再定默认模式/核划分。随后补流表 `created/evicted/expired` 计数并做容量 A/B，再单独验证 TFTP 首包预判、检测 L4 预筛、Worker 数、内存参数与规则分级。
 
-## 上一交接：T70 第 2 分片
+## 历史交接：T70 第 2 分片
 
 - `feature/T70-e2e-part2` 的生产链路实现完成，三种调度的 T13 全清单与 ClickHouse 逐列比对已通过。[PR #72](https://github.com/dayao307/probe/pull/72) 的六项评审问题已修复，详见 [修复及验收边界](reports/T70-端到端集成.md#第-2-分片评审修复)。
 - 本地 `tools/ci_local.sh`：x86 在 `c8d2105` 上通过 37、跳过 5、失败 0；鲲鹏 79 在最终代码提交 `e072220` 上通过 36、跳过 3、失败 0；均退出码 0。`e072220` 的 GitHub x86_64 重跑和 Devin Review 通过，GitHub kunpeng 检查跳过。详见 [最新交接记录](PROGRESS.md#交接记录最新在最上)。

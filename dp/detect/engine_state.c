@@ -196,8 +196,8 @@ static bool header_term(const struct rule_term *term, const struct pkt_flow_key 
     }
 }
 
-static bool expression_match(const struct rule_expression *expr, const struct pkt_flow_key *key,
-                             bool src, bool fragment)
+static bool expression_list_match(const struct rule_expression *expr,
+                                  const struct pkt_flow_key *key, bool src, bool fragment)
 {
     struct {
         uint8_t end;
@@ -232,6 +232,17 @@ static bool expression_match(const struct rule_expression *expr, const struct pk
             stack[depth].allowed |= matched;
         }
     }
+}
+
+static bool expression_match(const struct rule_expression *expr, const struct pkt_flow_key *key,
+                             bool src, bool fragment)
+{
+    const struct rule_term *term = &expr->terms[0];
+    if (expr->count != 1 || term->kind == RULE_LIST)
+        return expression_list_match(expr, key, src, fragment);
+    if (fragment && term->kind == RULE_PORT)
+        return false;
+    return header_term(term, key, src) != term->negated;
 }
 
 static bool endpoints_match(const struct rule *r, const struct pkt_meta *meta, bool forward)

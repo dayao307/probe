@@ -189,6 +189,7 @@ L4 对新建会话按比例采样。不降低告警输出优先级。阶段接�
 |----|------|------|
 | `instance.id` / `instance.numa` / `instance.numa_strict` | 0 / 0 / 1 | 实例号、NUMA、是否强制 NUMA 归属 |
 | `dataplane.sched_mode` | `rtc` | `rtc`/`pipeline2`/`pipeline3` |
+| `dataplane.flow_capacity` | 1024 | 每会话归属核的流表容量（1~20000000）；辅助索引跟随此容量，nDPI、检测和重组状态池上限不变 |
 | `dataplane.burst` | 32 | 4~32（hns3 等向量收包把请求数向下取整到 4 的倍数） |
 | `dataplane.pipeline2.rx_lcores` 等 | 4 / 4,14,13 | pipeline 核划分；pipeline3 三者之和须等于 `eal.lcores` 数 |
 | `dataplane.ring_size` / `ring_high_watermark` | 4096 / 80% | 每条级间 ring 容量（64~65536 的 2 的幂）与高水位 |

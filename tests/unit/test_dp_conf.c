@@ -152,6 +152,25 @@ static void test_conf_read_file_defers_validation(void **state)
     assert_int_not_equal(dp_conf_apply_line(&conf, "dataplane.burst =", 17U, &err), 0);
 }
 
+static void test_flow_capacity(void **state)
+{
+    struct dp_conf conf;
+    struct dp_conf_error err;
+    const char override[] = "dataplane.flow_capacity=16384";
+
+    (void)state;
+    assert_int_equal(parse(&conf, "port.0.pcap=a\n", &err), 0);
+    assert_int_equal(conf.flow_capacity, 1024U);
+    assert_int_equal(parse(&conf, "port.0.pcap=a\ndataplane.flow_capacity=4096\n", &err), 0);
+    assert_int_equal(conf.flow_capacity, 4096U);
+    assert_int_equal(dp_conf_apply_line(&conf, override, strlen(override), &err), 0);
+    assert_int_equal(dp_conf_validate(&conf, &err), 0);
+    assert_int_equal(conf.flow_capacity, 16384U);
+    assert_int_not_equal(parse(&conf, "port.0.pcap=a\ndataplane.flow_capacity=0\n", &err), 0);
+    assert_int_not_equal(parse(&conf, "port.0.pcap=a\ndataplane.flow_capacity=20000001\n", &err),
+                         0);
+}
+
 static void test_lcore_list_capacity(void **state)
 {
     uint16_t list[4];
@@ -174,6 +193,7 @@ int main(void)
         cmocka_unit_test(test_conf_rejects_invalid_values),
         cmocka_unit_test(test_conf_reports_line_and_long_line),
         cmocka_unit_test(test_conf_read_file_defers_validation),
+        cmocka_unit_test(test_flow_capacity),
         cmocka_unit_test(test_lcore_list_capacity),
     };
 

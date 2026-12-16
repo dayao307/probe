@@ -257,6 +257,32 @@ def check_rule_free_tls(binary, work):
     assert all(r["ts"] in timestamps for r in rows if r["record_type"] == "tls"), rows
 
 
+def check_flow_capacity(binary, work):
+    work.mkdir()
+    capture = work / "many-flows.pcap"
+    frame = bytearray(read_pcap(ROOT / "tests/pcap/protocols/dns/sample-01.pcap")[0])
+    assert frame[12:14] == b"\x08\x00" and frame[23] == 17
+    udp = 14 + 4 * (frame[14] & 15)
+    struct.pack_into("!H", frame, udp + 6, 0)
+    count = 1030
+    with capture.open("wb") as handle:
+        handle.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for i in range(count):
+            struct.pack_into("!H", frame, udp, 20000 + i)
+            handle.write(struct.pack("<IIII", 1, i, len(frame), len(frame)))
+            handle.write(frame)
+    for capacity, active in ((None, 1024), (4096, count)):
+        dest = work / str(active)
+        overrides = [f"output.xdr_dir = {dest}"]
+        if capacity is not None:
+            overrides.append(f"dataplane.flow_capacity = {capacity}")
+        summary = run_probe(binary, [capture], work, 0, extra=overrides)
+        assert summary["flow"] == {
+            "created": count, "evicted": count - active, "expired": 0, "active": active
+        }, summary
+        assert summary["xdr"]["final"] == count, summary
+
+
 def check_tcp_rule_state(binary, work):
     work.mkdir()
     source = HTTP_SMOKE[0]
@@ -638,6 +664,7 @@ def main():
                                     report_timing=args.sanitizer_subset)
             if not args.manifest and not args.sanitizer_subset:
                 check_rule_free_tls(args.binary.resolve(), Path(directory) / "rule-free")
+                check_flow_capacity(args.binary.resolve(), Path(directory) / "flow-capacity")
                 check_tcp_rule_state(args.binary.resolve(), Path(directory) / "tcp-state")
                 check_spool_restart(args.binary.resolve(), captures[0], Path(directory) / "spool")
                 check_long_url_ioc(args.binary.resolve(), Path(directory) / "long-url")

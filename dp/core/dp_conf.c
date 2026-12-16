@@ -7,6 +7,7 @@
 
 #include "dp_cfgsw.h"
 #include "dp_stage.h"
+#include "mempool_limits.h"
 
 #define DP_CONF_MAX_FILE_BYTES (DP_CONF_MAX_LINES * DP_CONF_MAX_LINE)
 
@@ -258,6 +259,7 @@ void dp_conf_defaults(struct dp_conf *conf)
     conf->numa_strict = true;
     conf->sched_mode = DP_SCHED_RTC;
     conf->burst = DP_MAX_BURST;
+    conf->flow_capacity = DP_CONF_DEFAULT_FLOW_CAPACITY;
     conf->pipeline2_rx_lcores = 4U;
     conf->pipeline3_rx_lcores = 4U;
     conf->pipeline3_session_lcores = 14U;
@@ -338,6 +340,8 @@ static int apply_key(struct dp_conf *conf, const char *key, const char *value,
         rc = dp_sched_mode_parse(value, &conf->sched_mode);
     } else if (strcmp(key, "dataplane.burst") == 0) {
         rc = parse_u16(value, DP_MAX_BURST, &conf->burst);
+    } else if (strcmp(key, "dataplane.flow_capacity") == 0) {
+        rc = parse_u32(value, DP_MEMPOOL_MAX_FLOWS, &conf->flow_capacity);
     } else if (strcmp(key, "dataplane.pipeline2.rx_lcores") == 0) {
         rc = parse_u16(value, DP_CONF_MAX_LCORES, &conf->pipeline2_rx_lcores);
     } else if (strcmp(key, "dataplane.pipeline3.rx_lcores") == 0) {
@@ -501,6 +505,9 @@ int dp_conf_validate(const struct dp_conf *conf, struct dp_conf_error *err)
     /* 向量收包（如 hns3）把请求数向下取整到 4 的倍数，小于 4 会一直收不到包。 */
     if (conf->burst < DP_CONF_MIN_BURST || conf->burst > DP_MAX_BURST) {
         return conf_fail(err, "dataplane.burst 必须在 %u~%u", DP_CONF_MIN_BURST, DP_MAX_BURST);
+    }
+    if (conf->flow_capacity == 0U || conf->flow_capacity > DP_MEMPOOL_MAX_FLOWS) {
+        return conf_fail(err, "dataplane.flow_capacity 必须在 1~%u", DP_MEMPOOL_MAX_FLOWS);
     }
     if (conf->ring_size < 64U || !is_power_of_two(conf->ring_size)) {
         return conf_fail(err, "dataplane.ring_size 必须是 64~65536 的 2 的幂");

@@ -133,12 +133,12 @@ struct ftp_lease ftp_publish(struct ftp_worker *w, const struct ftp_route *route
     return (struct ftp_lease){0};
 }
 
-struct ftp_lease ftp_claim(struct ftp_worker *w, const struct pkt_flow_key *key,
-                           const uint8_t *data, uint32_t length, uint64_t id, uint64_t tsc,
-                           struct ftp_transfer *transfer, uint8_t *direction)
+bool ftp_claim(struct ftp_worker *w, const struct pkt_flow_key *key, const uint8_t *data,
+               uint32_t length, uint64_t id, uint64_t tsc, struct ftp_data *state,
+               uint8_t *direction, struct ftp_session **session)
 {
     if (w->table == NULL || key == NULL || (key->l4_proto != 6U && key->l4_proto != 17U)) {
-        return (struct ftp_lease){0};
+        return false;
     }
     const bool udp = key->l4_proto == 17U;
     for (uint8_t dir = udp ? 1U : 0U; dir < 2U; ++dir) {
@@ -161,20 +161,29 @@ struct ftp_lease ftp_claim(struct ftp_worker *w, const struct pkt_flow_key *key,
                     route.port == s->route.port && route.client_port == s->route.client_port &&
                     (!udp || tftp_first(&s->transfer, data, length));
                 if (match) {
+                    if (session != NULL) {
+                        if (rte_mempool_get(w->pool, (void **)session) != 0) {
+                            w->stats.session_full++;
+                            put(s, old, SLOT_READY);
+                            return false;
+                        }
+                        state = &(*session)->u.data;
+                    }
+                    s->transfer.record.data_session_id = id;
+                    *state = (struct ftp_data){
+                        .next_block = 1U, .transfer = s->transfer, .lease = {i, old & ~SLOT_MASK}};
                     s->claimed = true;
                     s->deadline = deadline(tsc, w->cfg.expect_ttl);
-                    s->transfer.record.data_session_id = id;
-                    *transfer = s->transfer;
                     *direction = dir;
                 }
                 put(s, old, SLOT_READY);
                 if (match) {
-                    return (struct ftp_lease){i, old & ~SLOT_MASK};
+                    return true;
                 }
             }
         }
     }
-    return (struct ftp_lease){0};
+    return false;
 }
 
 static struct ftp_slot *enter(struct ftp_worker *w, struct ftp_lease lease)

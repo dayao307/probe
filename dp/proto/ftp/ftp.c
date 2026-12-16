@@ -190,8 +190,18 @@ struct ftp_session *ftp_session_init(struct ftp_worker *w, struct dp_flow *flow,
     if (!ftp_peers(&meta->key, dir, &peers)) {
         return NULL;
     }
+    const bool is_data = kind == FTP_DATA || kind == TFTP_DATA;
+    if (kind == TFTP_REQUEST && (dir != 0U || !tftp_probe(data, len, dir))) {
+        return NULL;
+    }
     struct ftp_session *s;
-    if (rte_mempool_get(w->pool, (void **)&s) != 0) {
+    if (is_data) {
+        if (!ftp_claim(w, &meta->key, data, len, flow->cl0.session_id, meta->timestamp_tsc, NULL,
+                       &dir, &s)) {
+            return NULL;
+        }
+        (void)ftp_peers(&meta->key, dir, &peers);
+    } else if (rte_mempool_get(w->pool, (void **)&s) != 0) {
         w->stats.session_full++;
         return NULL;
     }
@@ -199,25 +209,13 @@ struct ftp_session *ftp_session_init(struct ftp_worker *w, struct dp_flow *flow,
     s->flow = flow;
     s->kind = kind;
     s->stopped = false;
-    if (kind == FTP_DATA || kind == TFTP_DATA) {
-        s->u.data = (struct ftp_data){.next_block = 1U};
-        s->u.data.lease = ftp_claim(w, &meta->key, data, len, flow->cl0.session_id,
-                                    meta->timestamp_tsc, &s->u.data.transfer, &dir);
-        if (s->u.data.lease.generation == 0U) {
-            rte_mempool_put(w->pool, s);
-            return NULL;
-        }
-        (void)ftp_peers(&meta->key, dir, &peers);
+    if (is_data) {
         if (w->cfg.parent != NULL) {
             w->cfg.parent(w->cfg.arg, flow, s->u.data.transfer.record.session_id);
         }
     } else if (kind == FTP_CONTROL) {
         s->u.ctl = (struct ftp_control){0};
     } else {
-        if (dir != 0U || !tftp_probe(data, len, dir)) {
-            rte_mempool_put(w->pool, s);
-            return NULL;
-        }
         s->u.data = (struct ftp_data){0};
     }
     s->peers = peers;

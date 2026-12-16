@@ -8,8 +8,10 @@ import time
 
 try:
     from trex.stl.api import STLClient
+    from trex.common.trex_exceptions import TRexTimeoutError
 except ImportError:
     from trex_stl_lib.api import STLClient
+    from trex_stl_lib.trex_stl_exceptions import STLTimeoutError as TRexTimeoutError
 from trex_profile import PROFILES, streams
 
 
@@ -81,7 +83,12 @@ def main():
             for tick in range(1, args.seconds):
                 time.sleep(max(0, (start + tick * 10**9 - time.monotonic_ns()) / 10**9))
                 sample()
-            client.wait_on_traffic(ports=ports, timeout=10)
+            try:
+                client.wait_on_traffic(ports=ports, timeout=10)
+            except TRexTimeoutError:
+                # 64B 满速时 TRex 发包核过载，duration 到期后端口不会自行停止，这里显式停流
+                print("wait_on_traffic timeout, stopping ports explicitly", file=sys.stderr)
+                client.stop(ports=ports)
             started = False
             sample()
             if args.latency_pps:

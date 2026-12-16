@@ -338,6 +338,30 @@ static void flow_conditions(void **state)
         rule_free((struct rule *)rules[i]);
 }
 
+static void single_header_terms(void **state)
+{
+    (void)state;
+    struct rule *r = parse("alert udp 10.0.0.0/24 any <> any !443 (sid:1;)");
+    const struct rule *rules[] = {r};
+    struct engine_db *db;
+    struct engine_worker *w = open_worker(rules, RTE_DIM(rules), &db);
+    struct pkt_meta meta = {.key = {.ip_version = 4, .l4_proto = IPPROTO_UDP}};
+    meta.key.address.ipv4.dst = rte_cpu_to_be_32(0x0a000001);
+    meta.key.src_port = rte_cpu_to_be_16(443);
+    struct result out = {0};
+    engine_scan(w, NULL, 0, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 0);
+    meta.key.src_port = rte_cpu_to_be_16(9000);
+    engine_scan(w, NULL, 0, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 1);
+    meta.flags = PKT_META_F_FRAGMENT;
+    engine_scan(w, NULL, 0, &meta, NULL, record, &out);
+    assert_int_equal(out.count, 1);
+    engine_worker_destroy(w);
+    engine_db_destroy(db);
+    rule_free(r);
+}
+
 static void fragment_ports(void **state)
 {
     (void)state;
@@ -623,6 +647,7 @@ int main(void)
         cmocka_unit_test(reject_unmatched_sticky_buffers),
         cmocka_unit_test(budgets),
         cmocka_unit_test(flow_conditions),
+        cmocka_unit_test(single_header_terms),
         cmocka_unit_test(fragment_ports),
         cmocka_unit_test(flowbit_lifecycle),
         cmocka_unit_test(thresholds),

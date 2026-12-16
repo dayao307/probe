@@ -39,7 +39,7 @@
 #include "tcp_reasm_stage.h"
 #include "tls_event.h"
 
-#define SERVICE_FLOWS 1024U
+#define SERVICE_STATE_FLOWS 1024U
 #define SERVICE_MAIL_FLOWS 256U
 #define SERVICE_HTTP_FLOWS 32U
 #define SERVICE_SECURE_FLOWS 32U
@@ -147,18 +147,26 @@ struct service_pending {
     struct basic_record dhcp;
 } __rte_cache_aligned;
 
+struct service_flow_slot {
+    struct service_parser parser;
+    uint16_t web_slot;
+    uint16_t secure_slot;
+};
+
 struct service_worker {
     struct dp_decode_worker decoder;
     struct dp_decode_reasm_entry fragments[SERVICE_FRAG_ENTRIES];
     struct dp_decode_frag fragment_slots[SERVICE_FRAG_ENTRIES * SERVICE_FRAGS];
     struct flow_worker *flow;
+    struct service_flow_slot *flow_slots;
+    uint32_t flow_capacity;
     struct app_ndpi_worker *app;
     struct dns_worker *dns;
     struct mail_worker *mail;
     struct http_worker http;
     struct http2_config http2;
     struct service_http *web;
-    uint16_t web_slot[SERVICE_FLOWS], web_free;
+    uint16_t web_free;
     uint64_t web_full, web_buffer_limits;
     bool web_collect;
     uint32_t web_views;
@@ -171,9 +179,8 @@ struct service_worker {
     struct auth_worker *auth;
     struct ftp_worker *ftp;
     struct smb_worker *smb;
-    struct service_parser parser[SERVICE_FLOWS];
     uint64_t ftp_ordered_timeout;
-    uint16_t secure_slot[SERVICE_FLOWS], secure_free;
+    uint16_t secure_free;
     uint64_t secure_full;
     uint64_t packet_ns;
     const struct pkt_meta *packet_meta;
@@ -1253,7 +1260,7 @@ static bool http_reasm(struct service_worker *w, struct dp_flow *flow, uint8_t d
                        const uint8_t *data, uint32_t length)
 {
     const uint32_t index = flow_worker_index(w->flow, flow);
-    uint16_t slot = w->web_slot[index];
+    uint16_t slot = w->flow_slots[index].web_slot;
     if (slot == 0U) {
         if (data == NULL) {
             return false;
@@ -1272,7 +1279,7 @@ static bool http_reasm(struct service_worker *w, struct dp_flow *flow, uint8_t d
         }
         struct service_http *web = &w->web[slot - 1U];
         w->web_free = web->next;
-        w->web_slot[index] = slot;
+        w->flow_slots[index].web_slot = slot;
         const bool response = length >= 5U && memcmp(data, "HTTP/", 5U) == 0;
         web->flip = response && dir == 0U;
         web->probe_size = 0U;
@@ -1335,7 +1342,7 @@ static bool http_reasm(struct service_worker *w, struct dp_flow *flow, uint8_t d
 static void http_close(struct service_worker *w, struct dp_flow *flow)
 {
     const uint32_t index = flow_worker_index(w->flow, flow);
-    const uint16_t slot = w->web_slot[index];
+    const uint16_t slot = w->flow_slots[index].web_slot;
     if (slot != 0U) {
         struct service_http *web = &w->web[slot - 1U];
         if (web->probing) {
@@ -1348,7 +1355,7 @@ static void http_close(struct service_worker *w, struct dp_flow *flow)
         }
         web->next = w->web_free;
         w->web_free = slot;
-        w->web_slot[index] = 0U;
+        w->flow_slots[index].web_slot = 0U;
     }
 }
 
@@ -1496,7 +1503,7 @@ static struct service_secure *secure_open(struct service_worker *w, struct dp_fl
     }
     struct service_secure *s = &w->secure[slot - 1U];
     w->secure_free = s->next;
-    w->secure_slot[index] = slot;
+    w->flow_slots[index].secure_slot = slot;
     s->worker = w;
     s->quic = quic;
     s->inspected = 0U;
@@ -1549,7 +1556,7 @@ static bool tls_stream(struct service_worker *w, struct dp_flow *flow, uint8_t d
                        const uint8_t *data, uint32_t length)
 {
     const uint32_t index = flow_worker_index(w->flow, flow);
-    const uint16_t slot = w->secure_slot[index];
+    const uint16_t slot = w->flow_slots[index].secure_slot;
     struct service_secure *s;
     if (slot != 0U) {
         s = &w->secure[slot - 1U];
@@ -1590,7 +1597,7 @@ static void quic_packet(struct service_worker *w, struct rte_mbuf *packet)
         return;
     }
     const uint32_t index = flow_worker_index(w->flow, meta->flow);
-    const uint16_t slot = w->secure_slot[index];
+    const uint16_t slot = w->flow_slots[index].secure_slot;
     if (slot == 0U && meta->direction != PKT_DIR_C2S) {
         return;
     }
@@ -1617,7 +1624,7 @@ static void quic_packet(struct service_worker *w, struct rte_mbuf *packet)
 
 static void secure_close(struct service_worker *w, uint32_t index)
 {
-    const uint16_t slot = w->secure_slot[index];
+    const uint16_t slot = w->flow_slots[index].secure_slot;
     if (slot == 0U) {
         return;
     }
@@ -1629,7 +1636,7 @@ static void secure_close(struct service_worker *w, uint32_t index)
     }
     s->next = w->secure_free;
     w->secure_free = slot;
-    w->secure_slot[index] = 0U;
+    w->flow_slots[index].secure_slot = 0U;
 }
 
 static struct service_parser parser_port(uint16_t port, uint8_t l4)
@@ -1691,7 +1698,7 @@ static void auth_packet(struct service_worker *w, struct rte_mbuf *packet)
         return;
     }
     const uint32_t index = flow_worker_index(w->flow, m->flow);
-    if (m->flow->cl2.parser_state != NULL && w->parser[index].app != SERVICE_APP_AUTH) {
+    if (m->flow->cl2.parser_state != NULL && w->flow_slots[index].parser.app != SERVICE_APP_AUTH) {
         return;
     }
     const uint8_t dir = m->direction;
@@ -1702,7 +1709,7 @@ static void auth_packet(struct service_worker *w, struct rte_mbuf *packet)
     uint8_t next;
     (void)auth_stage.process(&ctx, &packet, 1U, &next);
     if (m->flow->cl2.parser_state != NULL) {
-        w->parser[index] = route;
+        w->flow_slots[index].parser = route;
     }
     m->direction = dir;
     m->app_proto_id = app;
@@ -1744,10 +1751,10 @@ static void ftp_packet(struct service_worker *w, struct rte_mbuf *packet)
         return;
     }
     const uint32_t index = flow_worker_index(w->flow, meta->flow);
-    struct service_parser *p = &w->parser[index];
+    struct service_parser *p = &w->flow_slots[index].parser;
     if ((p->app != SERVICE_APP_NONE && p->app != SERVICE_APP_FTP) ||
         (p->app == SERVICE_APP_NONE && meta->flow->cl2.parser_state != NULL) ||
-        w->web_slot[index] != 0U || w->secure_slot[index] != 0U) {
+        w->flow_slots[index].web_slot != 0U || w->flow_slots[index].secure_slot != 0U) {
         return;
     }
     const bool tcp = meta->key.l4_proto == 6U;
@@ -1784,7 +1791,7 @@ static bool parser_stream(struct service_worker *w, struct dp_flow *flow, uint8_
                           const uint8_t *data, uint32_t length)
 {
     const uint32_t index = flow_worker_index(w->flow, flow);
-    struct service_parser *p = &w->parser[index];
+    struct service_parser *p = &w->flow_slots[index].parser;
     void *state = flow->cl2.parser_state;
     const uint64_t tsc = flow->cl0.last_tsc;
     if (p->app == SERVICE_APP_NONE) {
@@ -1877,7 +1884,7 @@ static bool parser_stream(struct service_worker *w, struct dp_flow *flow, uint8_
 static void parser_close(struct service_worker *w, struct dp_flow *flow, uint32_t index,
                          enum flow_end_reason reason)
 {
-    const struct service_parser p = w->parser[index];
+    const struct service_parser p = w->flow_slots[index].parser;
     void *state = flow->cl2.parser_state;
     const uint64_t tsc = flow->cl0.last_tsc;
     switch (p.app) {
@@ -1898,7 +1905,7 @@ static void parser_close(struct service_worker *w, struct dp_flow *flow, uint32_
         smb_session_free(state, SMB_INCOMPLETE, tsc);
         break;
     }
-    w->parser[index] = (struct service_parser){0};
+    w->flow_slots[index].parser = (struct service_parser){0};
 }
 
 static void tcp_deliver(void *arg, struct dp_flow *flow, uint8_t dir, const uint8_t *data,
@@ -1943,9 +1950,10 @@ static void session_close(void *arg, struct dp_flow *flow, enum flow_end_reason 
 {
     struct service_worker *w = arg;
     const uint32_t index = flow_worker_index(w->flow, flow);
-    if (w->parser[index].app != SERVICE_APP_NONE || flow->cl2.app_id == DNS_APP_ID ||
-        w->web_slot[index] != 0U ||
-        (w->secure_slot[index] != 0U && !w->secure[w->secure_slot[index] - 1U].quic)) {
+    const struct service_flow_slot *slot = &w->flow_slots[index];
+    if (slot->parser.app != SERVICE_APP_NONE || flow->cl2.app_id == DNS_APP_ID ||
+        slot->web_slot != 0U ||
+        (slot->secure_slot != 0U && !w->secure[slot->secure_slot - 1U].quic)) {
         w->errors += !tcp_reasm_flush(w->tcp.worker, flow);
     }
     w->errors += !tcp_reasm_release(w->tcp.worker, flow);
@@ -1975,7 +1983,7 @@ static int session_init(struct dp_stage_ctx *ctx)
     (void)snprintf(name, sizeof(name), "probe-flow-%u", w->index);
     const struct flow_worker_params params = {
         .tsc_hz = clock_anchor.hz,
-        .capacity = SERVICE_FLOWS,
+        .capacity = w->flow_capacity,
         .tcp_timeout = 120U,
         .udp_timeout = 30U,
         .icmp_timeout = 5U,
@@ -2028,14 +2036,21 @@ static bool start_event_queue(struct service_worker *w, uint16_t lcore, int sock
                                 SERVICE_QUEUE * SERVICE_STRIDE, SERVICE_QUEUE, SERVICE_STRIDE);
 }
 
-static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
+static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore,
+                         uint32_t flow_capacity)
 {
     int socket = (int)rte_socket_id();
     w->index = i;
     if (!start_event_queue(w, lcore, socket)) {
         return false;
     }
-    w->app = app_ndpi_worker_create(SERVICE_FLOWS, clock_anchor.hz, socket);
+    w->flow_capacity = flow_capacity;
+    w->flow_slots = rte_zmalloc_socket("probe-flow-slots", sizeof(*w->flow_slots) * flow_capacity,
+                                       RTE_CACHE_LINE_SIZE, socket);
+    if (w->flow_slots == NULL) {
+        return false;
+    }
+    w->app = app_ndpi_worker_create(SERVICE_STATE_FLOWS, clock_anchor.hz, socket);
     struct dns_config dns;
     dns_config_default(&dns, clock_anchor.hz);
     dns.socket_id = socket;
@@ -2145,8 +2160,8 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     }
     if (rule_db != NULL) {
         w->detect = (struct engine_stage_ctx){
-            .worker =
-                engine_worker_create_deferred(rule_db, socket, true, SERVICE_FLOWS, collect_match),
+            .worker = engine_worker_create_deferred(rule_db, socket, true, SERVICE_STATE_FLOWS,
+                                                    collect_match),
             .buffers = detect_buffers,
             .buffers_next = detect_buffers_next,
             .context = detect_context,
@@ -2160,8 +2175,8 @@ static bool start_worker(struct service_worker *w, uint16_t i, uint16_t lcore)
     struct tcp_reasm_config tcp;
     tcp_reasm_config_default(&tcp, clock_anchor.hz);
     tcp.socket_id = socket;
-    tcp.state_capacity = SERVICE_FLOWS;
-    tcp.segment_capacity = 4U * SERVICE_FLOWS;
+    tcp.state_capacity = SERVICE_STATE_FLOWS;
+    tcp.segment_capacity = 4U * SERVICE_STATE_FLOWS;
     const struct tcp_reasm_output sink = {.deliver = tcp_deliver, .gap = tcp_gap, .opaque = w};
     w->tcp.worker = tcp_reasm_worker_create(&tcp, &sink);
     w->tcp.timer_budget = 16U;
@@ -2270,7 +2285,7 @@ bool dp_service_start(const struct dp_conf *conf, const struct dp_lcore_plan *pl
             return false;
         }
         if (owns_sessions(plan->slots[i].role)) {
-            if (!start_worker(w, i, plan->slots[i].lcore_id)) {
+            if (!start_worker(w, i, plan->slots[i].lcore_id, conf->flow_capacity)) {
                 return false;
             }
             queues[count++] = &w->queue;
@@ -2373,8 +2388,12 @@ bool dp_service_stop(struct dp_service_totals *totals)
         totals->ftp_ordered_timeout += w->ftp_ordered_timeout;
         ok &= w->pending_head == w->pending_tail;
         if (w->flow != NULL) {
-            flow_worker_flush(w->flow);
             const struct flow_worker_stats *s = flow_worker_stats(w->flow);
+            totals->flow_created += s->created;
+            totals->flow_evicted += s->evicted;
+            totals->flow_expired += s->expired;
+            totals->flow_active += s->active;
+            flow_worker_flush(w->flow);
             totals->ended += s->expired + s->evicted + s->flushed + s->closed_fin + s->closed_rst;
             ok &= s->active == 0U && s->final_dropped == 0U;
         }
@@ -2436,6 +2455,7 @@ bool dp_service_stop(struct dp_service_totals *totals)
         }
         basic_worker_destroy(w->basic);
         engine_worker_destroy(w->detect.worker);
+        rte_free(w->flow_slots);
         rte_free(w->certificates);
         rte_free(w->arena);
         rte_free(w->pending);
